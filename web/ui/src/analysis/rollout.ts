@@ -15,6 +15,10 @@
  * (rollout::RolloutBatch::race). The playouts are honest -- the candidates come
  * from the real position, the values from sampled worlds -- so the search never reads the other side's
  * hand; the belief reads only the moves both players saw.
+ *
+ * A per-side network (ModelMeta.sideSplit, A39 / A40): each row is observed from its decider's side, so every
+ * playout ply is that side's own network, and leaf=mover / own read every leaf with the root mover's own critic;
+ * leaf=decider, which would read the opponent's critic, is refused (owner, 2026-11-26).
  */
 import { WasmEngine } from "../engine/wasm_engine";
 import { Model } from "./model";
@@ -120,6 +124,11 @@ export async function rolloutRoot(engine: WasmEngine, model: Model, spec: Rollou
   if (model.meta.mergedInfluence || model.meta.macroInfluence) {
     throw new Error(`the rollout root plays in the E4 action view; this model decides in the `
       + `${model.meta.mergedInfluence ? "merged (E4.1)" : "macro (until-control)"} view`);
+  }
+  if (model.meta.sideSplit && spec.leaf === "decider") {
+    // ai/search/rollout_root.py's check_leaf_side: a leaf the opponent decides would be read by the opponent's critic.
+    throw new Error(`leaf=decider reads a leaf the opponent decides with the opponent's critic; this model has one `
+      + `critic per side, never compared across sides -- use leaf=own (or mover)`);
   }
   if (engine.isTerminal()) return null;
   const decider = engine.decisionPlayer();

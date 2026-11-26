@@ -131,6 +131,9 @@ struct Tree {
     int64_t remaining = 0;
     int32_t leaf = -1;         // node awaiting evaluation, -1 if none
     int32_t row = -1;          // its row in the leaf buffers
+    // The side every leaf of this tree is valued from (set_searchers), as a ts::Player; 0: each leaf from its own
+    // mover's side, the search as it always was.
+    int8_t searcher = 0;
 };
 
 inline ts::Player acting_player(const ts::GameState& s) {
@@ -229,6 +232,7 @@ public:
             t.remaining = 0;
             t.leaf = -1;
             t.row = -1;
+            t.searcher = 0;
         }
         groups_.clear();
         const size_t n = roots.size();
@@ -239,6 +243,51 @@ public:
         }
         roots_pending_.assign(groups_.size(), true);
         roots_phase_ = true;
+    }
+
+    // Per-side critics (owner, 2026-11-26: a --ladder-side-nets network is two independent models, no signal mixed
+    // across sides). After reset and before the first select_leaves: tree i values every leaf -- its root included --
+    // from side `sides[i]` (a ts::Player, US 1 / USSR -1), the side the search is for, instead of from the leaf's own
+    // mover. A leaf another side moves at is then observed from the searcher's side as well (searcher_rows), and the
+    // value the caller hands expand_and_backup for it is the searcher's network's, read from the searcher's side: the
+    // tree backs up one side's critic only. The priors stay the mover's own policy. Not called: every leaf from its
+    // mover's side, the search as it always was.
+    void set_searchers(const std::vector<int>& sides) {
+        if (!roots_phase_ || std::any_of(roots_pending_.begin(), roots_pending_.end(), [](bool p) { return !p; }))
+            throw std::logic_error("set_searchers: call it after reset, before the first select_leaves");
+        if (sides.size() != trees_.size())
+            throw std::invalid_argument("set_searchers: one side per tree, got " + std::to_string(sides.size()) +
+                                        " for " + std::to_string(trees_.size()) + " trees");
+        for (size_t i = 0; i < sides.size(); ++i) {
+            if (sides[i] != static_cast<int>(ts::Player::US) && sides[i] != static_cast<int>(ts::Player::USSR))
+                throw std::invalid_argument("set_searchers: a side is US (1) or USSR (-1), got " +
+                                            std::to_string(sides[i]));
+            trees_[i].searcher = static_cast<int8_t>(sides[i]);
+        }
+    }
+
+    // Group g's pending leaves (the rows select_leaves just wrote) whose tree has a searcher (set_searchers) other than
+    // the leaf's mover: each one's observation from the searcher's side and its legal mask, compacted into rows
+    // [0, m) of `obs` (m x obs_width) and `masks`, with rows[j] the leaf's row in the group (buffer row - group_offset).
+    // Returns m. The caller reads the value of these rows with the searcher's network and hands it to
+    // expand_and_backup in the leaf's row in place of the mover's.
+    size_t searcher_rows(size_t g, float* obs, uint8_t* masks, int64_t* rows) const {
+        const auto [b, e] = group(g);
+        size_t m = 0;
+        for (size_t i = b; i < e; ++i) {
+            const Tree& t = trees_[i];
+            if (t.leaf < 0 || t.searcher == 0) continue;
+            const Node& nd = t.nodes[static_cast<size_t>(t.leaf)];
+            if (nd.terminal || nd.mover == t.searcher) continue;
+            const ts::GameState& s = nd.state.state();
+            float* row = obs + m * obs_width_;
+            const size_t w = ts::extract_observation_features(s, static_cast<ts::Player>(t.searcher), features_, row);
+            if (w < obs_width_) std::memset(row + w, 0, (obs_width_ - w) * sizeof(float));
+            std::memcpy(masks + m * ts::FLAT_ACTION_SPACE_SIZE,
+                        masks_ + static_cast<size_t>(t.row) * ts::FLAT_ACTION_SPACE_SIZE, ts::FLAT_ACTION_SPACE_SIZE);
+            rows[m++] = static_cast<int64_t>(static_cast<size_t>(t.row) - b);
+        }
+        return m;
     }
 
     // First row of group g's leaves in the buffers: its leaves fill [group_offset(g), +k).
@@ -297,7 +346,8 @@ public:
 
     // Fill in group g's pending leaves from the network: `probs` is (k, FLAT_ACTION_SPACE_SIZE),
     // the softmax over the masked logits, and `values` is (k,), v_win from each leaf's mover's
-    // side -- row j being the leaf in buffer row group_offset(g) + j.
+    // side -- or, in a tree with a searcher (set_searchers), from the searcher's side -- row j being
+    // the leaf in buffer row group_offset(g) + j.
     void expand_and_backup(size_t g, const float* probs, const float* values, size_t k) {
         const auto [b, e] = group(g);
         for (size_t i = b; i < e; ++i) {
@@ -310,7 +360,7 @@ public:
             if (t.leaf < 0) return;
             const size_t r = static_cast<size_t>(t.row) - b;
             expand(t, static_cast<size_t>(t.leaf), probs + r * ts::FLAT_ACTION_SPACE_SIZE,
-                   masks_ + static_cast<size_t>(t.row) * ts::FLAT_ACTION_SPACE_SIZE, values[r]);
+                   masks_ + static_cast<size_t>(t.row) * ts::FLAT_ACTION_SPACE_SIZE, values[r], t.searcher);
             if (!roots) backup(t, t.nodes[static_cast<size_t>(t.leaf)].value_us);
             t.leaf = -1;
             t.row = -1;
@@ -494,7 +544,8 @@ private:
         }
     }
 
-    void expand(Tree& t, size_t node, const float* probs, const uint8_t* mask, float value) {
+    // `value` is v_win from the side `valued_from` (0: the node's own mover).
+    void expand(Tree& t, size_t node, const float* probs, const uint8_t* mask, float value, int8_t valued_from) {
         Node& nd = t.nodes[node];
         uint32_t k = 0;
         double total = 0.0;
@@ -525,7 +576,8 @@ private:
         }
         nd.total = 0.0;
         const double v = static_cast<double>(value);
-        nd.value_us = nd.mover == static_cast<int8_t>(ts::Player::US) ? v : -v;
+        const int8_t side = valued_from != 0 ? valued_from : nd.mover;
+        nd.value_us = side == static_cast<int8_t>(ts::Player::US) ? v : -v;
         nd.expanded = true;
     }
 

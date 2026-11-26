@@ -1390,6 +1390,16 @@ class BatchedSearch:
         The network's answer for rows [0, k): softmax over masked logits, and v_win from each leaf mover's side. Fills the leaves in and backs their values up.
         """
 
+    def set_searchers(self, sides: Sequence[int]) -> None:
+        """
+        Per tree, the side (US 1 / USSR -1) every leaf is valued from, after reset and before the first select_leaves (per-side critics, owner 2026-11-26): leaves another side moves at are listed by searcher_rows, and their values handed to expand_and_backup must be the searcher's network's, read from the searcher's side. Not called: each leaf from its own mover's side.
+        """
+
+    def searcher_rows(self, group: int, obs: Annotated[NDArray[numpy.float32], dict(shape=(None, None), order='C', device='cpu')], masks: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], rows: Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C', device='cpu')]) -> int:
+        """
+        Group `group`'s pending leaves whose searcher (set_searchers) is not their mover: each one observed from the searcher's side, with its mask, into rows [0, m) of obs / masks, rows[j] its row in the group. Returns m.
+        """
+
     def observations(self) -> Annotated[NDArray[numpy.float32], dict(shape=(None, None))]: ...
 
     def masks(self) -> Annotated[NDArray[numpy.uint8], dict(shape=(None, None))]: ...

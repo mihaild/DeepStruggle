@@ -749,7 +749,11 @@ class BaseNashPGTrainer:
                         # counts -- sharp where the search agrees, moved where its values differ.
                         gumbel_k=int(search_gumbel_k), gumbel_scale=1.0,
                         fpu_reduction=0.2 if search_gumbel_k > 0 else 0.0,
-                        gumbel_prior_temperature=float(search_prior_temperature)),
+                        gumbel_prior_temperature=float(search_prior_temperature),
+                        # A per-side network's tree reads one side's critic only (owner, 2026-11-26); a single
+                        # network's keeps each node's mover's, as every searched run before it did.
+                        value_side="searcher" if is_side_split(
+                            search_teacher_net if search_teacher_net is not None else active_net) else "mover"),
                     featurise_capacity=SEARCH_CHUNK)
             if rollout_values:
                 print(f"[R49] rollout-root value targets: beta {search_value_beta}, {search_rollout_worlds} worlds, "

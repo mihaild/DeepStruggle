@@ -29,6 +29,7 @@ from tools.lib.action_view import checkpoint_macro_influence, checkpoint_merged_
 from tools.lib.checkpoint_id import checkpoint_label
 from tools.lib.openings import OPENINGS
 from tools.lib.player_spec import Gumbel, Search
+from tools.lib.side_nets import refuse_side_only
 from tools.lib.p17_adapter import LegacyPolicyAdapter
 
 ColdWarModel = Union[ColdWarNet, ColdWarNetV2]
@@ -500,7 +501,7 @@ def search_spec_config(spec: str) -> Tuple[str, BatchedMCTSConfig, str]:
     for every CLI that plays a searcher (`load_agent`, tools/play_match.py), so a spec means the
     same thing in a tournament and in a single match.
 
-    search:<checkpoint>[:sims[:determinize[:node_filter[:subsample[:backend[:fpu]]]]]]
+    search:<checkpoint>[:sims[:determinize[:node_filter[:subsample[:backend[:fpu[:value]]]]]]]
 
       `node_filter` is "all" (every decision -- what the ~+27pp measurement used) or "card"
       (SELECT_CARD / SELECT_PLAY_MODE only, P3's proposal). `subsample` is the fraction of those
@@ -509,7 +510,7 @@ def search_spec_config(spec: str) -> Tuple[str, BatchedMCTSConfig, str]:
       ts_engine.BatchedSearch) or "python" (the reference tree). `fpu` is the first-play urgency
       reduction, 0 by default.
 
-    gumbel:<checkpoint>[:sims[:k[:fpu[:node_filter[:worlds]]]]]
+    gumbel:<checkpoint>[:sims[:k[:fpu[:node_filter[:worlds[:value]]]]]]
 
       Honest search with the move chosen by a noise-free Gumbel root
       (ai/search/gumbel_root.py): the k most probable moves, sequential halving over `sims`
@@ -521,6 +522,10 @@ def search_spec_config(spec: str) -> Tuple[str, BatchedMCTSConfig, str]:
       `worlds` (default 1) is `BatchedMCTSConfig.gumbel_worlds`: independent draws of the hidden
       cards and the dice each candidate is searched in per halving phase, its evaluations split
       over them -- the same budget, averaged over more chance.
+
+    `value` (both kinds) is `BatchedMCTSConfig.value_side`: "mover" (the default, each node valued by its
+    mover's critic) or "searcher" (every node by the searching side's critic, from its side) -- required for a
+    per-side network (A39 / A40), which refuses "mover" (owner, 2026-11-26).
 
     Every searcher here has advance_root=False because the CLIs hand over a state they have NOT
     settled -- tools/tournament.py only auto-advances under --auto-advance, and play_match.py steps
@@ -545,12 +550,14 @@ def search_spec_config(spec: str) -> Tuple[str, BatchedMCTSConfig, str]:
         fpu = float(field(4) or g.fpu)
         g_filter = "card_playmode" if (field(5) or "all").lower().startswith("card") else "all"
         worlds = int(field(6) or 1)
+        value = (field(7) or g.value).lower()
         cfg = BatchedMCTSConfig(simulations=sims, temperature=0.0, auto_advance=True,
                                 advance_root=False, determinize=True, node_filter=g_filter,
                                 gumbel_k=k, gumbel_scale=0.0, fpu_reduction=fpu,
-                                gumbel_worlds=worlds)
+                                gumbel_worlds=worlds, value_side=value)
         label = (f"gumbel{sims}-k{k}" + ("" if fpu == g.fpu else f"-fpu{fpu:g}")
-                 + ("" if g_filter == "all" else "-card") + ("" if worlds == 1 else f"-w{worlds}"))
+                 + ("" if g_filter == "all" else "-card") + ("" if worlds == 1 else f"-w{worlds}")
+                 + ("" if value == g.value else f"-v{value}"))
         return path, cfg, label
     if kind != "search":
         raise ValueError(f"not a search spec: {spec!r}")
@@ -563,14 +570,16 @@ def search_spec_config(spec: str) -> Tuple[str, BatchedMCTSConfig, str]:
     subsample = float(field(5) or d.subsample)
     backend = (field(6) or d.backend).lower()
     fpu = float(field(7) or d.fpu)
+    value = (field(8) or d.value).lower()
     cfg = BatchedMCTSConfig(simulations=sims, temperature=0.0, auto_advance=True,
                             advance_root=False, determinize=determinize,
                             node_filter=node_filter, subsample=subsample, backend=backend,
-                            fpu_reduction=fpu)
+                            fpu_reduction=fpu, value_side=value)
     tag = "" if node_filter == "all" else "-card"
     tag += "" if subsample >= 1.0 else f"-{subsample:g}"
     tag += "" if backend == "cpp" else f"-{backend}"
     tag += "" if fpu == 0.0 else f"-fpu{fpu:g}"
+    tag += "" if value == d.value else f"-v{value}"
     return path, cfg, f"search{sims}{'-det' if determinize else ''}{tag}"
 
 
@@ -622,6 +631,7 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
         # finds better by >= <z> standard errors over <worlds> worlds. Read by the batch runner with
         # getattr(agent, "pricing", None); exists to measure whether those verdicts are stronger play.
         _, w_str, z_str, rest = s.split(":", 3)
+        refuse_side_only(rest, "the turn-end pricing's playouts")
         agent = load_agent(rest, device=device)
         if not isinstance(agent, NeuralAgent):
             raise ValueError(f"priced: needs a network, not {rest!r}")
@@ -709,8 +719,12 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
         # an omitted field is the measured player's, 4:16:4:z2. A leaf checkpoint (P33a) reads the
         # leaves with that network's critic instead.
         path, rcfg, label = rollout_spec_config(s)
+        # Its playouts play both sides with the network, and a leaf network reads both sides' roots.
+        refuse_side_only(path, "a rollout root")
         base = _e4_network(NeuralAgent.from_checkpoint(path, device=device), s)
         leaf_path = rollout_spec_leaf(s)
+        if leaf_path:
+            refuse_side_only(leaf_path, "a rollout root's leaf network")
         leaf_agent = _e4_network(NeuralAgent.from_checkpoint(leaf_path, device=device), s) if leaf_path else None
         # Named by its network as well as its settings: two networks under one root must not clash.
         name = f"{base.name}~{label}" + (f"~leaf={leaf_agent.name}" if leaf_agent else "")
@@ -718,6 +732,7 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
                                 leaf_model=leaf_agent.model if leaf_agent else None)
     if s.lower().startswith(("search:", "gumbel:")):
         path, cfg, label = search_spec_config(s)
+        refuse_side_only(path, "a tree search (both sides' moves)")
         base = _e4_network(NeuralAgent.from_checkpoint(path, device=device), s)
         return BatchedMCTSAgent(base.model, name=label, device=device, config=cfg)
     if s.lower().startswith("legacy:"):

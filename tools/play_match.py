@@ -39,6 +39,7 @@ from bindings.ts_env import legal_mask, observe
 from tools.lib.data_root import checkpoints_dir
 from tools.lib.player_agent import NeuralAgent, OnnxAgent, load_agent, search_spec_config
 from tools.lib.self_play import generate_self_play_replay
+from tools.lib.side_nets import refuse_side_only
 from web.server.replay_types import (
     ReplayActionDict,
     GameStateDict,
@@ -212,6 +213,7 @@ def resolve_agent(agent_spec: str, role: str, temperature: float = 0.1, device: 
     # decision and returned actions the engine rejected -- 1,355 times in one game.
     if clean_spec.startswith(("search:", "gumbel:")):
         path, cfg, name = search_spec_config(clean_spec)
+        refuse_side_only(path, "a tree search (both sides' moves)")
         base = NeuralAgent.from_checkpoint(path, device=device)
         if base.merged_influence:
             raise ValueError(f"{clean_spec!r}: {base.name} decides in the merged-influence (E4.1) "

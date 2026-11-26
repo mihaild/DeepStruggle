@@ -428,6 +428,20 @@ higher context fields), so a coup's die does not depend on when it is rolled -- 
 and "Y now, X later" draw alike -- and one more word, the player fields as bytes, keeps the US's
 situations apart from the USSR's.
 
+**A per-side network** (A39 / A40, `--ladder-side-nets`; A38, `--ladder-side-heads`) is two independent models,
+whose critics are never compared (owner, 2026-11-26). Every searcher observes each position from the side that
+decides it, so each side's moves -- the candidates, every playout ply, a belief's weights -- are that side's own
+network's, in the network's feature set (rule bits seated on both sides). What differs is the critic:
+`rollout(...,leaf=mover)` and `leaf=own` read every leaf with the root mover's own critic and are used as they are;
+`leaf=decider` (the opponent's critic, negated, where the opponent decides at the leaf) is refused. A tree search
+backs values up across plies, so with each node valued by its mover (`value=mover`, the default every Gumbel and
+search id meant) a US root's Q averages the USSR critic's negated values with the US critic's: refused for such a
+network. `value=searcher` values every node -- the opponent's included -- with the searching side's critic, observing
+the position from its side (a second network row there); the opponent's network is then read for its priors only.
+`...~gumbel(sims=256,k=8,fpu=0.2,value=searcher)`, `...~search(...,value=searcher)`. One side's network alone
+(`tools/scripts/extract_side_net.py`, a seat-locked branch's snapshots) is refused by every searcher, which would
+play the other seat with it: recombine it first (`tools/scripts/recombine_side_nets.py`).
+
 **A network's engine and an epoch's engine are two things.** The `E<n>` in a network's name is the
 engine it was trained on; the epoch is the engine whose rules its games on the leaderboard are played
 under. Nothing ties them: E8's anchor is an E7 network, played on E8's rules beside networks trained on
@@ -691,11 +705,12 @@ PYTHONPATH=.:build/release .venv/bin/python tools/export_onnx.py --checkpoint <c
 ```
 
 The file describes itself in ONNX `metadata_props` (`ts.obs_size`, `ts.action_size`,
-`ts.merged_influence`, `ts.checkpoint_sha256`, `ts.engine_fingerprint`, ...). Before writing,
+`ts.merged_influence`, `ts.side_split` -- `nets` / `heads` / `none` --, `ts.checkpoint_sha256`, `ts.engine_fingerprint`, ...). Before writing,
 it proves the value heads ignore the mask and that ONNX Runtime agrees with torch (same favourite
 move, probabilities within 1e-3, values within 1e-4), else exits 1. ~12.6 MB per model. A side-split
 network (`--ladder-side-heads` / `--ladder-side-nets`) exports with every row through both copies,
-the same inputs and outputs, so the page runs it unchanged. The local
+the same inputs and outputs, so the page runs it unchanged; it is verified on both sides' rows, and the page reads
+`ts.side_split` to refuse a rollout root whose leaves would be the opponent's critic (`leaf=decider`). The local
 workbench server calls the same `export()` on demand. `tools/onnx_to_checkpoint.py` goes the other
 way (a torch checkpoint rebuilt from an export, for searchers). The page itself is built by
 `tools/scripts/build_web.sh` (Emscripten from `tools/scripts/install_emsdk.sh`); rebuild it after

@@ -13,6 +13,9 @@ must know before it runs a model travels inside the file, as ONNX metadata_props
     ts.action_size        flat action space width
     ts.merged_influence   "true" for an E4.1 (P23) network, which decides in the merged view
     ts.macro_influence    "true" for a P42 network, which decides in the macro view (ts.action_size 304)
+    ts.side_split         "nets" (--ladder-side-nets, A39 / A40: two whole networks), "heads" (--ladder-side-heads,
+                          A38) or "none": a per-side network reads each row with its side's copy (I_AM_US), and the
+                          page refuses a search that would compare the two sides' critics (leaf=decider)
     ts.label              run-attributed name, e.g. "E4-08-03-160M.11@240M"
     ts.checkpoint         the checkpoint's run/file name, and ts.checkpoint_sha256 its digest
     ts.engine_fingerprint the engine sources this export was made next to
@@ -42,6 +45,7 @@ import onnxruntime as ort
 import torch
 
 import ts_engine as ts
+from ai.models.ladder_net import I_AM_US_GLOBAL, LadderNet
 from bindings.action_encoder import ActionEncoder
 from bindings.ts_env import legal_mask, observe
 from tools.lib.engine_fingerprint import fingerprint
@@ -95,6 +99,16 @@ def export(checkpoint: str, out: str, *, positions: int = 128) -> Dict[str, str]
     model = agent.model.eval()
     obs, masks = _positions(positions, agent.merged_influence, agent.obs_features, agent.macro_influence)
     obs_t, masks_t = torch.from_numpy(obs), torch.from_numpy(masks)
+    split = "none"
+    if isinstance(model, LadderNet):
+        split = "nets" if model.ussr_net is not None else "heads" if model.ussr_heads is not None else "none"
+    if split != "none":
+        # Each side's copy runs in the graph only on its own rows (static routing: every row through both, each row's
+        # own side's output kept), so the verification below must hold rows of both sides.
+        us = obs[:, LadderNet.GLOBAL_OFFSET + I_AM_US_GLOBAL] > 0.5
+        if us.all() or not us.any():
+            raise ExportRefused("the verification positions hold one side only; a per-side network's export must be "
+                                "checked on both sides' rows")
 
     with torch.no_grad():
         t_logits, t_win, t_vp = model(obs_t, masks_t)
@@ -115,6 +129,8 @@ def export(checkpoint: str, out: str, *, positions: int = 128) -> Dict[str, str]
         # The obs_features bits the network reads (0: the base layout): the page's rollout root
         # hands them to the engine's batch so its rows are the width this network expects.
         "ts.obs_features": str(int(agent.obs_features)),
+        # Per-side copies (owner, 2026-11-26): the page reads this to keep the two sides' critics apart.
+        "ts.side_split": split,
         "ts.label": agent.name,
         "ts.checkpoint": os.path.join(os.path.basename(os.path.dirname(os.path.abspath(checkpoint))),
                                       os.path.basename(checkpoint)),

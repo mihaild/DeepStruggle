@@ -38,6 +38,7 @@ import numpy as np
 import ts_engine as ts
 
 from ai.search.pimcts import PIMCTSAgent, PIMCTSConfig, acting_player, drain_chance_nodes
+from bindings.ts_env import seat_tree
 
 #: Card ids are 1..110 inclusive; `get_card_location` raises outside that range.
 CARD_IDS = range(1, 111)
@@ -132,11 +133,14 @@ class DeterminizedMCTSAgent(PIMCTSAgent):
     def search(self, state: ts.GameState) -> Tuple[List[int], np.ndarray]:
         """Sum root visit counts over independently determinized trees."""
         root_state = state.clone()
+        # Both sides of the tree under the network's rule bits, as PIMCTSAgent.search seats its root.
+        seat_tree(root_state, self.features)
         drain_chance_nodes(root_state)
         if ts.Engine.is_terminal(root_state):
             return [], np.zeros(0)
 
         me = acting_player(root_state)
+        self._searcher = int(me)          # value_side="searcher": every node by this side's critic
         cfg = self.cfg
         n_worlds = max(1, int(getattr(cfg, "determinizations", 1)))
         per_world = max(1, cfg.simulations // n_worlds)

@@ -120,6 +120,13 @@ are cited from elsewhere; keep them.
     `batched_mcts.search_groups` is the one rule both trees follow. Also takes the model's
     `obs_features`, `merged_influence` and `fpu_reduction` (0 = the original rule).
     `tests/training/test_batched_search_cpp.py` holds the two trees to identical visits and states.
+    **Per-side critics** (`BatchedMCTSConfig.value_side="searcher"`, owner 2026-11-26): `set_searchers(sides)`,
+    after `reset` and before the first `select_leaves`, gives each tree the side (US 1 / USSR -1) every leaf is
+    valued from; after each `select_leaves(g)`, `searcher_rows(g, obs, masks, rows)` writes the pending leaves
+    another side moves at, observed from the searcher's side, and the driver hands `expand_and_backup` the
+    searcher's network's value for those rows. The priors stay each mover's. Not called: the tree as it always
+    was. The Python tree evaluates the same rows in the same order
+    (`tests/training/test_side_split_search.py`).
   - Hand-knowledge helpers over `CardLocation`: `in_hand_of()`, `known_to_opponent()`, `hand_of()`,
     `hand_holder()`, `revealed()`, `reveal_hand()` / `reveal_both_hands()`. Use them instead of
     comparing a location to a hand constant ([`engine/AGENTS.md`](../engine/AGENTS.md) §7).

@@ -40,6 +40,7 @@ import torch
 import ts_engine as ts
 from bindings.settle import SettleMode
 from bindings.settle import settle as _settle
+from ai.models.head_registry import is_side_split
 from ai.search.dmcts import determinize
 from ai.search.gumbel_root import GumbelRoot, GumbelStats
 from ai.search.pimcts import PIMCTSConfig, acting_player, drain_chance_nodes
@@ -178,6 +179,20 @@ class BatchedMCTSConfig(PIMCTSConfig):
     #: Off (the default, every measured searcher): the world forgets it and asks it again, information the
     #: searching side has thrown away (audit S-9.5, 2026-11-22).
     box4: bool = False
+    #: Whose critic values the tree's positions (owner, 2026-11-26: per-side networks). "mover" (the default, every
+    #: search measured before it): each node by its own mover's network, read from the mover's side, and kept from
+    #: the US side -- a US root's Q then averages the US critic's values with the USSR critic's, negated. On a
+    #: per-side network (--ladder-side-nets / --ladder-side-heads) that compares the two sides' critics, and it is
+    #: refused there. "searcher": every node -- the root, and the positions where the other side moves -- by the
+    #: searching side's network, read from the searching side (the root's mover; the deciding side for a Gumbel
+    #: root's candidates), so a tree backs up one side's critic only. The priors stay each mover's own policy: the
+    #: other side's network models only the other side's moves. A node the other side moves at costs a second
+    #: network row (its observation from the searcher's side).
+    value_side: str = "mover"
+
+
+#: BatchedMCTSConfig.value_side's values.
+VALUE_SIDES = ("mover", "searcher")
 
 
 #: CUDA graphs are captured at batch sizes that are multiples of this, and a batch is padded up.
@@ -281,6 +296,11 @@ class _SearchBuffers:
         self.values = torch.zeros(capacity, dtype=torch.float32, pin_memory=pin)
         self.probs_np = self.probs.numpy()
         self.values_np = self.values.numpy()
+        #: value_side="searcher": the leaves another side moves at, observed from the searcher's side
+        #: (BatchedSearch.searcher_rows), with their masks and their rows in the group.
+        self.searcher_obs = np.zeros((capacity, obs_width), dtype=np.float32)
+        self.searcher_masks = np.zeros((capacity, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+        self.searcher_rows = np.zeros(capacity, dtype=np.int64)
 
 
 class BatchedMCTS:
@@ -311,6 +331,7 @@ class BatchedMCTS:
         self._graphed: Optional[_GraphedNetwork] = None
         if self.cfg.backend not in ("python", "cpp"):
             raise ValueError(f"unknown search backend {self.cfg.backend!r}")
+        check_value_side(model, self.cfg.value_side)
         #: Roots of the current call, so _evaluate_batch can tell a caller-owned state from one
         #: the searcher created itself.
         self._root_nodes: List[_BNode] = []
@@ -347,6 +368,20 @@ class BatchedMCTS:
             logits, v_win, _ = self.model.forward(obs_t, mask_t)
             probs = torch.softmax(logits, dim=-1).cpu().numpy()
             values = v_win.squeeze(-1).cpu().numpy().tolist()
+        #: value_side="searcher": the side each node's value is read from (0: its mover).
+        valued_from = [0] * len(nodes)
+        if self.cfg.value_side == "searcher":
+            # The nodes another side moves at, observed from the searching side and valued by its network -- the
+            # rows BatchedSearch.searcher_rows lists, in the same order, so the two trees evaluate the same batch.
+            other = [i for i, nd in enumerate(nodes) if nd.mover != nd.searcher]
+            if other:
+                vobs = np.stack([observe(nodes[i].state, ts.Player(nodes[i].searcher), self.features) for i in other])
+                with torch.no_grad():
+                    _, v2, _ = self.model.forward(torch.from_numpy(vobs).to(self.device),
+                                                  torch.from_numpy(masks[other]).to(self.device))
+                for i, v in zip(other, v2.squeeze(-1).cpu().numpy().tolist()):
+                    values[i] = v
+            valued_from = [nd.searcher for nd in nodes]
 
         # The legal entries of every row at once: one nonzero over the batch instead of four
         # numpy calls per node. Row-major order keeps each row's actions ascending, as before.
@@ -371,9 +406,11 @@ class BatchedMCTS:
             nd.n = [0.0] * k
             nd.w = [0.0] * k
             nd.total = 0.0
-            # v_win is from the mover's perspective; store it from the US perspective.
+            # v_win is from the mover's perspective (the searcher's under value_side="searcher"); store it from
+            # the US perspective.
             v = float(values[i])
-            nd.value_us = v if nd.mover == _US else -v
+            side = valued_from[i] or nd.mover
+            nd.value_us = v if side == _US else -v
             nd.expanded = True
 
     def _featurise(self, nodes: Sequence[_BNode],
@@ -517,7 +554,7 @@ class BatchedMCTS:
             if cfg.opponent != "search":
                 raise ValueError("opponent='greedy' is implemented in the Python tree only "
                                  "(backend='python')")
-            return self._search_cpp(states, budgets)
+            return self._search_cpp(states, budgets, searchers)
         # A concrete list, so the type checker can see the indexing below is guarded. `reuse`
         # already encodes `keys is not None`, but that narrowing does not survive the variable.
         key_list: List[object] = list(keys) if keys is not None else []
@@ -618,7 +655,8 @@ class BatchedMCTS:
         self._cpp = (cs, bufs)
         return self._cpp
 
-    def _launch(self, cs: ts.BatchedSearch, bufs: "_SearchBuffers", g: int) -> Optional[Tuple[int, int, object]]:
+    def _launch(self, cs: ts.BatchedSearch, bufs: "_SearchBuffers", g: int
+                ) -> Optional[Tuple[int, int, object, Optional[Tuple[np.ndarray, np.ndarray]]]]:
         """Group g's next leaves from the C++ tree, sent to the network without waiting for it.
 
         On CUDA the copies in and out are asynchronous (page-locked buffers) and an event marks
@@ -641,25 +679,43 @@ class BatchedMCTS:
                 values = v_win.float().reshape(-1)
             bufs.probs[off:off + k].copy_(probs, non_blocking=True)
             bufs.values[off:off + k].copy_(values, non_blocking=True)
+            # value_side="searcher": the leaves another side moves at, valued again from the searching side (after
+            # the copies above, so a graph's replay cannot overwrite what they read: one stream).
+            searched: Optional[Tuple[np.ndarray, np.ndarray]] = None
+            if self.cfg.value_side == "searcher":
+                m = cs.searcher_rows(g, bufs.searcher_obs, bufs.searcher_masks, bufs.searcher_rows)
+                if m:
+                    vobs = torch.from_numpy(bufs.searcher_obs[:m])
+                    vmasks = torch.from_numpy(bufs.searcher_masks[:m])
+                    if self.cfg.cuda_graphs and bufs.cuda:
+                        assert self._graphed is not None
+                        _, v2 = self._graphed.run(vobs.pin_memory(), vmasks.pin_memory())
+                    else:
+                        _, v2_win, _ = self.model.forward(vobs.to(self.device), vmasks.to(self.device))
+                        v2 = v2_win.float().reshape(-1)
+                    searched = (bufs.searcher_rows[:m].copy(), v2.cpu().numpy().astype(np.float32))
         event = None
         if bufs.cuda:
             event = torch.cuda.Event()
             event.record()
-        return k, off, event
+        return k, off, event, searched
 
     @staticmethod
     def _finish(cs: ts.BatchedSearch, bufs: "_SearchBuffers", g: int,
-                job: Optional[Tuple[int, int, object]]) -> None:
+                job: Optional[Tuple[int, int, object, Optional[Tuple[np.ndarray, np.ndarray]]]]) -> None:
         """Wait for group g's results and hand them to the C++ tree."""
         if job is None:
             return
-        k, off, event = job
+        k, off, event, searched = job
         if event is not None:
             cast(torch.cuda.Event, event).synchronize()
+        if searched is not None:                 # value_side="searcher": those leaves' values, the searcher's
+            rows, v2 = searched
+            bufs.values_np[off + rows] = v2
         cs.expand_and_backup(g, bufs.probs_np[off:off + k], bufs.values_np[off:off + k])
 
-    def _search_cpp(self, states: Sequence[ts.GameState],
-                    budgets: Sequence[int]) -> List[Optional[_BNode]]:
+    def _search_cpp(self, states: Sequence[ts.GameState], budgets: Sequence[int],
+                    searchers: Optional[Sequence[int]] = None) -> List[Optional[_BNode]]:
         """`_search` on the C++ tree. The roots are prepared here exactly as the Python path
         prepares them, and come back as `_BNode`s carrying the root statistics, so every caller
         (`run`, `best_actions`, the agent) reads them unchanged."""
@@ -676,6 +732,11 @@ class BatchedMCTS:
             cs.reset(roots, int(budgets[0]), list(rng_words), len(groups))
         else:
             cs.reset(roots, [int(b) for b in budgets], list(rng_words), len(groups))
+        if cfg.value_side == "searcher":
+            # Each tree valued from its searcher's side: the given one (a Gumbel root's deciding side), else the
+            # root's mover -- as the Python tree's roots take theirs (`_make_node`).
+            cs.set_searchers([int(searchers[i]) if searchers is not None and int(searchers[i]) else
+                              (int(acting_player(r)) or _US) for i, r in enumerate(roots)])
         # The roots, every group's sent before any is waited for.
         jobs = [self._launch(cs, bufs, g) for g in range(len(groups))]
         for g, job in enumerate(jobs):
@@ -827,6 +888,18 @@ class BatchedMCTS:
 
     def reset(self) -> None:
         self.reseed(self.cfg.seed)
+
+
+def check_value_side(model: Any, value_side: str) -> None:
+    """Refuse an unknown `value_side`, and "mover" on a per-side network (--ladder-side-nets / --ladder-side-heads):
+    a tree valued by each mover's critic backs the other side's critic, negated, into this side's values -- the two
+    sides' estimates compared on one scale, which per-side networks exist to keep apart (owner, 2026-11-26)."""
+    if value_side not in VALUE_SIDES:
+        raise ValueError(f"value_side must be one of {VALUE_SIDES}, got {value_side!r}")
+    if value_side == "mover" and is_side_split(model):
+        raise ValueError("a search valued by each node's mover backs the other side's critic into this side's values; "
+                         "this network has one critic per side (--ladder-side-nets / --ladder-side-heads), so search "
+                         "it with value_side='searcher' (player ids: value=searcher)")
 
 
 class BatchedMCTSAgent:

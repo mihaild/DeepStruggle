@@ -76,6 +76,10 @@ export interface ModelMeta {
   macroInfluence: boolean;
   obsSize: number;
   actionSize: number;
+  /** A per-side network (ts.side_split "nets" / "heads": --ladder-side-nets A39 / A40, --ladder-side-heads A38): each
+   *  side's rows read by that side's copy, whose critics are never compared across sides (owner, 2026-11-26). False
+   *  for exports made before the key existed, all of them single networks. */
+  sideSplit: boolean;
   engineFingerprint: string;
   checkpoint: string;
   raw: Record<string, string>;
@@ -148,6 +152,7 @@ export class Model {
       macroInfluence: raw["ts.macro_influence"] === "true",
       obsSize: Number(raw["ts.obs_size"]),
       actionSize: Number(raw["ts.action_size"]),
+      sideSplit: raw["ts.side_split"] === "nets" || raw["ts.side_split"] === "heads",
       engineFingerprint: raw["ts.engine_fingerprint"] || "",
       checkpoint: raw["ts.checkpoint"] || "",
       raw,

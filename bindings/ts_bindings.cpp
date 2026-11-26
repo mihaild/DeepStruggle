@@ -2529,6 +2529,26 @@ NB_MODULE(ts_engine, m) {
              nb::arg("group"), nb::arg("probs"), nb::arg("values"),
              "The network's answer for rows [0, k): softmax over masked logits, and v_win from each "
              "leaf mover's side. Fills the leaves in and backs their values up.")
+        .def("set_searchers", &BatchedSearch::set_searchers, nb::arg("sides"),
+             "Per tree, the side (US 1 / USSR -1) every leaf is valued from, after reset and before the "
+             "first select_leaves (per-side critics, owner 2026-11-26): leaves another side moves at are "
+             "listed by searcher_rows, and their values handed to expand_and_backup must be the searcher's "
+             "network's, read from the searcher's side. Not called: each leaf from its own mover's side.")
+        .def("searcher_rows",
+             [](const BatchedSearch& self, size_t group,
+                nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> obs,
+                nb::ndarray<uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> masks,
+                nb::ndarray<int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> rows) {
+                 if (obs.shape(1) != self.obs_width() || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                     throw std::invalid_argument("searcher_rows: obs must be (n, obs_width), masks (n, action space)");
+                 if (obs.shape(0) < self.capacity() || masks.shape(0) < self.capacity() || rows.shape(0) < self.capacity())
+                     throw std::invalid_argument("searcher_rows: the buffers must hold capacity rows");
+                 return self.searcher_rows(group, obs.data(), masks.data(), rows.data());
+             },
+             nb::arg("group"), nb::arg("obs"), nb::arg("masks"), nb::arg("rows"),
+             "Group `group`'s pending leaves whose searcher (set_searchers) is not their mover: each one "
+             "observed from the searcher's side, with its mask, into rows [0, m) of obs / masks, rows[j] "
+             "its row in the group. Returns m.")
         .def("observations",
              [](BatchedSearch& self) {
                  self.note_view();

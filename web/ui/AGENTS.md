@@ -337,7 +337,11 @@ web/ui/
      dropped **file**. The file carries its description in ONNX metadata (`analysis/onnx_meta.ts`):
      a model whose observation width differs from the one the engine writes for the model's own
      `ts.obs_features` (`WasmEngine.obsSizeFor`), or that reads a feature bit this engine does not
-     know, is refused; one exported next to another engine build is flagged.
+     know, is refused; one exported next to another engine build is flagged. `ts.side_split` (`nets` / `heads`)
+     marks a per-side network (`ModelMeta.sideSplit`, A39 / A40): each row reaches its own side's copy by its
+     I_AM_US, so the rollout root's playouts are each side's own network and its leaves the mover's own critic;
+     `leaf=decider`, which would read the opponent's critic, is refused for it (`rollout.ts`, as Python's
+     `check_leaf_side`).
    - **Every forward is built in the model's own view**: its action view (`ts.merged_influence`,
      `ts.macro_influence`; the engine's masks are 304 wide, a base export's 220 logits see the base slots and are
      padded by `Model.run`, a macro export reads all 304, and a macro move is applied as the one-point placements it

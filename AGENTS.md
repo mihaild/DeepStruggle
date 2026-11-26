@@ -361,7 +361,12 @@ Numbered as in `CLAUDE.md`.
     from templates (`research/findings/training/e4_architecture_discontinuity.md`).
 
 Also the owner's: **never change the observation without asking** (`CLAUDE.md` "Architecture",
-`engine/AGENTS.md` §6a).
+`engine/AGENTS.md` §6a). And: **a per-side network's two sides are two independent models** (owner, 2026-11-26):
+no searcher reads one side's critic for the other side's decisions. Each side's moves come from its own network
+(every row is observed from its decider's side); the rollout root reads leaves with the mover's critic
+(`leaf=mover` / `own`; `leaf=decider` is refused), a tree search values every node with the searching side's
+critic (`value_side="searcher"`, player ids `value=searcher`; `value=mover` is refused), and one side's network
+alone is refused by every searcher (`tools/lib/side_nets.refuse_side_only`). `tools/README.md` §2b.
 
 ### Test data that is not in the repository
 

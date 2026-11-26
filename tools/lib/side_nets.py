@@ -13,7 +13,10 @@ base's, bit for bit."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping
+import glob
+import json
+import os
+from typing import Any, Dict, List, Mapping, Optional
 
 import torch
 
@@ -131,3 +134,42 @@ def combine(side_sd: Mapping[str, Any], base_sd: Mapping[str, Any], side: str) -
         name = _side_name(k, side)
         out[k] = side_sd[name] if name is not None else v
     return out
+
+
+def side_only_of(checkpoint: str) -> Optional[str]:
+    """"us" / "ussr" when `checkpoint` is one side's network trained alone -- a snapshot or SWA of a run resumed from an
+    `extract`ed state (a seat-locked branch, generic_trainer.check_side_only) -- else None.
+
+    The weights do not say so (a plain LadderNet's); the run does: its resume states carry `side_only`, and so does the
+    state it was resumed from (metadata.json's `resumed_from`). Read with mmap, so no tensor is loaded. A file outside
+    a run directory has nothing to say and is taken as a network of both sides.
+
+    Such a network has only ever played its own seat: whatever plays the other seat with it -- a search modelling the
+    opponent's moves by it, a match in the other seat -- runs it on positions it was never trained on. Put it back
+    beside the base's other side first (tools/scripts/recombine_side_nets.py)."""
+    run = os.path.dirname(os.path.abspath(checkpoint))
+    found = sorted(glob.glob(os.path.join(run, "resume_*.pt")), key=os.path.getmtime, reverse=True)
+    meta = os.path.join(run, "metadata.json")
+    if os.path.exists(meta):
+        with open(meta) as f:
+            parent = json.load(f).get("resumed_from")
+        if isinstance(parent, str) and os.path.exists(parent):
+            found.append(parent)
+    for path in found:
+        try:
+            blob = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+        except (RuntimeError, OSError, EOFError, ValueError):
+            continue                       # a file being written, or not a zip: the next one says the same
+        if isinstance(blob, Mapping) and "model_state_dict" in blob:
+            side = blob.get("side_only")
+            return str(side) if side is not None else None
+    return None
+
+
+def refuse_side_only(checkpoint: str, what: str) -> None:
+    """Refuse one side's network alone (`side_only_of`) where `what` plays it in both seats."""
+    side = side_only_of(checkpoint)
+    if side is not None:
+        raise ValueError(f"{checkpoint} is the {side} network of a --ladder-side-nets run trained alone; {what} would "
+                         f"play the other side with it too. Put it back beside its base's other side "
+                         f"(tools/scripts/recombine_side_nets.py) and use the recombined network")

@@ -31,6 +31,7 @@ import torch
 
 import ts_engine as ts
 from bindings.settle import SettleMode, settle
+from ai.models.head_registry import is_side_split
 from bindings.action_encoder import ActionEncoder
 from bindings.ts_env import model_obs_features, observe, seat_decider, seat_tree
 
@@ -65,6 +66,10 @@ class PIMCTSConfig:
     # exactly the low-prior cases. alpha ~ 10/branching, as in AlphaZero.
     dirichlet_alpha: float = 1.0
     dirichlet_frac: float = 0.0
+    #: Whose critic values a node (ai.search.batched_mcts.BatchedMCTSConfig.value_side): "mover" (each node by its
+    #: own mover's network, from its side -- the tree as it always was; refused on a per-side network, where it
+    #: compares the two sides' critics) or "searcher" (every node by the root mover's network, read from its side).
+    value_side: str = "mover"
 
 
 @dataclass
@@ -96,6 +101,14 @@ class PIMCTSAgent:
         self.features = model_obs_features(model) if model is not None else 0
         self._rng = random.Random(self.cfg.seed)
         self._np_rng = np.random.RandomState(self.cfg.seed)
+        if self.cfg.value_side not in ("mover", "searcher"):
+            raise ValueError(f"value_side must be mover or searcher, got {self.cfg.value_side!r}")
+        if model is not None and self.cfg.value_side == "mover" and is_side_split(model):
+            raise ValueError("a search valued by each node's mover backs the other side's critic into this side's "
+                             "values; this network has one critic per side, so search it with value_side='searcher'")
+        #: The side the current search is for (its root's mover), whose critic values every node under
+        #: value_side="searcher"; 0 outside a search.
+        self._searcher = 0
         if model is not None:
             self.device = device or next(model.parameters()).device
             self.model.eval()
@@ -145,6 +158,13 @@ class PIMCTSAgent:
 
         # v_win is from the mover's perspective; convert to the US perspective used throughout.
         value_us = v_mover if mover == int(ts.Player.US) else -v_mover
+        if self.cfg.value_side == "searcher" and self._searcher and mover != self._searcher:
+            # The searching side's critic, read from its side, where the other side moves.
+            obs_s = observe(state, ts.Player(self._searcher), self.features)
+            with torch.no_grad():
+                _, v_s, _ = self.model.forward(torch.from_numpy(obs_s).unsqueeze(0).to(self.device), mask_t)
+            v = float(v_s.squeeze().item())
+            value_us = v if self._searcher == int(ts.Player.US) else -v
 
         return _Node(state=state, mover=mover, terminal=False, value_us=value_us,
                      actions=[int(a) for a in legal], priors=priors,
@@ -197,6 +217,7 @@ class PIMCTSAgent:
         root_state = state.clone()
         seat_tree(root_state, self.features)
         drain_chance_nodes(root_state)
+        self._searcher = 0 if ts.Engine.is_terminal(root_state) else int(acting_player(root_state))
         root = self._evaluate(root_state)
         if root.terminal or not root.actions:
             return [], np.zeros(0)

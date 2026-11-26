@@ -52,6 +52,7 @@ import numpy as np
 import torch
 
 import ts_engine as ts
+from ai.models.head_registry import is_side_split
 from ai.search.belief import BeliefTracker
 from ai.search.gumbel_root import sigma_completed
 from ai.search.pimcts import acting_player
@@ -73,7 +74,23 @@ STOPS = ("boundaries", "turn", "later", "earlier", "predeal", "earlier_predeal")
 #: (the measured root), or the leaf's decider's -- the side the critic is trained on -- negated into the
 #: mover's frame where that is the opponent (P33, research/log/P33_diagnostics.md), or -- `own` -- played on
 #: past the stop to the root mover's next decision and read there from its side.
+#:
+#: Per-side networks (--ladder-side-nets / --ladder-side-heads; owner, 2026-11-26): every playout ply is played by
+#: the network of the side that moves there (each row is observed from its decider's side, which routes it to that
+#: side's network), and "mover" and "own" read every leaf with the root mover's own critic from its own side -- the
+#: search never reads the other side's critic. "decider" does: a leaf the opponent decides is the opponent's critic,
+#: negated into the mover's frame, so it is refused for such a network (`check_leaf_side`); "own" is its per-side
+#: counterpart (the leaf on the critic's training distribution, read by the mover's own critic).
 LEAF_SIDES = ("mover", "decider", "own")
+
+
+def check_leaf_side(model: Any, leaf_side: str) -> None:
+    """Refuse `leaf_side="decider"` for a per-side network: it would value the mover's candidates with the other
+    side's critic wherever the other side decides at the leaf."""
+    if leaf_side == "decider" and model is not None and is_side_split(model):
+        raise ValueError("leaf=decider reads a leaf the opponent decides with the opponent's critic, negated; this "
+                         "network has one critic per side (--ladder-side-nets / --ladder-side-heads), whose values "
+                         "are never compared across sides -- read the leaves with leaf=own (or mover)")
 
 
 @dataclass
@@ -231,6 +248,8 @@ class RolloutRoot:
             raise ValueError(f"leaf_side must be one of {LEAF_SIDES}, got {config.leaf_side!r}")
         if config.race and not 0 < config.race < config.worlds:
             raise ValueError(f"race must be above 0 and below the worlds ({config.worlds}), got {config.race}")
+        check_leaf_side(model, config.leaf_side)
+        check_leaf_side(leaf_model, config.leaf_side)
         self.features = model_obs_features(model)
         use_graphs = bool(config.cuda_graphs) and self.device.type == "cuda"
         self._graphed: Dict[int, _GraphedForward] = {}
