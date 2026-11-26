@@ -278,7 +278,9 @@ Every iteration goes to `<run>/training_metrics.jsonl` and to TensorBoard under 
 |:---|:---|
 | `progress/` | throughput, elapsed time, iteration |
 | `internal/` | losses, KL, entropy, clip fraction, explained variance, advantage health -- nothing about play quality |
-| `endgame/` | win rate per side, draws, turns, plies, final score, ending mix, with human (ITS) reference lines |
+| `endgame/` | **self-play games only**: win rate per side, draws, turns, plies, final score, ending mix, with human (ITS) reference lines |
+| `vs_opponent/` | with an opponent (pool, fixed exploit target, searched root): the learner's games against it, from the learner's side -- see below |
+| `opponent/` | the pool itself: size, span, PFSP draw, `learner_score_whole_run_*` |
 | `strategy/` | battleground coverage at turns 5 and 8, salvageability, forced-decision take rates, named blunder rates |
 | `eval/` | win rate against each fixed baseline, overall and per side, at snapshots only |
 
@@ -291,6 +293,23 @@ Every iteration goes to `<run>/training_metrics.jsonl` and to TensorBoard under 
   turns played); prefer it to `mean_turn`, whose completed games read turn 11.
 * `entropy_fixed_probe` is entropy on a frozen set of positions, immune to state-distribution
   drift. Per-seat `adv_*_us/ussr` and `entropy_us/ussr` are the side-collapse signal.
+* **With an opponent** (`--opponent-frac` > 0, seat-locked or both-seat exploiters, `--searched-opponent`;
+  2026-11-26, [`ai/training/opponent_games.py`](../ai/training/opponent_games.py)) the learner's games against it
+  are `vs_opp_<stem>` pooled and `vs_opp_<stem>_learner_us` / `_learner_ussr` per seat the learner played, charted as
+  `vs_opponent/<stem>` with three lines (`.` pooled, `learner_us`, `learner_ussr`; a seat the learner never plays has
+  no line). Stems: `games`; `win_rate` / `draw_rate` / `loss_rate` (this iteration's games) and `win_rate_ema`
+  (smoothed, about 2,000 games' memory); `win_by_<ending>` / `loss_by_<ending>` (share of the learner's games won /
+  lost by 20vp, europe_control, final_scoring, wargames, held_scoring, defcon1, defcon1_self, defcon1_provoked --
+  `self` is the loser's own decision, so `loss_by_defcon1_self` is the learner setting it off); `mean_turn`,
+  `mean_ply`; `mean_vp` (learner-positive) and `mean_vp_margin`; `target_win_rate` under `--target-endings`.
+  `endgame/` stays self-play only (a mixed run reports the two apart); at `--opponent-frac 1.0` its placeholder rates
+  are no longer written, only `episodes_completed` 0. `opp_win_rate_mean/min/max` (TensorBoard
+  `opponent/learner_score_whole_run_*`, `opponent/win_rate_*` before) is the learner's score per pool member over the
+  whole run, smoothed toward 0.5 by the PFSP prior and missing the games T-17 cannot attribute -- not a recent rate.
+  The per-seat training figures read the learner's own rows only: `adv_{mean,std,n}_{us,ussr}`,
+  `explained_variance[_{us,ussr}]`, `adv_std`, `clip_frac[_{us,ussr}]`, `kl_div[_{us,ussr}]` (`kl_term` stays the
+  objective's own), `entropy`, `approx_kl_*`; a seat the learner did not play is absent, not 0. Without an opponent
+  every metric is what it was.
 * A per-region exploiter (`--target-region`, `ai/rewards/region_reward.py`) logs `region/scorings` (the region's
   scoring Events with a VP effect this iteration, from the runner's exact per-step record) and `region/vp_per_game` (its seat's net VP from the region per finished game, final scoring's share included; Europe Control counts +/-100, in game or at final scoring, and clips to the cap or floor).
 * With `--setup-random-frac` (P49b arm S) `setup_random_forced` / `setup_random_games` count the learner-seat

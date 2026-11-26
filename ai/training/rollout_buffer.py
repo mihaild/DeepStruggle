@@ -796,17 +796,32 @@ class RolloutBuffer:
         # Per-side, pre-normalisation. `adv_mean_*` near zero means the value head has
         # already centred that role and the shared mean is harmless; a gap between the two
         # `adv_std_*` means the shared divisor is rescaling the two sides' signals unequally.
+        #
+        # Under diag_learner_only (an update on the learner's rows only, or any run with an opponent) they are the
+        # learner's own rows in that seat: the opponent's are another network's moves judged by this critic. A seat
+        # the learner did not play this rollout (a seat-locked run) is then absent rather than a row of zeros.
         for tag in ("us", "ussr"):
-            side = self.side_advantage.get(tag)
-            if side is None:
+            side = self.side_advantage_learner.get(tag) if self.diag_learner_only else self.side_advantage.get(tag)
+            if side is None or (self.diag_learner_only and side["n"] == 0):
                 continue
             out[f"adv_mean_{tag}"] = side["mean"]
             out[f"adv_std_{tag}"] = side["std"]
             out[f"adv_n_{tag}"] = float(side["n"])
+        if self.diag_learner_only:
+            # The critic per seat, on the learner's rows in that seat.
+            own = self.learner.reshape(-1) > 0.5
+            if self.uses_hold:
+                own = own & ~self.held.reshape(-1)
+            flat_players = self.players.reshape(-1)
+            for tag, code in (("us", 1), ("ussr", -1)):
+                sel = own & (flat_players == code)
+                if bool(sel.any()):
+                    out[f"explained_variance_{tag}"] = explained_variance(
+                        self.returns_win.reshape(-1)[sel], self.values_win.reshape(-1)[sel])
         # The learner's own rows per seat, before and after normalisation.
         for tag in ("us", "ussr"):
             lside = self.side_advantage_learner.get(tag)
-            if lside is None:
+            if lside is None or (self.diag_learner_only and lside["n"] == 0):
                 continue
             out[f"adv_learner_mean_{tag}"] = lside["mean"]
             out[f"adv_learner_std_{tag}"] = lside["std"]

@@ -945,6 +945,8 @@ class OpponentPool:
                         out[f"opp_prior_m{oid}_beta_{name}"] = float(b)
             if betas:
                 out["opp_prior_beta_abs_mean"] = float(sum(betas) / len(betas))
+        # The LEARNER's whole-run score against each member (Beta-smoothed toward 0.5), averaged over members: not the
+        # opponent's rate and not a recent one. The learner's recent results per seat: vs_opp_* (opponent_games.py).
         rates = [self.win_rate(oid) for oid in self.ids]
         played = [self.games.get(oid, 0.0) for oid in self.ids]
         if rates:

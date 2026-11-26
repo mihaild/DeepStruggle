@@ -2081,6 +2081,23 @@ class BaseNashPGTrainer:
             actions_t[torch.from_numpy(envs).to(self.device)] = torch.from_numpy(picks).to(self.device)
         return logits, actions_t, (hold if hold.any() else None)
 
+    @property
+    def has_opponent(self) -> bool:
+        """Whether any game is the learner against someone else: an opponent pool (mixed envs, a fixed exploit
+        target at --opponent-frac 1.0) or the searched opponent. Without one every game is self-play, and every
+        statistic is what it always was."""
+        return self.opponent_pool is not None or self.searched_opp is not None
+
+    def _learner_seat_of(self, env_idx: int) -> int:
+        """The learner's seat in env `env_idx`'s current game: +1 US / -1 USSR against an opponent, 0 in self-play."""
+        if self._selfplay_mask[env_idx]:
+            return 0
+        if self.opponent_pool is not None and bool(self.opponent_pool.is_mixed[env_idx]):
+            return int(self.opponent_pool.learner_side[env_idx])
+        if self.searched_opp is not None and bool(self.searched_opp.is_searched[env_idx]):
+            return int(self.searched_opp.side[env_idx])
+        return 0
+
     def collect_rollouts(self) -> Dict[str, Any]:
         """Collects on-policy rollouts across all parallel environments."""
         if self.opponent_pool is not None and self.opponent_pool.obs_features != self.obs_features:
@@ -2134,6 +2151,10 @@ class BaseNashPGTrainer:
         sp_games = 0.0
         sp_us_wins = 0.0
         completed_episodes: List[Dict[str, Any]] = []
+        # The learner's games against an opponent (a pool member, a fixed exploit target, the searched root), each
+        # with the seat the learner played in it (`learner_seat`, +1 US / -1 USSR): self-play games stay in
+        # `completed_episodes` alone, so a run without an opponent reports exactly what it always did.
+        opponent_episodes: List[Dict[str, Any]] = []
 
         for _ in range(self.buffer_size):
             # copy=True is load-bearing. The env's observation and mask arrays are views into
@@ -2510,9 +2531,13 @@ class BaseNashPGTrainer:
                 np.asarray(self._info["turns"]),
                 _sp_now,
             )
+            # Per finished env, the learner's seat in the game that just ended (0: a self-play game), read BEFORE the
+            # pool and the searched opponent redraw it for the next game below.
+            _ended_seat: Dict[int, int] = {}
             for _i, _reason in enumerate(self._info.get("ending_reasons", [])):
                 if not _reason:
                     continue
+                _ended_seat[_i] = self._learner_seat_of(_i)
                 if _sp_now[_i]:
                     _vp = float(self._info["victory_points"][_i])
                     self.critic_tracker.resolve(_i, None if _vp == 0 else _vp > 0)
@@ -2550,9 +2575,18 @@ class BaseNashPGTrainer:
                 # pooled run incomparable with an unpooled one, so only self-play episodes are
                 # summarised. (The blunder and position probes already run their own separate
                 # self-play games, so they need no filtering.)
-                completed_episodes.extend(
-                    e for e in self._info["completed_episodes"]
-                    if self._selfplay_mask[int(e.get("env_idx", 0))])
+                #
+                # The game's kind is the one captured as it ended: under seat balance the pool has already redrawn the
+                # env for its next game (and `_selfplay_mask` with it), which filed a game under the wrong kind.
+                for e in self._info["completed_episodes"]:
+                    _env = int(e.get("env_idx", 0))
+                    _seat = _ended_seat.get(_env)
+                    if _seat is None:
+                        _seat = 0 if self._selfplay_mask[_env] else self._learner_seat_of(_env)
+                    if _seat == 0:
+                        completed_episodes.append(e)
+                    else:
+                        opponent_episodes.append({**e, "learner_seat": int(_seat)})
 
             self._obs_np = next_obs_np
             self._masks_np = next_masks_np
@@ -2665,6 +2699,11 @@ class BaseNashPGTrainer:
             "fps": steps_collected / max(rollout_time, 1e-6),
             "completed_episodes": completed_episodes,
         }
+        if self.has_opponent:
+            metrics["opponent_episodes"] = opponent_episodes
+        # With an opponent, every advantage and critic diagnostic is over the learner's own rows: the opponent's rows
+        # carry another network's moves, judged by the learner's critic, and say nothing about either.
+        self.buffer.diag_learner_only = self.update_learner_rows_only or self.has_opponent
         metrics.update(self.buffer.diagnostics())
         if self.wolf_seat_weight:
             _w_us, _w_ussr = wolf_seat_weights(self.wolf_sp_ussr, self.wolf_power,
@@ -3375,6 +3414,13 @@ class NashPGTrainer(BaseNashPGTrainer):
         gap_loss_t, gap_frac_t = _z(), _z()
         za_loss_t = _z()
         hl2_t = _z()
+        # With an opponent: the learner's own rows per seat -- (count, clipped, KL to pi_ref, entropy) -- so the
+        # logged clip fraction, KL and entropy never average in the opponent's rows (stored for GAE, never trained).
+        _seat_diag = self.has_opponent
+        seat_rows_t = {1: _z(), -1: _z()}
+        seat_clip_t = {1: _z(), -1: _z()}
+        seat_klref_t = {1: _z(), -1: _z()}
+        seat_ent_t = {1: _z(), -1: _z()}
 
         # pi_ref's log-probabilities over the whole buffer, once. pi_ref is frozen for the whole
         # update (it is refreshed after train_step, in train_iteration) and always in eval mode,
@@ -3631,8 +3677,8 @@ class NashPGTrainer(BaseNashPGTrainer):
                     ppo_loss = (surrogate * _keep_f).sum() / _keep_f.sum().clamp(min=1.0)
 
                 with torch.no_grad():
-                    clip_frac_t += ((ratio < 1.0 - self.clip_eps)
-                                    | (ratio > 1.0 + self.clip_eps)).float().mean()
+                    _clipped = (ratio < 1.0 - self.clip_eps) | (ratio > 1.0 + self.clip_eps)
+                    clip_frac_t += _clipped.float().mean()
 
                 ref_log_p = ref_log_p_all.index_select(0, b_idx)
 
@@ -3938,6 +3984,15 @@ class NashPGTrainer(BaseNashPGTrainer):
                 val_loss_t += val_loss.detach()
                 kl_t += kl_div.detach()
                 entropy_t += cur_entropy.mean().detach()
+                if _seat_diag:
+                    with torch.no_grad():
+                        _lrn = b_learner > 0.5
+                        for _code in (1, -1):
+                            _sel = (_lrn & (b_players == _code)).double()
+                            seat_rows_t[_code] += _sel.sum()
+                            seat_clip_t[_code] += (_clipped.double() * _sel).sum()
+                            seat_klref_t[_code] += (kl_per.detach().double() * _sel).sum()
+                            seat_ent_t[_code] += (cur_entropy.detach().double() * _sel).sum()
                 num_updates += 1
 
         # One host read for everything accumulated on the device.
@@ -3952,8 +4007,27 @@ class NashPGTrainer(BaseNashPGTrainer):
             seat_stopped[1], seat_stopped[-1],
             lse_sum_t, lse_absmax_t, z_loss_t]).tolist()
         kl_term_accum = float(self.eta) * kl_accum
+        seat_out: Dict[str, float] = {}
+        if _seat_diag:
+            _vals = torch.stack([t for _c in (1, -1) for t in (seat_rows_t[_c], seat_clip_t[_c], seat_klref_t[_c],
+                                                                seat_ent_t[_c])]).tolist()
+            _tot = [0.0, 0.0, 0.0, 0.0]
+            for _k, _tag in enumerate(("us", "ussr")):
+                _n, _cl, _kl, _en = _vals[4 * _k:4 * _k + 4]
+                _tot = [a + b for a, b in zip(_tot, (_n, _cl, _kl, _en))]
+                # (each seat's entropy is entropy_us / entropy_ussr, the learner's own decisions in the rollout)
+                if _n > 0:
+                    # Row-weighted over every minibatch row the learner played in that seat.
+                    seat_out[f"clip_frac_{_tag}"] = _cl / _n
+                    seat_out[f"kl_div_{_tag}"] = _kl / _n
+            if _tot[0] > 0:
+                # The pooled figures over the learner's rows only. kl_term stays the objective's own: the KL term
+                # differentiated is over every row of the batch.
+                seat_out["clip_frac"] = _tot[1] / _tot[0]
+                seat_out["kl_div"] = _tot[2] / _tot[0]
+                seat_out["entropy"] = _tot[3] / _tot[0]
 
-        return {
+        out: Dict[str, Any] = {
             "loss": total_loss_accum / max(1, num_updates),
             "defcon_risk_loss": risk_loss_accum / max(1, num_updates),
             "policy_loss": policy_loss_accum / max(1, num_updates),
@@ -4037,3 +4111,11 @@ class NashPGTrainer(BaseNashPGTrainer):
             "old_logprob_min": old_lp_min_accum if num_updates else 0.0,
             "ratio_negadv_max": ratio_negadv_max_accum,
         }
+        if _seat_diag:
+            out.update(seat_out)
+            # A seat the learner never played this iteration (a seat-locked run) has no per-seat KL: absent, not 0.
+            for _tag, _cnt in (("us", akl_us_n), ("ussr", akl_ussr_n)):
+                if _cnt <= 0:
+                    out.pop(f"approx_kl_{_tag}", None)
+                    out.pop(f"kl_stop_frac_{_tag}", None)
+        return out

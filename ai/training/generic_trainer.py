@@ -70,6 +70,7 @@ from ai.eval.position_diagnostics import format_report, profile_self_play_batche
 from ai.models.ladder_net import create_ladder_net
 from ai.models.coldwar_net_v2 import create_coldwar_net_mlp
 from ai.training.opponent_pool import OpponentPool, load_pool
+from ai.training import opponent_games
 from ai.training.rollout_buffer import setup_phase_slot
 from bindings.action_encoder import ActionEncoder
 
@@ -105,6 +106,13 @@ TB_TAGS: Dict[str, str] = {
     "explained_variance": "internal/explained_variance",
     "adv_std": "internal/adv_std",
     "adv_std_raw": "internal/adv_std_raw",
+    # With an opponent only: the learner's own rows in each seat (nash_pg.train_step, RolloutBuffer.diagnostics).
+    "clip_frac_us": "internal/clip_frac_us",
+    "clip_frac_ussr": "internal/clip_frac_ussr",
+    "kl_div_us": "internal/kl_div_us",
+    "kl_div_ussr": "internal/kl_div_ussr",
+    "explained_variance_us": "internal/explained_variance_us",
+    "explained_variance_ussr": "internal/explained_variance_ussr",
 
     # --- critic discrimination: does the value head still separate winners from losers? -----
     # Kept out of internal/ because these say something about the agent, not the optimiser:
@@ -118,9 +126,14 @@ TB_TAGS: Dict[str, str] = {
 
     # --- opponent pool: is it actually growing, and does it still span the run? ------------
     "opp_pool_size": "opponent/pool_size",
-    "opp_win_rate_mean": "opponent/win_rate_mean",
-    "opp_win_rate_min": "opponent/win_rate_min",
-    "opp_win_rate_max": "opponent/win_rate_max",
+    # The LEARNER's score against each pool member (wins + draws/2), over the whole run, smoothed toward 0.5 by a
+    # Beta(--opponent-pfsp-prior) prior, then the mean / min / max over members -- not the opponent's win rate, not a
+    # recent window, and blind to the games T-17 cannot attribute (a game that starts and ends inside one rollout).
+    # The learner's recent results, per seat, are vs_opponent/* (ai/training/opponent_games.py). Charted under names
+    # that say so since 2026-11-26 (were opponent/win_rate_*); the JSONL keys are unchanged.
+    "opp_win_rate_mean": "opponent/learner_score_whole_run_mean",
+    "opp_win_rate_min": "opponent/learner_score_whole_run_min",
+    "opp_win_rate_max": "opponent/learner_score_whole_run_max",
     "opp_games_recorded": "opponent/games_recorded",
     "opp_pfsp_entropy": "opponent/pfsp_entropy",
     "opp_pfsp_max_prob": "opponent/pfsp_max_prob",
@@ -404,6 +417,8 @@ def _tb_tag(key: str) -> str:
     """
     if key in TB_TAGS:
         return TB_TAGS[key]
+    if key.startswith(opponent_games.PREFIX):
+        return opponent_games.tb_tag(key[len(opponent_games.PREFIX):])
     if key.startswith("eval_win_rate_"):
         return "eval/win_rate_vs_" + key[len("eval_win_rate_"):]
     # Per-start-turn variants, derived rather than enumerated: they exist only under mid-game
@@ -480,6 +495,15 @@ class TensorBoardLogger:
             if suffix and key.endswith(suffix):
                 writer = self.side_writers.get(run_dir)
                 if writer is not None:
+                    return writer, key[: -len(suffix)], suffix
+        if key.startswith(opponent_games.PREFIX):
+            # The learner's games against an opponent, per learner seat: one sibling run per seat beside the pooled
+            # line, opened on first use so a run without an opponent has no such directories.
+            for _seat, suffix, run_dir in opponent_games.SEATS:
+                if key.endswith(suffix):
+                    writer = self.side_writers.get(run_dir)
+                    if writer is None:
+                        writer = self.side_writers[run_dir] = self._open(run_dir)
                     return writer, key[: -len(suffix)], suffix
         return self.writer, key, ""
 
@@ -3696,6 +3720,8 @@ def train_pipeline(
     next_pool_steps = pool_every
     next_league_scan = 0
     it = 0
+    #: The learner's smoothed results against the opponent (vs_opp_win_rate_ema*), from the first iteration that has one.
+    vs_opp_smoother: Optional[opponent_games.ResultSmoother] = None
 
     injector = None
     if inject_dataset and inject_every > 0:
@@ -3970,6 +3996,17 @@ def train_pipeline(
             iteration_metrics["inject_loss"] = injector.maybe_step(it)
         total_env_steps = trainer.total_env_steps
         episode_stats = summarize_completed_episodes(iteration_metrics.get("completed_episodes", []))
+        # The learner's games against an opponent (pool, fixed exploit target, searched root), per learner seat:
+        # vs_opp_* (ai/training/opponent_games.py). episode_stats above stays the self-play games alone.
+        vs_opp_stats: Dict[str, float] = {}
+        if trainer.has_opponent:
+            if vs_opp_smoother is None:
+                vs_opp_smoother = opponent_games.ResultSmoother()
+                print("[metrics] the learner's games against the opponent: vs_opp_* in the JSONL, vs_opponent/* in "
+                      "TensorBoard (lines per chart: pooled + learner_us + learner_ussr); endgame/* is self-play "
+                      "games only", flush=True)
+            vs_opp_stats = opponent_games.opponent_iteration_stats(
+                iteration_metrics.get("opponent_episodes", []), vs_opp_smoother, target_endings)
 
         # Log training step metrics
         step_metrics: Dict[str, Any] = {
@@ -4035,6 +4072,9 @@ def train_pipeline(
         # not be answered from any run's log.
         for _sk in ("adv_mean_us", "adv_mean_ussr", "adv_std_us", "adv_std_ussr",
                     "adv_n_us", "adv_n_ussr", "entropy_us", "entropy_ussr",
+                    # with an opponent: the learner's rows in each seat (2026-11-26)
+                    "clip_frac_us", "clip_frac_ussr", "kl_div_us", "kl_div_ussr",
+                    "explained_variance_us", "explained_variance_ussr",
                     # each seat's learner rows alone, before and after normalisation (2026-11-26, R175)
                     *(f"adv_learner_{_q}_{_t}" for _q in ("mean", "std", "n", "mean_norm", "std_norm")
                       for _t in ("us", "ussr")),
@@ -4074,7 +4114,14 @@ def train_pipeline(
         for _aux in active_aux_losses:
             step_metrics[_aux] = float(iteration_metrics.get(_aux, 0.0))
 
-        step_metrics.update(episode_stats)
+        if trainer.has_opponent and episode_stats["episodes_completed"] == 0.0:
+            # No self-play game finished (every game of a --opponent-frac 1.0 run): the self-play endgame figures are
+            # placeholders, which read as a 0% win rate. Only the counts are kept.
+            _held = episode_dependent_in(episode_stats)
+            step_metrics.update({k: v for k, v in episode_stats.items() if k not in _held})
+        else:
+            step_metrics.update(episode_stats)
+        step_metrics.update(vs_opp_stats)
         # P38: the policy heads' weight norms over a fresh head's of the same shape, every iteration -- P37a's
         # plasticity signature (20-50x at the A13+R48 plateau), as a trajectory instead of a probe.
         for _hn, _hv in policy_head_norms(model).items():
@@ -4134,8 +4181,10 @@ def train_pipeline(
             print(
                 f"[{_progress_label(elapsed, total_env_steps)}] It {it:4d} | Steps: {total_env_steps:,} ({step_metrics['steps_per_sec']:,} st/s) | "
                 f"Loss: {step_metrics['loss']:.3f} | KL: {step_metrics['kl_div']:.4f} | Ent: {step_metrics['entropy']:.3f} | Clip: {step_metrics['clip_frac']*100:.1f}% | "
-                f"EV: {step_metrics['explained_variance']:+.3f} | Turn: {step_metrics['mean_turn']:.1f} "
-                f"| Ply: {step_metrics['mean_ply']:.0f}/154",
+                f"EV: {step_metrics['explained_variance']:+.3f} | Turn: {step_metrics.get('mean_turn', 0.0):.1f} "
+                f"| Ply: {step_metrics.get('mean_ply', 0.0):.0f}/154"
+                + (f" | vs opp: win {step_metrics['vs_opp_win_rate_ema']:.3f} (smoothed)"
+                   if "vs_opp_win_rate_ema" in step_metrics else ""),
                 flush=True,
             )
 
