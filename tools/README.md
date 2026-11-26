@@ -349,6 +349,12 @@ PYTHONPATH=.:build/release .venv/bin/python tools/tournament.py --checkpoint-dir
 
 A tournament's Elo is fitted to its own field; for a scale that persists, use the leaderboard (§2b).
 
+**One seat.** `--seat us|ussr` (exactly two models): the first plays only that seat, each deal once, so
+`--games-per-side N` plays N games, all in that seat (the JSON's `matchup.seat_a`; the other seat's counts are 0).
+For one side's network trained alone (`tools/scripts/extract_side_net.py`, A41), which has never played the
+other seat: it is read as it is, without `recombine_side_nets.py`, and no games are spent on the target against
+itself. Its games are the paired matchup's games in that seat, deal for deal, for deterministic agents.
+
 ### A. Packing
 
 Pairings are packed into one engine batch (`--pack-pairs`, default 25), one forward per agent per

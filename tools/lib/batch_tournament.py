@@ -353,6 +353,9 @@ class MatchupResult(TypedDict):
     causes_all: Dict[str, int]
     elapsed_seconds: float
     choice_stats: NotRequired[ChoiceStats]
+    #: "us" / "ussr" when agent A played that seat only (`play_parallel_matchup(seat_a=...)`): every game is one
+    #: deal from that seat, so the record holds `games_per_side` games and the other seat's counts are 0.
+    seat_a: NotRequired[str]
 
 
 def _add_counts(into: Dict[str, int], more: Dict[str, int]) -> None:
@@ -467,11 +470,11 @@ class MatchupTally:
 def _matchup_result(
     agent_a: str, agent_b: str, n_pairs: int, tally: MatchupTally, *,
     avg_steps: float, avg_turn: float, avg_ply: float, avg_vp_margin_a: float,
-    elapsed_seconds: float, choice_stats: Optional[ChoiceStats] = None,
+    elapsed_seconds: float, choice_stats: Optional[ChoiceStats] = None, seat_a: Optional[str] = None,
 ) -> MatchupResult:
     """A matchup's result from its counts. `n_pairs` is the number of deals played, each from both
-    seats, so the record holds `2 * n_pairs` games."""
-    total = n_pairs * 2
+    seats, so the record holds `2 * n_pairs` games -- or from `seat_a`'s seat only, `n_pairs` games."""
+    total = n_pairs * (1 if seat_a else 2)
     res: MatchupResult = {
         "agent_a": agent_a,
         "agent_b": agent_b,
@@ -501,6 +504,8 @@ def _matchup_result(
     }
     if choice_stats is not None:
         res["choice_stats"] = choice_stats
+    if seat_a:
+        res["seat_a"] = seat_a
     return res
 
 
@@ -649,6 +654,7 @@ class BatchMatchRunner:
         auto_advance: bool = True,
         pairs: Optional[Sequence[int]] = None,
         progress_every: float = 0.0,
+        seat_a: Optional[str] = None,
     ) -> MatchupResult:
         """Play a matchup batched. Action selection matches NeuralAgent.select_action.
 
@@ -661,7 +667,16 @@ class BatchMatchRunner:
         deal it has in the full matchup. That is what lets a matchup be split across processes
         (tools/lib/parallel_tournament.py) and merged with `merge_matchup_results` without
         changing which games are played. The result then counts only those pairs.
+
+        `seat_a` ("us" / "ussr") plays each deal from that seat only, A always in it: the half of
+        the paired games with A in the other seat is not played. For one side's network trained
+        alone (tools/scripts/extract_side_net.py), which has never played the other seat, and for
+        any read of one seat: the same deals, and A's games in that seat the same as the paired
+        matchup's for deterministic agents.
         """
+        if seat_a not in (None, "us", "ussr"):
+            raise ValueError(f"seat_a must be None, 'us' or 'ussr', got {seat_a!r}")
+        seats = 1 if seat_a else 2
         dev = resolve_device(device)
         temp_a, greedy_a = _agent_temperature(agent_a, temperature, deterministic)
         temp_b, greedy_b = _agent_temperature(agent_b, temperature, deterministic)
@@ -686,7 +701,7 @@ class BatchMatchRunner:
         if bad or len(set(ks)) != len(ks) or not ks:
             raise ValueError(f"pairs must be distinct indices in range({games_per_side}), got {ks}")
         n_pairs = len(ks)
-        progress = MatchProgress(f"{agent_a.name} vs {agent_b.name}", 2 * n_pairs, progress_every)
+        progress = MatchProgress(f"{agent_a.name} vs {agent_b.name}", seats * n_pairs, progress_every)
         tally = MatchupTally()
         all_steps = []
         all_turns = []
@@ -714,7 +729,9 @@ class BatchMatchRunner:
         for lo in range(0, n_pairs, half_per_chunk):
             chunk_ks = ks[lo:lo + half_per_chunk]
             cur_half = len(chunk_ks)
-            cur_games = cur_half * 2
+            cur_games = cur_half * seats
+            # Which envs seat A as the USSR: the first half of a paired chunk, or every env (none) for one seat.
+            a_ussr = (np.arange(cur_games) < cur_half) if seat_a is None else np.full(cur_games, seat_a == "ussr")
 
             runner = ts.VectorizedBatchRunner(cur_games, chunking.pair_seed(base_seed, chunk_ks[0]))
             # Paired deals: env i and env i + cur_half are the same matchup with the sides
@@ -724,12 +741,14 @@ class BatchMatchRunner:
                 for i, k in enumerate(chunk_ks):
                     pos = start_states[k]
                     runner.set_state(i, pos)
-                    runner.set_state(i + cur_half, pos)
+                    if seats == 2:
+                        runner.set_state(i + cur_half, pos)
             else:
                 for i, k in enumerate(chunk_ks):
                     paired_seed = chunking.pair_seed(base_seed, k)
                     runner.reset_game(i, paired_seed)
-                    runner.reset_game(i + cur_half, paired_seed)
+                    if seats == 2:
+                        runner.reset_game(i + cur_half, paired_seed)
             runner.refresh_all()
             # P23 / E4.1: each side decides in its own agent's action view. Envs < cur_half seat
             # A as USSR and B as US; the rest the reverse. Only neural agents trained in the
@@ -737,15 +756,13 @@ class BatchMatchRunner:
             mv_a = _action_view_code(agent_a)
             mv_b = _action_view_code(agent_b)
             if mv_a or mv_b:
-                first = np.arange(cur_games) < cur_half
-                runner.set_action_views([int(x) for x in np.where(first, mv_b, mv_a)],
-                                        [int(x) for x in np.where(first, mv_a, mv_b)])
+                runner.set_action_views([int(x) for x in np.where(a_ussr, mv_b, mv_a)],
+                                        [int(x) for x in np.where(a_ussr, mv_a, mv_b)])
             # The view spec's observation half, set the same way: each seat in its agent's view.
             fa, fb = _agent_features(agent_a), _agent_features(agent_b)
             if fa or fb:
-                first = np.arange(cur_games) < cur_half
-                runner.set_obs_features([int(x) for x in np.where(first, fb, fa)],
-                                        [int(x) for x in np.where(first, fa, fb)])
+                runner.set_obs_features([int(x) for x in np.where(a_ussr, fb, fa)],
+                                        [int(x) for x in np.where(a_ussr, fa, fb)])
             active = np.ones(cur_games, dtype=bool)
             steps = 0
             observers = _observers([agent_a, agent_b])
@@ -788,7 +805,7 @@ class BatchMatchRunner:
                         chunk_steps[idx] = steps
                         chunk_causes[idx] = classify_game_ending_reason(st)
                         # Envs < cur_half seat A as the USSR: a US utility below zero is A's win there.
-                        u = chunk_utils[idx] if idx >= cur_half else -chunk_utils[idx]
+                        u = -chunk_utils[idx] if a_ussr[idx] else chunk_utils[idx]
                         progress.finish(1.0 if u > 0 else 0.0 if u < 0 else 0.5)
                     active = active & (~terms)
 
@@ -835,14 +852,8 @@ class BatchMatchRunner:
                 actions = np.zeros(cur_games, dtype=np.int32)
 
                 # Partition: env 0..cur_half-1 -> (A is USSR, B is US); env cur_half..cur_games-1 -> (B is USSR, A is US)
-                is_a_turn = active & (
-                    ((np.arange(cur_games) < cur_half) & (d_players == -1)) |
-                    ((np.arange(cur_games) >= cur_half) & (d_players == 1))
-                )
-                is_b_turn = active & (
-                    ((np.arange(cur_games) < cur_half) & (d_players == 1)) |
-                    ((np.arange(cur_games) >= cur_half) & (d_players == -1))
-                )
+                is_a_turn = active & ((a_ussr & (d_players == -1)) | (~a_ussr & (d_players == 1)))
+                is_b_turn = active & ((a_ussr & (d_players == 1)) | (~a_ussr & (d_players == -1)))
 
                 step_jobs: List[Tuple[PlayerAgent, npt.NDArray[np.int64], float, bool]] = []
                 if np.any(is_a_turn):
@@ -871,7 +882,7 @@ class BatchMatchRunner:
 
             # Accumulate Chunk Results
             for idx in range(cur_games):
-                a_is_ussr = (idx < cur_half)
+                a_is_ussr = bool(a_ussr[idx])
                 term_util = chunk_utils[idx]
                 vp = chunk_vps[idx]
                 turn = chunk_turns[idx]
@@ -893,7 +904,7 @@ class BatchMatchRunner:
             if log_games_file:
                 with open(log_games_file, "a", encoding="utf-8") as f_log:
                     for idx in range(cur_games):
-                        a_is_ussr = (idx < cur_half)
+                        a_is_ussr = bool(a_ussr[idx])
                         ussr_agent = agent_a.name if a_is_ussr else agent_b.name
                         us_agent = agent_b.name if a_is_ussr else agent_a.name
                         term_util = chunk_utils[idx]
@@ -936,14 +947,14 @@ class BatchMatchRunner:
         if track_choices:
             choice = _choice_stats(
                 total_micro_us, single_choice_us, total_micro_ussr, single_choice_ussr,
-                n_pairs * 2, category_counts_us, category_counts_ussr)
+                n_pairs * seats, category_counts_us, category_counts_ussr)
         return _matchup_result(
             agent_a.name, agent_b.name, n_pairs, tally,
             avg_steps=float(np.mean(all_steps)) if all_steps else 0.0,
             avg_turn=float(np.mean(all_turns)) if all_turns else 0.0,
             avg_ply=float(np.mean(all_plies)) if all_plies else 0.0,
             avg_vp_margin_a=float(np.mean(all_vps)) if all_vps else 0.0,
-            elapsed_seconds=time.time() - t0, choice_stats=choice)
+            elapsed_seconds=time.time() - t0, choice_stats=choice, seat_a=seat_a)
 
     @staticmethod
     def play_packed_matchups(

@@ -71,7 +71,9 @@ def run_head_to_head_report(
     lines.append(f"TWILIGHT STRUGGLE HEAD-TO-HEAD BENCHMARK: {name_a} vs {name_b}\n")
     lines.append("=" * 85 + "\n\n")
 
-    lines.append(f"• Total Games Played: {tot:,} ({tot // 2:,} per side) in {elapsed_time:.1f}s ({tot / max(0.1, elapsed_time):.1f} games/s)\n")
+    seat = matchup.get("seat_a")
+    per = f"all with {name_a} as the {seat.upper()}" if seat else f"{tot // 2:,} per side"
+    lines.append(f"• Total Games Played: {tot:,} ({per}) in {elapsed_time:.1f}s ({tot / max(0.1, elapsed_time):.1f} games/s)\n")
     lines.append(f"• Overall Result: {name_a} {w_a}W - {w_b}L - {d}D ({wr_a:.1f}% win rate)\n")
     lines.append(f"• Elo Ratings: {name_a} = {elo_ratings[name_a]:.1f} | {name_b} = {elo_ratings[name_b]:.1f} (Δ {elo_ratings[name_a] - elo_ratings[name_b]:+.1f})\n\n")
 
@@ -242,8 +244,12 @@ def run_massive_tournament(
     base_seed: int = 10000,
     on_matchup: Optional[Callable[[str, str, MatchupResult], None]] = None,
     progress_every: float = 0.0,
+    seat_a: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Runs high-throughput round-robin tournament across all specified models.
+
+    `seat_a` ("us" / "ussr"): two models only, the first playing that seat in every game
+    (BatchMatchRunner.play_parallel_matchup); for one side's network trained alone.
 
     `matchups` (pairs of indices into `model_specs`, i < j) plays only those pairings instead of
     the round robin; `entrant_names` names the agents; `base_seed` is the first game pair's deal
@@ -263,6 +269,9 @@ def run_massive_tournament(
     tournament is `play_tournament_part`.
     """
     dev = resolve_device(device)
+    if seat_a is not None and (len(model_specs) != 2 or workers is not None or matchups is not None):
+        raise ValueError("seat_a plays two models' one matchup in one process: exactly two models, no workers or "
+                         "matchups")
     if workers is not None:
         check_workers_device(workers, device)
     _banner(model_specs, games_per_side, dev, batch_chunk_size, workers, shard_pairs)
@@ -310,7 +319,7 @@ def run_massive_tournament(
                     agents[gi], agents[gj], games_per_side=games_per_side, device=dev,
                     base_seed=base_seed, temperature=temperature, batch_chunk_size=batch_chunk_size,
                     track_choices=track_choices, log_games_file=log_games,
-                    auto_advance=auto_advance, progress_every=progress_every)]
+                    auto_advance=auto_advance, progress_every=progress_every, seat_a=seat_a)]
             else:
                 res = BatchMatchRunner.play_packed_matchups(
                     [(agents[gi], agents[gj]) for gi, gj in group], games_per_side=games_per_side,
@@ -653,6 +662,10 @@ def main():
                              "opening:<name>:. Needed to rate a checkpoint trained with "
                              "--forced-opening, whose setup was never learned.")
     parser.add_argument("--self-play", action="store_true", default=False, help="Evaluate model against itself")
+    parser.add_argument("--seat", choices=["us", "ussr"], default=None,
+                        help="Exactly two models: the first plays only this seat, every deal once (no seat-swapped "
+                             "copy). For one side's network trained alone (tools/scripts/extract_side_net.py), "
+                             "which has never played the other seat, read without recombining it.")
     # Default ON. The function signature defaulted to True while this flag defaulted to
     # False and line 413 passes it through unconditionally, so every CLI run settled
     # nothing and the signature change was invisible -- "the training setup you think you
@@ -718,6 +731,9 @@ def main():
         print("Error: Need at least 2 models for an evaluation or tournament (or pass --self-play).")
         sys.exit(1)
 
+    if args.seat is not None and (len(models) != 2 or part is not None or args.workers is not None):
+        parser.error("--seat takes exactly two models and no --part / --workers")
+
     workers: Optional[int] = None
     if args.workers is not None:
         workers = args.workers if args.workers > 0 else (os.cpu_count() or 1)
@@ -762,6 +778,7 @@ def main():
         workers=workers,
         shard_pairs=args.shard_pairs,
         base_seed=args.base_seed,
+        seat_a=args.seat,
     )
 
 
