@@ -1031,6 +1031,37 @@
      "relative_effects"
     ]
    }
+  },
+  "A41": {
+   "description": "A40's single-side form: one side's network alone, taken out of an A40 (per-side) state by tools/scripts/extract_side_net.py (no --ladder-side-nets), reading A40's observation bits (uncapped_deficit, honest_context, relative_effects) -- the seat-locked exploiters of R181 (owner, 2026-11-26)",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+A41-R176_20261126_155727",
+   "flags": {
+    "arch": "ladder",
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 16,
+    "ladder_entity_proj_dim": 256,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_head_center": true,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "per_entity_heads": 64,
+    "drop_static": true,
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects"
+    ]
+   }
   }
  },
  "recipes": {
@@ -4129,7 +4160,8 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R174_20261126_084335": "E9-A39-R169-S45@1600M+R170@10420M+R174",
   "E9-A39-R169-S45@1600M+R170@10420M+R175_20261126_094451": "E9-A39-R169-S45@1600M+R170@10420M+R175",
   "E9-A39-R169-S45@1600M+R170@10420M+A8-R176_20261126_112257": "E9-A39-R169-S45@1600M+R170@10420M+A8-R176",
-  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181_20261126_125041": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181"
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181_20261126_125041": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+A41-R176_20261126_155727": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+A41-R176"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
