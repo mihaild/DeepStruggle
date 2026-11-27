@@ -1,6 +1,11 @@
 # Does the network take back a battleground whose control was broken? (2026-11-27)
 
-**Conclusion.**
+**Conclusion (revised the same day; the last section).** On the positions where a person broke a battleground, the
+person facing it took it back with the next card in 50% of contested cases and the networks in 26-28%, every
+network alike. The first reading below ("about as often as people") compared different sets of breaks and is
+withdrawn.
+
+**First reading.**
 
 * **In its own games the network repairs about as often as people do:** 46% of contested breaks restored with the
   next card (people 49%), 68% when that card's Ops cover the repair (people 65%).
@@ -56,3 +61,46 @@ Other reads:
 **What it does not show.** Whether leaving a given break is a mistake: a repair is not always the best use of a
 card, and people leave half of them too. The human games are a mixed field with report bias, and their breaks
 arise in other positions than a network's. Greedy play; one network a line.
+
+## The same positions: the breaks people chose, answered by the networks (2026-11-27)
+
+> **Correction to the conclusion above (owner, the same day).** People break rarely and where they expect no
+> answer; a network breaks about twice as often (by placed influence: 11.0 a game for R181 and R185 in self-play,
+> 6.0 for people). So the table above compares people answering well-chosen breaks with a network answering its
+> own indiscriminate ones, and "about as often as people" does not follow. On the same positions the networks
+> restore about half as often as people.
+
+**Instrument.** Every human game of the corpus that converts (262 of 262 distinct games tried; hands solved by the
+converter): each break found in the log's boards, and the engine position the broken side faced at its next
+action round of the turn (the converter's own state at that side's card choice; its board checked against the
+log's at the broken country, 0 mismatches; 156 breaks had no captured card choice and are left out). There: what
+the person did (the log), and what a network does when it plays that card play out from the same position,
+greedy. CPU, the running worktree's engine build; a session probe; `data/reports/bg_break_same_positions.json`
+(untracked). Networks: R185 at 15,330M and R187 at 15,010M (single snapshots, the two arms continuing R181), R181
+14,260-14,340M, B6 11,920-12,000M.
+
+| restored with the next card | n | people | R185 | R187 | R181 | B6 |
+|:---|---:|---:|---:|---:|---:|---:|
+| contested breaks | 2,729 | **49.6%** | **27.8%** | 26.9% | 27.6% | 26.4% |
+| ... broken by placed influence | 1,227 | 57.6% | 32.4% | 30.3% | 33.1% | 29.7% |
+| ... broken by removed influence | 1,502 | 43.1% | 24.0% | 24.0% | 23.2% | 23.6% |
+| ... repair costs 1 Op | 1,238 | 61.1% | 35.8% | 34.5% | 35.8% | 34.2% |
+| ... repair costs 2 Ops | 888 | 47.0% | 25.1% | 23.8% | 25.0% | 22.6% |
+| ... repair costs 3 Ops | 507 | 34.1% | 17.9% | 18.1% | 17.0% | 18.7% |
+| ... the US broken / the USSR broken | 1,537 / 1,192 | 51.9 / 46.7% | 28.6 / 26.8% | 28.1 / 25.3% | 28.8 / 26.1% | 27.7 / 24.7% |
+| ... turns 1-3 | 683 | 49.6% | 34.0% | 35.0% | 35.4% | 35.3% |
+| ... turns 4-7 | 1,341 | 47.1% | 27.5% | 25.5% | 26.7% | 25.6% |
+| ... turns 8-10 | 705 | 54.5% | 22.4% | 21.6% | 21.8% | 19.3% |
+| ... Europe's battlegrounds | 452 | 55.3% | 28.1% | 28.3% | 28.3% | 27.0% |
+| ... elsewhere | 2,277 | 48.5% | 27.8% | 26.6% | 27.5% | 26.3% |
+| flipped at once | 1,493 | 7.1% | 4.2% | 4.3% | 5.0% | 5.8% |
+| where the person restored it: the network does too | 1,353 | 100% | 46.2% | 44.4% | 46.3% | 42.4% |
+
+* **The networks restore about half as often as the person did in the same position**, at every repair cost, in
+  both seats and in every region; the gap is widest late (turns 8-10: 22% against 54%).
+* **All four networks are alike** (26-28%), the two lineages included: it is a property of the family, like the
+  Europe hole ([`E9_europe_control_exploiter.md`](E9_europe_control_exploiter.md)).
+* In its own games a network restores 45-46% (above): the breaks people choose are the ones it answers least.
+
+**What it does not show.** That the person's answer was right in each case. The positions come from human play
+and are unfamiliar to a network, which is the situation it is in against a person. The corpus is a mixed field.
