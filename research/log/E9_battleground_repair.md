@@ -159,3 +159,32 @@ One standard error of a score is 1.1; the deals are shared, so differences are t
 **What it does not show.** The rule is crude (the repair goes first whatever else the card was for) and only one
 network and one exploiter were tried. A selective repair -- the half that people make -- could gain where a blanket
 one does not; that needs an opponent that breaks as people do.
+
+## Contesting Europe against the exploiter (2026-11-27, the owner's double-check)
+
+> **Correction to the section above.** "Forcing the repair gains nothing against the Europe Control exploiter" was
+> true of a rule that barely contested: it raised the share of contested breaks restored from 48% to 59% and never
+> touched a battleground the USSR had taken outright. The owner's objection -- a high Europe Control rate cannot
+> be reached against a side that contests -- is right: a US that always puts its Ops into Europe cuts the
+> exploiter's Europe Control wins from 40% to 12%. What no hand-written rule here does is contest *selectively*.
+
+R181 (13,440-13,520M, the exploiter's own target) as the US against R186's USSR, and against its own unmodified
+USSR; greedy, 2,000 games a matchup on the same deals; `data/reports/repair_rule_europe_r181.json`,
+`repair_rule_europe_threat_r181.json` (untracked).
+
+| rule forced on the US | vs the exploiter: US score | USSR wins by Europe Control | vs itself: US score | card plays forced to influence, a game |
+|:---|---:|---:|---:|---:|
+| none | 53.5% | 40.1% | 51.5% | |
+| repair a just-broken contested battleground when placing | 52.7% | 41.2% | | |
+| ... and use the card for influence when its Ops cover it | 53.0% | 40.9% | | 0.2 |
+| any Europe battleground it has influence in and does not control, when the points left cover it | 53.6% | 38.2% | | |
+| ... and use the card for influence when its Ops cover it | 54.1% | 37.5% | 46.1% | 0.2 |
+| always put the Ops into the cheapest such battleground | **19.4%** | **12.1%** | 30.9% | 14.1 |
+| the same, only while the USSR controls 3 or more of Europe's five battlegrounds | 17.2% | 17.1% | 37.0% | 14.7 |
+| the same, only while the USSR controls 4 or more | 22.2% | 37.2% | 47.5% | 12.0 |
+
+* **Contesting stops Europe Control** (40% -> 12-17%) and **loses the game elsewhere**: the US spends 14 card plays a
+  game on Europe, and the exploiter's USSR then wins by 20 VP (41-45% of games).
+* Waiting until the USSR holds four battlegrounds is too late (37%).
+* So the defence that works is a matter of degree -- how much to spend in Europe, and when -- which a rule does
+  not capture and training against the exploiter would have to.
