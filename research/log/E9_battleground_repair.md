@@ -3,7 +3,9 @@
 **Conclusion (revised the same day; the last section).** On the positions where a person broke a battleground, the
 person facing it took it back with the next card in 50% of contested cases and the networks in 26-28%, every
 network alike. The first reading below ("about as often as people") compared different sets of breaks and is
-withdrawn.
+withdrawn. **It is a difference from people, not a shown loss:** forcing the repair gains nothing against the
+network's own opponent or against the Europe Control exploiter, and always taking a cheap contested battleground
+costs 10-18 points (the third section).
 
 **First reading.**
 
@@ -104,3 +106,56 @@ greedy. CPU, the running worktree's engine build; a session probe; `data/reports
 
 **What it does not show.** That the person's answer was right in each case. The positions come from human play
 and are unfamiliar to a network, which is the situation it is in against a person. The corpus is a mixed field.
+
+## Does repairing help? A rule forced on the network (2026-11-27)
+
+**Verdict: no, against either opponent we have.** Forcing R185 to take back a just-broken battleground gains
+nothing against its own unmodified self (-0.1 to +0.5 points, forced harder -1.1 to 0.0) and nothing against the
+Europe Control exploiter (Europe Control losses 34.4% -> 34.6%). Always taking a cheap contested battleground
+costs 18 points as the US and 10 as the USSR. So the low repair rate is not an improvement PPO missed against the
+opponent it trains with; it is a difference from people whose cost has not been shown.
+
+**Question** (owner): not taking contested battlegrounds back should be a one-step fix that benefits, so PPO should
+have found it -- why did it not?
+
+**Instrument.** R185 (snapshot at 15,330M), greedy both sides, 2,000 games a matchup on the same deals, CPU, the
+running worktree's engine build; a session probe; `data/reports/repair_rule_r185.json` (untracked). One seat's
+choices are overridden by a rule, the other seat is the unmodified network (or R186, R181's USSR Europe Control
+exploiter, 13,860-13,940M):
+
+* **repair when placing:** while the side is placing influence anyway, if a battleground it controlled at the start
+  of the opponent's last action round is now contested and the points it has left (at most 3) can control it again,
+  the point goes there first;
+* **repair, forced:** the same, and at the play-mode choice the card is used for influence whenever its Ops cover
+  such a repair;
+* **take any cheap contested battleground:** as the first, for any contested battleground where the side has at
+  least the opponent's influence, whether or not it was just broken.
+
+| matchup | US score | change for the side with the rule | overrides a game |
+|:---|---:|---:|---:|
+| unmodified against itself | 48.5% | | |
+| US: repair when placing | 48.4% | -0.1 | 3.1 |
+| USSR: repair when placing | 48.0% | +0.5 | 1.7 |
+| US: repair, forced | 47.4% | -1.1 | 3.4 + 0.3 mode |
+| USSR: repair, forced | 48.5% | 0.0 | 1.8 + 0.2 mode |
+| US: take any cheap contested battleground | 30.2% | **-18.3** | 20.2 |
+| USSR: take any cheap contested battleground | 58.6% | **-10.1** | 12.3 |
+| unmodified US against the Europe Control exploiter | 56.8% (Europe Control losses 34.4%) | | |
+| US: repair when placing, against it | 56.0% (34.6%) | -0.8 | 2.8 |
+| US: repair, forced, against it | 56.0% (34.5%) | -0.8 | 3.2 + 0.3 mode |
+
+One standard error of a score is 1.1; the deals are shared, so differences are tighter than that.
+
+**Reading.**
+
+* Against its own opponent the network's rate of repair is about right: more of it changes nothing. That opponent
+  breaks about 11 times a game and takes the battleground afterwards a quarter of the time.
+* The Europe Control exploiter does not win through contested battlegrounds left alone: it flips them outright
+  (a turn-1 coup of Italy, then more Ops in West Germany and France than the US spends), which this rule does not
+  touch.
+* In the positions people made, the networks restore 27% against their own 45% and the person's 50%: the
+  difference is in positions outside what self-play produces, and nothing here says what it costs against people.
+
+**What it does not show.** The rule is crude (the repair goes first whatever else the card was for) and only one
+network and one exploiter were tried. A selective repair -- the half that people make -- could gain where a blanket
+one does not; that needs an opponent that breaks as people do.
