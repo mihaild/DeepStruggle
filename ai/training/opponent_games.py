@@ -24,7 +24,12 @@ and `vs_opp_<stem>_learner_us` / `_learner_ussr` per seat; a seat with no game t
 * under `--target-takes` (ai/rewards/take_reward.py), per game: `vs_opp_takes` / `vs_opp_opp_takes` -- battlegrounds the
   learner / the opponent took (the other side held it, a step of the taker's own turned it), `vs_opp_breaks` /
   `vs_opp_opp_breaks` -- the other side's control ended by the breaker's step without its own, and `vs_opp_takes_x` --
-  the learner's clipped take term x. Each side's counts are its own steps' only.
+  the learner's clipped take term x. Each side's counts are its own steps' only;
+* under `--target-region` (ai/rewards/region_reward.py; P57, owner 2026-11-27), per game and region (europe, asia --
+  Southeast Asia included --, middle_east, africa, central_america, south_america, and `all`):
+  `vs_opp_score_vp_<region>` / `vs_opp_opp_score_vp_<region>` -- the scoring VP the learner / its opponent gained there
+  (every scoring of the region, whoever played the card, and final scoring's share; Europe Control's booking left out:
+  it is an ending, `vs_opp_win_by_europe_control`), and `vs_opp_score_x` -- the learner's clipped region term x.
 """
 
 from __future__ import annotations
@@ -63,11 +68,20 @@ TAKE_STEMS: Tuple[Tuple[str, str], ...] = (
     ("takes", "takes_learner"), ("opp_takes", "takes_opponent"), ("breaks", "breaks_learner"),
     ("opp_breaks", "breaks_opponent"), ("takes_x", "takes_x"))
 
+#: Under --target-region: each per-game scoring statistic's stem and the episode key the region reward recorded it
+#: under (RegionTargetedReward.episode_stats), all from the learner's side.
+SCORE_REGIONS: Tuple[str, ...] = ("europe", "asia", "middle_east", "africa", "central_america", "south_america", "all")
+SCORE_STEMS: Tuple[Tuple[str, str], ...] = (
+    tuple((f"score_vp_{r}", f"score_vp_learner_{r}") for r in SCORE_REGIONS)
+    + tuple((f"opp_score_vp_{r}", f"score_vp_opponent_{r}") for r in SCORE_REGIONS)
+    + (("score_x", "score_x"),))
+
 #: Every stem a seat group carries (the pooled and per-seat keys are `vs_opp_<stem>[<suffix>]`).
 STEMS: Tuple[str, ...] = (
     ("games", "win_rate", "draw_rate", "loss_rate", "win_rate_ema", "target_win_rate",
      "mean_turn", "mean_ply", "mean_vp", "mean_vp_margin")
     + tuple(stem for stem, _key in TAKE_STEMS)
+    + tuple(stem for stem, _key in SCORE_STEMS)
     + tuple(f"{kind}_by_{e}" for kind in ("win", "loss") for e in ENDING_STEMS))
 
 
@@ -113,7 +127,7 @@ def _group(episodes: Sequence[Mapping[str, Any]], suffix: str,
     plies = [float(ep["ply"]) for ep in episodes if "ply" in ep]
     if plies:
         out[f"{PREFIX}mean_ply{suffix}"] = float(np.mean(plies))
-    for stem, key in TAKE_STEMS:
+    for stem, key in TAKE_STEMS + SCORE_STEMS:
         vals = [float(ep[key]) for ep in episodes if key in ep]
         if vals:
             out[f"{PREFIX}{stem}{suffix}"] = float(np.mean(vals))

@@ -489,9 +489,17 @@ def _next_index(flags: np.ndarray, strict: bool) -> np.ndarray:
 
 
 def next_decision_targets(t: np.ndarray, e: np.ndarray, side: np.ndarray, players: np.ndarray, dones: np.ndarray,
-                          rewards: np.ndarray, rets: np.ndarray, learner: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+                          rewards: np.ndarray, rets: np.ndarray, learner: np.ndarray,
+                          side_rewards: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
     """`next_decision_target` for many rows at once: per row (buffer step t, env e, side +1 / -1) the target and
-    whether it has one. Shared by the afterstate rows and the pre-deal critic's (nash_pg._build_predeal_targets)."""
+    whether it has one. Shared by the afterstate rows and the pre-deal critic's (nash_pg._build_predeal_targets).
+
+    ``side_rewards`` (2, T, N; a `per_side` reward, P57, owner 2026-11-27): each side's own reward per step. The
+    target is then the side's rewards from step t -- the step the moment lies in, whose reward is booked at its end,
+    after every moment of it -- up to its next decision (exclusive) or through the game's end, plus that decision's
+    return: the per-player chain's own return measured from the moment (RolloutBuffer._gae_per_player_both). Without
+    it the target is the next decision's return or the terminal reward (clipped), as before: a terminal-only reward
+    has nothing between."""
     horizon = players.shape[0]
     done_at = _next_index(np.asarray(dones) > 0.5, strict=False)[t, e]
     dec_at = np.where(side == 1, _next_index(np.asarray(players) == 1, strict=True)[t, e],
@@ -499,9 +507,36 @@ def next_decision_targets(t: np.ndarray, e: np.ndarray, side: np.ndarray, player
     ends = (done_at < dec_at) & (done_at < horizon)
     decides = ~ends & (dec_at < horizon)
     dn, dd = np.minimum(done_at, horizon - 1), np.minimum(dec_at, horizon - 1)
-    result = np.clip(np.asarray(rewards)[dn, e] * np.asarray(players)[dn, e] * side, -1.0, 1.0)
     keep = ends | (decides & np.asarray(learner, dtype=bool)[dd, e])
+    if side_rewards is not None:
+        sr = np.asarray(side_rewards, dtype=np.float64)
+        if sr.shape != (2,) + tuple(players.shape):
+            raise ValueError(f"side_rewards must be (2, T, N) = (2, {players.shape[0]}, {players.shape[1]}), got {sr.shape}")
+        cum = np.concatenate([np.zeros((2, 1, sr.shape[2])), np.cumsum(sr, axis=1)], axis=1)   # (2, T + 1, N)
+        q = np.where(side == 1, 0, 1)
+        stop = np.minimum(np.where(ends, done_at + 1, dec_at), horizon)                          # exclusive
+        paid = cum[q, stop, e] - cum[q, t, e]
+        return (paid + np.where(decides, np.asarray(rets)[dd, e], 0.0)).astype(np.float32), keep
+    result = np.clip(np.asarray(rewards)[dn, e] * np.asarray(players)[dn, e] * side, -1.0, 1.0)
     return np.where(ends, result, np.asarray(rets)[dd, e]).astype(np.float32), keep
+
+
+def remap_terminal_faces(rows: AfterstateRows, values_of: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
+                         ) -> None:
+    """P57 (owner, 2026-11-27): under a reward that pays each side its own (``per_side``), a die face that ends the game
+    is worth what the step would pay the decider's side had it ended there -- `values_of(envs, sides, results)`, the
+    reward's ``terminal_face_values`` read right after the step -- instead of the bare result (+1 / 0 / -1), which is
+    that payment only for the plain win/loss reward. The node's roll average (`fill_node_values`) and a side's
+    last-moment value then measure the same return as the chain's targets. Faces that do not end the game are read
+    by the critic, as before."""
+    if rows.face_term is None or rows.face_res is None or rows.face_row is None or not bool(np.any(rows.face_term)):
+        return
+    term = np.flatnonzero(np.asarray(rows.face_term, dtype=bool))
+    owner = np.asarray(rows.face_row, dtype=np.int64)[term]
+    res = np.array(rows.face_res, dtype=np.float32, copy=True)
+    res[term] = np.asarray(values_of(np.asarray(rows.envs)[owner], np.asarray(rows.sides)[owner], res[term]),
+                           dtype=np.float32)
+    rows.face_res = res
 
 
 def _read_mask(rows: AfterstateRows) -> Optional[np.ndarray]:
@@ -789,10 +824,12 @@ def learner_seat_rows(t: np.ndarray, e: np.ndarray, side: np.ndarray, learner_se
 
 
 def build_targets(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np.ndarray, rewards: np.ndarray,
-                  rets: np.ndarray, learner: np.ndarray, device: Any, learner_seat: Optional[np.ndarray] = None
+                  rets: np.ndarray, learner: np.ndarray, device: Any, learner_seat: Optional[np.ndarray] = None,
+                  side_rewards: Optional[np.ndarray] = None
                   ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor]]:
     """(observations, targets, kinds) of the rows that have a target, or Nones. With `learner_seat` (per buffer row,
-    the learner's seat: --update-learner-rows-only), a row of a seat the learner does not play is dropped too."""
+    the learner's seat: --update-learner-rows-only), a row of a seat the learner does not play is dropped too.
+    `side_rewards`: a per-side reward's (2, T, N) record (`next_decision_targets`)."""
     rows = [r for r in rows if len(r.envs)]
     if not rows:
         return None, None, None
@@ -800,7 +837,7 @@ def build_targets(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np
     e = np.concatenate([r.envs for r in rows]).astype(np.int64)
     side = np.concatenate([r.sides for r in rows]).astype(np.int64)
     kinds = np.concatenate([r.kinds for r in rows]).astype(np.int64)
-    target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner)
+    target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner, side_rewards)
     # P56, the exact walk (owner, 2026-11-22): the critic is never trained at a state waiting on a die -- the
     # observation does not show which roll is pending --, so its before-roll rows (exactly the rows that wait on one)
     # stay nodes of the advantage and out of the value loss.

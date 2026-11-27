@@ -10,8 +10,18 @@ class RewardCalculator(Protocol):
     """Abstract interface for perspective-aligned reward calculation and zero-sum credit assignment.
 
     ``terminal_only``: True when every non-terminal step's reward is 0 (the payoff arrives only with the game's end).
-    --per-player-gae requires it (fix verification V-5, 2026-11-22): the side not to move at a rollout's end
-    bootstraps from its own last afterstate moment, so intermediate rewards after that moment would be counted twice.
+    --per-player-gae requires it (fix verification V-5, 2026-11-22) of a zero-sum reward: the side not to move at a
+    rollout's end bootstraps from its own last afterstate moment, so intermediate rewards after that moment would be
+    counted twice.
+
+    ``per_side`` (optional, P57, owner 2026-11-27): True for a reward that pays each side its own, densely or not,
+    and is not zero-sum. It then also has ``compute_side_rewards`` (same arguments) returning (2, N): the US's
+    reward then the USSR's, each in its own frame. --per-player-gae accepts it whether or not it is terminal-only:
+    each side's reward joins that side's own chain (RolloutBuffer._gae_per_player_both), and the bootstrap from a
+    side's last moment adds none of the rewards that moment's value already holds. It may also have
+    ``terminal_face_values(envs, sides, results)``: a die face that ends the game, valued as the step would pay
+    that side if it did (the afterstate node's roll average; ai/training/afterstate_critic.remap_terminal_faces).
+    Without --per-player-gae it is refused (the interleaved recursion reads one zero-sum reward).
     """
 
     terminal_only: bool

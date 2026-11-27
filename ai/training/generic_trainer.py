@@ -2158,6 +2158,7 @@ def train_pipeline(
     region_loss_share: float = 0.2,
     region_scale_ussr: Optional[float] = None,
     region_control_win: float = 1.0,
+    region_dense_share: Optional[float] = None,
     region_floor: float = -1.0,
     region_cap: float = 2.0,
     region_weight: float = 0.8,
@@ -2390,10 +2391,13 @@ def train_pipeline(
     if per_player_gae:
         # Fix verification V-5 (owner, 2026-11-22): checked again by NashPGTrainer, here before anything is built.
         check_per_player_gae(afterstate_value_coef, afterstate_frac, gamma)
-        if reward_scheme != "terminal" or vp_potential or target_region:
-            raise ValueError("--per-player-gae needs a terminal-only reward (--reward-scheme terminal, no --vp-potential "
-                             "or --target-region): the side not to move at a rollout's end bootstraps from its own last "
-                             "afterstate moment, and the intermediate rewards after it would be counted twice")
+        if reward_scheme != "terminal" or vp_potential:
+            # --target-region is accepted (P57, owner 2026-11-27): under --per-player-gae it pays the learner's seat
+            # alone (per_side), and the pass takes each side's rewards on its own chain.
+            raise ValueError("--per-player-gae needs a terminal-only reward (--reward-scheme terminal, no --vp-potential) "
+                             "or a per-side one (--target-region): the side not to move at a rollout's end bootstraps "
+                             "from its own last afterstate moment, and a zero-sum reward's intermediate rewards after it "
+                             "would be counted twice")
     if critic_prior_window > 0:
         # Audit T-5 (owner, 2026-11-22). The prior shifts the stored win values of pool games (and the value loss's
         # current ones) by the opponent's prior; every mechanism below reads or trains the raw, unshifted critic
@@ -2645,6 +2649,7 @@ def train_pipeline(
         "region_loss_share": float(region_loss_share),
         "region_scale_ussr": region_scale_ussr,
         "region_control_win": float(region_control_win),
+        "region_dense_share": None if region_dense_share is None else float(region_dense_share),
         "region_floor": float(region_floor),
         "region_cap": float(region_cap),
         "region_weight": float(region_weight),
@@ -3001,14 +3006,19 @@ def train_pipeline(
                                            win_bonus=float(region_win_bonus), loss_share=float(region_loss_share),
                                            floor=float(region_floor), cap=float(region_cap),
                                            scale_ussr=None if region_scale_ussr is None else float(region_scale_ussr),
-                                           control_win=float(region_control_win))
+                                           control_win=float(region_control_win),
+                                           dense_share=None if region_dense_share is None else float(region_dense_share),
+                                           per_side=bool(per_player_gae))
         _seat = (f"the {opponent_lock_side} seat's" if opponent_lock_side else
                  "the exploiter's (both seats, drawn per game; US / USSR scale "
                  f"{region_scale:g} / {region_scale_ussr})")
         print(f"[reward] region-targeted ({target_region}): x = {_seat} net VP from it (in game "
               f"and final scoring) / {region_scale:g}, clipped to [{region_floor:g}, {region_cap:g}]; a win pays "
               f"{region_win_bonus:g} + {region_weight:g}x, a loss -1 + {region_loss_share * region_weight:g}x, a draw "
-              f"{region_loss_share * region_weight:g}x", flush=True)
+              f"{region_loss_share * region_weight:g}x; {reward_calc.dense_share * region_weight:g} x the change in x "
+              f"paid at each scoring, the rest at the end"
+              + ("; paid to the learner's seat alone, each side's rewards on its own per-player chain (per_side)"
+                 if reward_calc.per_side else ""), flush=True)
     elif target_takes:
         reward_calc = TakeTargetedReward({"us": 1, "ussr": -1}[str(opponent_lock_side)], float(takes_scale),
                                          int(num_envs), weight=float(takes_weight), win_bonus=float(takes_win_bonus),
@@ -4102,7 +4112,8 @@ def train_pipeline(
             # P48b: the restart pool's (restart/...) by prefix as well.
             if (_ok.startswith("opp_") or _ok.startswith("prior_") or _ok.startswith("restart/")
                     or _ok.startswith("afterstate") or _ok.startswith("setup_random")
-                    or _ok.startswith("region/") or _ok.startswith("takes/")) \
+                    or _ok.startswith("region/") or _ok.startswith("takes/")
+                    or _ok.startswith("side_rewards/")) \
                     and isinstance(_ov, (int, float)):
                 step_metrics[_ok] = float(_ov)
         # Per-seat learning signal, by name pattern for the same reason: the buffer computed

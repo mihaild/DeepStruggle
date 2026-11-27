@@ -75,6 +75,11 @@ class RolloutBuffer:
         self.actions = torch.zeros((buffer_size, num_envs), dtype=torch.long, device=self.device)
         self.log_probs = torch.zeros((buffer_size, num_envs), dtype=torch.float32, device=self.device)
         self.rewards = torch.zeros((buffer_size, num_envs), dtype=torch.float32, device=self.device)
+        #: P57 (owner, 2026-11-27): each side's own reward per step, (2, T, N) on the host -- row 0 the US's, row 1 the
+        #: USSR's, each in its own frame -- from a reward that pays the sides separately (`per_side`, not zero-sum).
+        #: None until a step passes `side_rewards` to `add`; then every step must. Read only by the per-player pass,
+        #: which credits each side's reward to that side's own open transition (`_gae_per_player_both`).
+        self.side_rewards: Optional[np.ndarray] = None
         self.dones = torch.zeros((buffer_size, num_envs), dtype=torch.bool, device=self.device)
         self.values_win = torch.zeros((buffer_size, num_envs), dtype=torch.float32, device=self.device)
         self.values_vp = torch.zeros((buffer_size, num_envs), dtype=torch.float32, device=self.device)
@@ -208,8 +213,10 @@ class RolloutBuffer:
         has_search: Optional[torch.Tensor] = None,
         rngs: Optional[np.ndarray | torch.Tensor] = None,
         held: Optional[torch.Tensor] = None,
+        side_rewards: Optional[np.ndarray] = None,
     ) -> None:
-        """Appends a single environment step across all parallel environments."""
+        """Appends a single environment step across all parallel environments. ``side_rewards`` (2, num_envs): each
+        side's own reward this step (a `per_side` reward; see `self.side_rewards`)."""
         if isinstance(obs, np.ndarray):
             obs = torch.from_numpy(obs)
         if isinstance(masks, np.ndarray):
@@ -224,6 +231,19 @@ class RolloutBuffer:
             players = torch.from_numpy(players)
         if isinstance(turns, np.ndarray):
             turns = torch.from_numpy(turns)
+
+        if side_rewards is not None:
+            sr = np.asarray(side_rewards, dtype=np.float32)
+            if sr.shape != (2, self.num_envs):
+                raise ValueError(f"side_rewards must be (2, num_envs) = (2, {self.num_envs}), got {sr.shape}")
+            if self.side_rewards is None:
+                if self.step != 0:
+                    raise ValueError("side_rewards began mid-rollout: every step of a rollout must carry them")
+                self.side_rewards = np.zeros((2, self.buffer_size, self.num_envs), dtype=np.float32)
+            self.side_rewards[:, self.step] = sr
+        elif self.side_rewards is not None:
+            raise ValueError("a per-side reward's buffer got a step without side_rewards: each side's chain would "
+                             "silently miss that step's rewards")
 
         self.obs[self.step].copy_(obs)
         self.masks[self.step].copy_(masks)
@@ -322,6 +342,9 @@ class RolloutBuffer:
         if mode != "off" and per_player_gae:
             raise ValueError("block lambda is defined on the interleaved GAE recursion; "
                              "per_player_gae replaces it.")
+        if self.side_rewards is not None and not per_player_gae:
+            raise ValueError("per-side rewards (each side paid its own, not zero-sum) need per_player_gae: the "
+                             "interleaved recursion reads one zero-sum reward with a sign flip")
         if per_player_gae and last_side_vp is None:
             raise ValueError("per_player_gae takes returns_vp along each side's own chain and needs last_side_vp, each "
                              "side's own VP estimate past the buffer; the interleaved trace's negated bootstrap of the "
@@ -652,6 +675,14 @@ class RolloutBuffer:
         Rewards are zero-sum and stored in the acting player's frame, so a step's reward accrues to
         player q as ``rewards[t] * players[t] * q`` -- which is how the opponent's moves enter q's
         return without any value being negated.
+
+        P57 (owner, 2026-11-27): with ``side_rewards`` (a `per_side` reward, each side paid its own, not zero-sum) q's
+        reward at step t is ``side_rewards[q, t]`` instead, whoever decided step t (q, the opponent, or the step that
+        ended the game): it joins q's transition open at that step, from q's last decision to its next one. The other
+        side's rewards never enter q's chain. A reward is booked at the END of the step it arose in, after every
+        captured moment of that step (the afterstate rows), so a moment's value is the expected return from it
+        including the whole step's reward; the side not to move at the rollout's end bootstraps from such a moment of
+        its own last decision and adds none of that decision's step reward or any later one (``moment_boot``).
         """
         adv, ret, node_adv = self._gae_per_player_both(gamma, gae_lambda, last_v_win, last_players, node,
                                                        last_side_values)
@@ -698,14 +729,22 @@ class RolloutBuffer:
         last_v = (last_v_win.float() * last_players.float()).cpu().numpy().astype(np.float32)   # US frame
         lv_us = last_v.copy()
         lv_ussr = -last_v
+        boot = np.zeros((0, 0), np.uint8)
         if last_side_values is not None:
             # Audit T-4(2): the side not to move at the end bootstraps from its own last trained moment where it has
             # one, not from the negated value of the side to move.
             lp = last_players.cpu().numpy()
             own = last_side_values.cpu().numpy().astype(np.float32) if isinstance(last_side_values, torch.Tensor) \
                 else np.asarray(last_side_values, dtype=np.float32)
-            lv_us = np.where((lp != 1) & np.isfinite(own[0]), own[0], lv_us).astype(np.float32)
-            lv_ussr = np.where((lp != -1) & np.isfinite(own[1]), own[1], lv_ussr).astype(np.float32)
+            from_moment = np.stack([(lp != 1) & np.isfinite(own[0]), (lp != -1) & np.isfinite(own[1])])
+            lv_us = np.where(from_moment[0], own[0], lv_us).astype(np.float32)
+            lv_ussr = np.where(from_moment[1], own[1], lv_ussr).astype(np.float32)
+            # P57: that moment's value already holds the rewards of the side's last decision's step and every later
+            # one (a reward is booked at the end of the step it arose in, after every moment of it), so the pass adds
+            # none of them again. With a terminal-only reward there is none to add: unchanged bit for bit.
+            boot = np.ascontiguousarray(from_moment.astype(np.uint8))
+        side_rewards = (np.ascontiguousarray(self.side_rewards[:, :T], dtype=np.float32) if self.side_rewards is not None
+                        else np.zeros((0, 0, 0), np.float32))
         lv_us = np.ascontiguousarray(lv_us)
         lv_ussr = np.ascontiguousarray(lv_ussr)
         if node is not None:
@@ -727,7 +766,7 @@ class RolloutBuffer:
         # Each env's backward pass in C++, in parallel (ts.gae_per_player): the arithmetic of the numpy loop it
         # replaced, in float32 (tests/training/test_afterstate_advantage.py keeps that loop as the reference).
         ts.gae_per_player(players, dones, rewards, values, lv_us, lv_ussr, float(gamma), float(gae_lambda), u_all,
-                          post_all, lam_opp, extra, ntgt, adv, ret, nadv)
+                          post_all, lam_opp, extra, ntgt, side_rewards, boot, adv, ret, nadv)
         a_t = torch.from_numpy(adv).to(dev)
         r_t = torch.from_numpy(ret).to(dev)
         return a_t, r_t, (torch.from_numpy(nadv).to(dev) if node is not None else a_t)

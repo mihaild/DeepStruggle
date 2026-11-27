@@ -28,6 +28,7 @@ from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, poli
 from ai.training.generic_trainer import _resolve_run_dir
 from ai.training.online_distill import DistillConfig, run_online_distillation
 from ai.training.value_fit import _git
+from ai.rewards.region_reward import parse_regions
 
 
 #: The ladder axes that `--arch ladder` requires. Listed once so the error names all of them.
@@ -195,6 +196,15 @@ def _run_online_distill(args: argparse.Namespace) -> None:
         "ladder_config": {**cfg, "obs_features": obs_feature_bits(args.obs_features)},
         "git_commit": _git("rev-parse", "HEAD"), "seed_env": seed_env}
     run_online_distillation(student, dcfg, run_dir, meta, lr_mults=mults)
+
+
+def _target_region(spec: str) -> str:
+    """--target-region's value, checked (ai/rewards/region_reward.parse_regions): a region, 'all' or a list."""
+    try:
+        parse_regions(spec)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return str(spec)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -781,9 +791,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "its higher advantage spread are both that reach -- swept over lambda the two lie on one "
                              "frontier (2026-11-20). Use --gae-lambda 0.96 (0.98 squared) to match the default at 0.98. "
                              "Needs the afterstate critic at every decision (--afterstate-value-coef > 0 --afterstate-frac "
-                             "1.0), a terminal-only reward (--reward-scheme terminal, no --vp-potential / --target-region) "
+                             "1.0), a terminal-only reward (--reward-scheme terminal, no --vp-potential) or a per-side "
+                             "one (--target-region, paid to the learner's seat alone and densely; P57, owner 2026-11-27) "
                              "and --gamma 1.0: the side not to move at a rollout's end bootstraps from its own last "
-                             "afterstate moment (fix verification V-5, 2026-11-22; refused otherwise).")
+                             "afterstate moment, whose value holds every reward of its last decision's step on (fix "
+                             "verification V-5, 2026-11-22; refused otherwise). A per-side reward's payment to a side at "
+                             "any step joins that side's open transition; the other side's never enters its chain.")
     parser.add_argument("--same-perspective-bootstrap", action="store_true", default=False,
                         help="Bootstrap the value target from V(s_{t+1}, p_t) -- the resulting "
                              "state as seen by the player who just moved -- instead of negating "
@@ -1284,9 +1297,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Searched-game rows sampled from the replay store per minibatch.")
     parser.add_argument("--afterstate-value-coef", type=float, default=0.0,
                         help="The critic at every moment of a side's turn (ai/training/afterstate_critic.py, owner 2026-11-18): right after its decision and before / after each of its die rolls, from its own perspective, as an extra value-loss term: the mean squared error over its own rows, times this x --vf-coef. The coefficient is the term's TOTAL weight relative to the main value loss (itself a mean over a minibatch's decision rows), not a per-row weight: at 1.0 an afterstate row weighs ~2.7x a decision row (~6,000 rows a 16,384 minibatch, R170). Each row takes the lambda-return of the side's next decision (the result where the game ends first). 0 = off. Lets a player read the critic after any move (CriticArgmaxAgent, critic: specs).")
-    parser.add_argument("--target-region", default=None,
-                        choices=["europe", "asia", "middle_east", "africa", "central_america", "south_america"],
-                        help="A per-region exploiter (owner, 2026-11-19; ai/rewards/region_reward.py): with the terminal scheme and --opponent-lock-side, the learner seat's net VP from the region (every scoring of it, either side's card, and its share of final scoring; Southeast Asia counts as Asia) / --region-scale, clipped, pays --region-weight x it in a won game (plus --region-win-bonus) and --region-loss-share of that in a lost one (minus 1).")
+    parser.add_argument("--target-region", default=None, type=_target_region,
+                        help="A per-region exploiter (owner, 2026-11-19; ai/rewards/region_reward.py): with the terminal scheme and --opponent-lock-side, the learner seat's net VP from the region (every scoring of it, either side's card, and its share of final scoring; Southeast Asia counts as Asia) / --region-scale, clipped, pays --region-weight x it in a won game (plus --region-win-bonus) and --region-loss-share of that in a lost one (minus 1). One of europe, asia, middle_east, africa, central_america, south_america; or 'all' / a comma-separated list (P57, owner 2026-11-27: the scoring-VP exploiter, every named region's scorings summed into one term, clipped once). Under --per-player-gae the reward pays the learner's seat alone (per_side), each side's rewards on its own chain.")
+    parser.add_argument("--region-dense-share", type=float, default=None,
+                        help="--target-region: the share of the VP term (--region-weight x x) paid at the step each scoring happens (default: --region-loss-share, the region exploiters' form); the rest is settled at the game's end, so a game's total is unchanged (a lost game gives back the part above --region-loss-share). P57: 1.0, the whole term at each scoring.")
     parser.add_argument("--region-scale", type=float, default=0.0,
                         help="The region's 90th-percentile net VP in the main's own self-play in that seat (required with --target-region).")
     parser.add_argument("--region-scale-ussr", type=float, default=None,
@@ -1625,6 +1639,7 @@ def main():
             region_loss_share=args.region_loss_share,
             region_scale_ussr=args.region_scale_ussr,
             region_control_win=args.region_control_win,
+            region_dense_share=args.region_dense_share,
             region_floor=args.region_floor,
             region_cap=args.region_cap,
             region_weight=args.region_weight,

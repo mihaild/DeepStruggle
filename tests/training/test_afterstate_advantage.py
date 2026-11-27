@@ -254,13 +254,18 @@ def test_the_merged_gather_is_the_two_gathers() -> None:
     assert seen > 0
 
 
-def _gae_numpy(players, dones, rewards, values, last_v, gamma, lam, node, last_ussr=None):
-    """The numpy per-player loop ts.gae_per_player replaced (RolloutBuffer._gae_per_player_both before it moved to C++)."""
+def _gae_numpy(players, dones, rewards, values, last_v, gamma, lam, node, last_ussr=None, side_rewards=None,
+               boot=None):
+    """The numpy per-player loop ts.gae_per_player replaced (RolloutBuffer._gae_per_player_both before it moved to C++).
+    P57: `side_rewards` (2, T, N) each side's own reward in place of rewards x mover x side; `boot` (2, N) the sides
+    whose bootstrap is a moment of their own last decision (no reward of that decision's step or later is added)."""
     T, N = players.shape
     adv = np.zeros((T, N), np.float32); ret = np.zeros((T, N), np.float32); nadv = np.zeros((T, N), np.float32)
     lv = {1: last_v, -1: (-last_v if last_ussr is None else last_ussr)}
     st = {q: {"A": np.zeros(N, np.float32), "An": np.zeros(N, np.float32), "V": lv[q].astype(np.float32),
-              "R": np.zeros(N, np.float32), "gap": np.zeros(N, np.float32), "has": np.ones(N, bool)} for q in (1, -1)}
+              "R": np.zeros(N, np.float32), "gap": np.zeros(N, np.float32), "has": np.ones(N, bool),
+              "skip": (np.zeros(N, bool) if boot is None else np.asarray(boot[0 if q == 1 else 1], bool).copy())}
+          for q in (1, -1)}
     g, lm = np.float32(gamma), np.float32(lam)
     for t in range(T - 1, -1, -1):
         if dones[t].any():
@@ -268,11 +273,13 @@ def _gae_numpy(players, dones, rewards, values, last_v, gamma, lam, node, last_u
                 for k in ("A", "An", "V", "R", "gap"):
                     st[q][k] = np.where(dones[t], np.float32(0), st[q][k])
                 st[q]["has"] = st[q]["has"] & ~dones[t]
+                st[q]["skip"] = st[q]["skip"] & ~dones[t]
         r_t = rewards[t] * players[t].astype(np.float32)
         v_t = values[t]
         for q in (1, -1):
             c = st[q]
-            c["R"] = c["R"] + r_t * np.float32(q)
+            r_q = r_t * np.float32(q) if side_rewards is None else side_rewards[0 if q == 1 else 1, t]
+            c["R"] = np.where(c["skip"], c["R"], c["R"] + r_q)
             c["gap"] = c["gap"] + np.float32(1)
             mv = players[t] == q
             disc = np.power(g, c["gap"]).astype(np.float32)
@@ -289,6 +296,7 @@ def _gae_numpy(players, dones, rewards, values, last_v, gamma, lam, node, last_u
             c["A"] = np.where(mv, a, c["A"]); c["An"] = np.where(mv, an, c["An"])
             c["V"] = np.where(mv, v_t, c["V"]); c["R"] = np.where(mv, np.float32(0), c["R"])
             c["gap"] = np.where(mv, np.float32(0), c["gap"]); c["has"] = c["has"] | mv
+            c["skip"] = c["skip"] & ~mv
     return adv, ret, nadv
 
 
@@ -314,7 +322,17 @@ def test_the_cpp_per_player_pass_is_the_numpy_loop() -> None:
             want = _gae_numpy(players, dones, rewards, values, last_v, gamma, 0.96, (u, post, lo, ex, nt), last_r)
             got = [np.zeros((T2, N2), np.float32) for _ in range(3)]
             ts.gae_per_player(players, dones.astype(np.uint8), rewards, values, last_v, last_r, gamma, 0.96, u, post, lo,
-                              ex, nt, *got)
+                              ex, nt, np.zeros((0, 0, 0), np.float32), np.zeros((0, 0), np.uint8), *got)
+            for a, b in zip(got, want):
+                assert np.allclose(a, b, atol=2e-6)
+            # P57: per-side dense rewards and the bootstrap from a side's own last moment, against the same loop.
+            sr = np.where(rng.random((2, T2, N2)) < 0.15, rng.uniform(-0.3, 0.3, (2, T2, N2)), 0).astype(np.float32)
+            boot = (rng.random((2, N2)) < 0.5).astype(np.uint8)
+            want = _gae_numpy(players, dones, rewards, values, last_v, gamma, 0.96, (u, post, lo, ex, nt), last_r,
+                              side_rewards=sr, boot=boot)
+            got = [np.zeros((T2, N2), np.float32) for _ in range(3)]
+            ts.gae_per_player(players, dones.astype(np.uint8), rewards, values, last_v, last_r, gamma, 0.96, u, post, lo,
+                              ex, nt, sr, boot, *got)
             for a, b in zip(got, want):
                 assert np.allclose(a, b, atol=2e-6)
 

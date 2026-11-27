@@ -37,7 +37,8 @@ from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
 from ai.training.afterstate_critic import build_targets as build_afterstate_targets
 from ai.training.afterstate_critic import learner_seat_rows
 from ai.training.afterstate_critic import (last_moment_values, last_moment_vp_values, missing_last_moments,
-                                           next_decision_targets, node_tensors, read_all_node_values)
+                                           next_decision_targets, node_tensors, read_all_node_values,
+                                           remap_terminal_faces)
 from ai.training.restart_pool import critic_judge
 from ai.rewards.region_reward import RegionTargetedReward
 from ai.rewards.take_reward import TakeTargetedReward
@@ -1040,8 +1041,7 @@ class BaseNashPGTrainer:
                                         lr_mults=lr_mults)
 
         self.env = env if env is not None else TsVectorizedEnv(num_envs=self.num_envs, base_seed=int(time.time()))
-        if self.per_player_gae:
-            self._require_terminal_only(self.env.reward_calc)
+        check_reward_form(self.env.reward_calc, self.per_player_gae)
         # Tier-1 critic discrimination. Holds one sample per game per turn until that
         # game's winner is known; costs an integer compare per env per step.
         self.critic_tracker = CriticTracker(num_envs=self.num_envs)
@@ -1500,19 +1500,20 @@ class BaseNashPGTrainer:
             self.head_init[name].copy_(p0.to(self.head_init[name].device))
 
     def set_reward_calculator(self, reward_calc: Any) -> None:
-        if self.per_player_gae:
-            self._require_terminal_only(reward_calc)
+        check_reward_form(reward_calc, self.per_player_gae)
         self.env.reward_calc = reward_calc
 
     @staticmethod
     def _require_terminal_only(reward_calc: Any) -> None:
         """Fix verification V-5 (2026-11-22): --per-player-gae's end-of-rollout bootstrap from a side's own last
         afterstate moment already holds the rewards after that moment, which the pass adds again on top: only a reward
-        paid at the game's end alone (RewardCalculator.terminal_only) leaves nothing to count twice."""
+        paid at the game's end alone (RewardCalculator.terminal_only) leaves nothing to count twice -- or one that pays
+        each side its own (`per_side`, P57), whose rewards the pass leaves out of such a bootstrap."""
         if not bool(getattr(reward_calc, "terminal_only", False)):
-            raise ValueError(f"--per-player-gae needs a terminal-only reward (--reward-scheme terminal, no --vp-potential "
-                             f"or --target-region; got {type(reward_calc).__name__}): intermediate rewards after a side's "
-                             "last decision would be counted twice at the rollout's end")
+            raise ValueError(f"--per-player-gae needs a terminal-only reward (--reward-scheme terminal, no --vp-potential; "
+                             f"got {type(reward_calc).__name__}) or a per-side one (per_side, e.g. --target-region under "
+                             "--per-player-gae): a zero-sum reward's intermediate rewards after a side's last decision "
+                             "would be counted twice at the rollout's end")
 
     def set_slice_turn_boundaries(self, slice_boundaries: bool) -> None:
         self.slice_turn_boundaries = slice_boundaries
@@ -2441,6 +2442,11 @@ class BaseNashPGTrainer:
                 _asr = self.afterstate.after(self.env.runner, self.buffer.step, np.asarray(self._dones_np) > 0.5,
                                              self.device)
                 if _asr is not None:
+                    _face_fn = getattr(self.env.reward_calc, "terminal_face_values", None)
+                    if _face_fn is not None and bool(getattr(self.env.reward_calc, "per_side", False)):
+                        # P57: a die face that ends the game is worth what this step would pay that side (read now,
+                        # before the next step moves the reward's per-game totals), not the bare result.
+                        remap_terminal_faces(_asr, _face_fn)
                     self._as_rows.append(_asr)
             if self._predeal_on:
                 _pf, _pus, _pussr = self.env.runner.get_predeal()
@@ -2519,6 +2525,7 @@ class BaseNashPGTrainer:
                 next_values_own=next_own_t,
                 rngs=_rngs_np,
                 held=(torch.from_numpy(_hold).to(self.device) if _hold is not None else None),
+                side_rewards=self._info.get("side_rewards"),
             )
 
             # v_win is from the *acting* player's perspective; multiplying by the acting
@@ -2747,6 +2754,13 @@ class BaseNashPGTrainer:
             metrics.update(self.afterstate.metrics())
         if isinstance(self.env.reward_calc, (RegionTargetedReward, TakeTargetedReward)):
             metrics.update(self.env.reward_calc.metrics())
+        if self.buffer.side_rewards is not None:
+            # P57: what each side was paid this rollout, and on how many steps -- a seat-locked per-side reward pays
+            # the learner's seat alone, so the other side's two read 0.
+            for _q, _tag in ((0, "us"), (1, "ussr")):
+                _sr = self.buffer.side_rewards[_q]
+                metrics[f"side_rewards/{_tag}_sum"] = float(_sr.sum())
+                metrics[f"side_rewards/{_tag}_steps_paid"] = float(np.count_nonzero(_sr))
         if self.setup_random_frac > 0.0:
             metrics["setup_random_forced"] = float(self.setup_random_forced)
             metrics["setup_random_games"] = float(self.setup_random_games)
@@ -3185,6 +3199,22 @@ def zero_avoid_loss(logits: torch.Tensor, mask: torch.Tensor, own: torch.Tensor,
     return zero_avoid_kl(logits, mask, w) * (w.sum() / own.sum().clamp(min=1.0))
 
 
+def check_reward_form(reward_calc: Any, per_player_gae: bool) -> None:
+    """The reward's form against the advantage's. Fix verification V-5 (2026-11-22): a zero-sum reward under
+    --per-player-gae must be terminal-only -- the pass reads it with a sign per side, and its end-of-rollout
+    bootstrap from a side's own last afterstate moment would count intermediate rewards twice. P57 (owner,
+    2026-11-27): a reward that declares itself ``per_side`` (each side paid its own) is accepted dense: each side's
+    rewards join its own chain and the bootstrap from a moment adds none of those the moment's value holds
+    (RolloutBuffer._gae_per_player_both). A ``per_side`` reward without --per-player-gae is refused: the
+    interleaved recursion reads one zero-sum reward."""
+    per_side = bool(getattr(reward_calc, "per_side", False))
+    if per_side and not per_player_gae:
+        raise ValueError(f"{type(reward_calc).__name__} pays each side its own reward (per_side), which only "
+                         "--per-player-gae takes: the interleaved recursion reads one zero-sum reward")
+    if per_player_gae and not per_side:
+        BaseNashPGTrainer._require_terminal_only(reward_calc)
+
+
 def check_per_player_gae(afterstate_value_coef: float, afterstate_frac: float, gamma: float) -> None:
     """Fix verification V-5 (owner, 2026-11-22): what --per-player-gae needs besides a terminal-only reward
     (BaseNashPGTrainer._require_terminal_only). The chain of the side NOT to move at a rollout's end bootstraps from that
@@ -3257,7 +3287,8 @@ class NashPGTrainer(BaseNashPGTrainer):
         t = np.concatenate([np.full(2 * len(pd.envs), pd.step, dtype=np.int64) for pd in rows])
         e = np.concatenate([np.repeat(np.asarray(pd.envs, dtype=np.int64), 2) for pd in rows])
         side = np.tile(np.array([1, -1], dtype=np.int64), len(e) // 2)
-        target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner)
+        target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner,
+                                             getattr(self.buffer, "side_rewards", None))
         if self._learner_seat_rows is not None:
             # --update-learner-rows-only: a seat the learner plays only; and in a game against the opponent, a row
             # filed at the step its env's game ended belongs to the next game, whose seat the step's record does not
@@ -3500,7 +3531,8 @@ class NashPGTrainer(BaseNashPGTrainer):
             self._as_obs, self._as_tgt, self._as_kind = build_afterstate_targets(
                 _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
                 self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
-                self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows)
+                self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
+                side_rewards=self.buffer.side_rewards)
         _as_rows_n = 0 if self._as_tgt is None else int(self._as_tgt.shape[0])
         # The rows trained on, by kind (the capture's afterstate/rows_* count what was recorded; under
         # --afterstate-advantage the before-roll rows wait on a die and are never trained on).

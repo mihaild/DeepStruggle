@@ -1754,6 +1754,8 @@ NB_MODULE(ts_engine, m) {
                                nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu> lam_opp,
                                nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> extra,
                                nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> ntgt,
+                               nb::ndarray<const float, nb::ndim<3>, nb::c_contig, nb::device::cpu> side_rewards,
+                               nb::ndarray<const uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> moment_boot,
                                nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> adv,
                                nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> ret,
                                nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> nadv) {
@@ -1765,21 +1767,37 @@ NB_MODULE(ts_engine, m) {
               const float* PO = node ? post.data() : nullptr; const float* LO = node ? lam_opp.data() : nullptr;
               const float* EX = node ? extra.data() : nullptr; const float* NT = node ? ntgt.data() : nullptr;
               float* A = adv.data(); float* RT = ret.data(); float* NA = nadv.data();
+              // P57 (owner, 2026-11-27): per-side rewards (2, T, N), each side's own reward in its own frame, in place of
+              // the zero-sum mover-frame `rewards`; (0, 0, 0) for none. moment_boot (2, N): the side's bootstrap past the
+              // buffer is the value of a captured moment of its own last decision, which already holds that decision's
+              // step reward and every later one -- they are not added again; (0, 0) for none.
+              const bool per_side = side_rewards.shape(0) == 2;
+              if (per_side && (side_rewards.shape(1) != static_cast<size_t>(T) || side_rewards.shape(2) != static_cast<size_t>(N)))
+                  throw std::invalid_argument("gae_per_player: side_rewards must be (2, T, N) or (0, 0, 0)");
+              const bool boot = moment_boot.shape(0) == 2;
+              if (boot && moment_boot.shape(1) != static_cast<size_t>(N))
+                  throw std::invalid_argument("gae_per_player: moment_boot must be (2, N) or (0, 0)");
+              const float* SR = per_side ? side_rewards.data() : nullptr;
+              const uint8_t* MB = boot ? moment_boot.data() : nullptr;
               nb::gil_scoped_release release;
               gomp_parallel_for(N, [&](int64_t e) {
                   // Each env's own backward pass; per player q (0: US +1, 1: USSR -1) the advantage (plain and node
                   // chains), value and rewards at q's next own decision, and the gap -- RolloutBuffer._gae_per_player_both.
                   float cA[2] = {0, 0}, cAn[2] = {0, 0}, cV[2], cR[2] = {0, 0}, gap[2] = {0, 0};
                   bool has[2] = {true, true};
+                  // q's rewards are inside its bootstrap until its own last decision (inclusive) or a cut.
+                  bool skip[2] = {MB != nullptr && MB[e] != 0, MB != nullptr && MB[N + e] != 0};
                   cV[0] = LVU[e]; cV[1] = LVR[e];
                   for (int64_t t = T - 1; t >= 0; --t) {
                       const int64_t i = t * N + e;
-                      if (D[i]) { for (int q = 0; q < 2; ++q) { cA[q] = cAn[q] = cV[q] = cR[q] = gap[q] = 0.0f; has[q] = false; } }
+                      if (D[i]) { for (int q = 0; q < 2; ++q) { cA[q] = cAn[q] = cV[q] = cR[q] = gap[q] = 0.0f; has[q] = false; skip[q] = false; } }
                       const float r_t = Rw[i] * static_cast<float>(P[i]);
                       const float v_t = V[i];
                       for (int q = 0; q < 2; ++q) {
                           const float sq = q == 0 ? 1.0f : -1.0f;
-                          cR[q] = cR[q] + r_t * sq;
+                          // A reward paid to q at any step (its own, the opponent's, the end) joins q's open transition.
+                          const float r_q = SR != nullptr ? SR[static_cast<int64_t>(q) * T * N + i] : r_t * sq;
+                          if (!skip[q]) cR[q] = cR[q] + r_q;
                           gap[q] = gap[q] + 1.0f;
                           if (static_cast<float>(P[i]) != sq) continue;
                           const float disc = std::pow(gamma, gap[q]);
@@ -1799,16 +1817,22 @@ NB_MODULE(ts_engine, m) {
                               }
                               NA[i] = an; cAn[q] = an;
                           }
-                          cV[q] = v_t; cR[q] = 0.0f; gap[q] = 0.0f; has[q] = true;
+                          cV[q] = v_t; cR[q] = 0.0f; gap[q] = 0.0f; has[q] = true; skip[q] = false;
                       }
                   }
               });
           }, nb::arg("players"), nb::arg("dones"), nb::arg("rewards"), nb::arg("values"), nb::arg("last_v_us"),
           nb::arg("last_v_ussr"), nb::arg("gamma"), nb::arg("lam"), nb::arg("u"), nb::arg("post"), nb::arg("lam_opp"),
-          nb::arg("extra"), nb::arg("ntgt"), nb::arg("adv"), nb::arg("ret"), nb::arg("nadv"),
+          nb::arg("extra"), nb::arg("ntgt"), nb::arg("side_rewards"), nb::arg("moment_boot"), nb::arg("adv"),
+          nb::arg("ret"), nb::arg("nadv"),
           "Per-player GAE (RolloutBuffer._gae_per_player_both), each env's backward pass in parallel. players int8 "
           "(T, N), dones uint8, rewards / values float32, last_v_us / last_v_ussr (N,): each side's bootstrap past the "
-          "buffer in its own frame; u / post / extra / ntgt (T, N) or (0, 0) for no node, lam_opp (N,). Writes adv, ret (plain chain) and nadv (node chain) for every mover row; other rows are "
+          "buffer in its own frame; u / post / extra / ntgt (T, N) or (0, 0) for no node, lam_opp (N,). side_rewards "
+          "(2, T, N) float32: each side's own reward per step (US then USSR, each in its own frame), joined to that "
+          "side's open transition, in place of the zero-sum rewards x mover; (0, 0, 0) for none. moment_boot (2, N) "
+          "uint8: 1 where the side's bootstrap is a captured moment of its own last decision, whose value holds that "
+          "decision's step reward and every later one (not added again, until the side's own last decision or a cut); "
+          "(0, 0) for none. Writes adv, ret (plain chain) and nadv (node chain) for every mover row; other rows are "
           "left as given.");
 
     m.def("vp_returns_per_player", [](nb::ndarray<const int8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> players,

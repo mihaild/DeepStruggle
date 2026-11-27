@@ -124,7 +124,11 @@ graph TD
 │   │                           # the rollout's random streams alone), side_split.py (a side-split
 │   │                           # network's compiled update and rollout CUDA graphs split the batch by
 │   │                           # side outside the fixed-shape region: one copy per row, not both), ...
-│   ├── rewards/                # reward_calculator.py: perspective-aligned zero-sum reward schemes
+│   ├── rewards/                # reward_calculator.py: perspective-aligned zero-sum reward schemes;
+│   │                           # the exploiters' region_reward.py (one region, or every one: P57's
+│   │                           # scoring-VP reward), take_reward.py; a `per_side` reward pays each side
+│   │                           # its own, which --per-player-gae takes densely, each side's rewards on
+│   │                           # its own chain (rollout_buffer._gae_per_player_both)
 │   ├── search/                 # rollout_root.py, gumbel_root.py, batched_mcts.py, dmcts.py,
 │   │                           # pimcts.py, heuristic_mcts.py
 │   └── eval/                   # probe suite: calibration, ablations, behaviour, human-corpus agreement, ...

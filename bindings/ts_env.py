@@ -613,17 +613,36 @@ class TsVectorizedEnv:
             states = [None] * self.num_envs
 
         # 4. Pure algebraic reward computation via RewardCalculator
-        rewards = self.reward_calc.compute_step_rewards(
-            acting_players=acting_players,
-            dones=dones,
-            terminal_utilities=term_utils,
-            prev_victory_points=prev_vp,
-            curr_victory_points=curr_vp,
-            states=states,
-        )
+        side_rewards: Optional[np.ndarray] = None
+        if bool(getattr(self.reward_calc, "per_side", False)):
+            # P57 (owner, 2026-11-27): a reward that pays each side its own (not zero-sum): (2, N), the US's then the
+            # USSR's, each in its own frame. `rewards` is then the mover's own; only the per-player pass reads them.
+            compute_side_rewards = getattr(self.reward_calc, "compute_side_rewards")
+            side_rewards = np.asarray(compute_side_rewards(
+                acting_players=acting_players,
+                dones=dones,
+                terminal_utilities=term_utils,
+                prev_victory_points=prev_vp,
+                curr_victory_points=curr_vp,
+                states=states,
+            ), dtype=np.float32)
+            if side_rewards.shape != (2, self.num_envs):
+                raise ValueError(f"compute_side_rewards must return (2, num_envs), got {side_rewards.shape}")
+            rewards = np.where(np.asarray(acting_players) == 1, side_rewards[0], side_rewards[1]).astype(np.float32)
+        else:
+            rewards = self.reward_calc.compute_step_rewards(
+                acting_players=acting_players,
+                dones=dones,
+                terminal_utilities=term_utils,
+                prev_victory_points=prev_vp,
+                curr_victory_points=curr_vp,
+                states=states,
+            )
 
         if len(held_idx):
             rewards[held_idx] = 0.0
+            if side_rewards is not None:
+                side_rewards[:, held_idx] = 0.0
         self.ep_lengths += 1
         self.ep_lengths[held_idx] -= 1
         self.ep_rewards += rewards
@@ -680,6 +699,8 @@ class TsVectorizedEnv:
         info["terminal_turns"] = curr_turns
         info["terminal_plies"] = terminal_plies
         info["dones"] = dones
+        if side_rewards is not None:
+            info["side_rewards"] = side_rewards
 
         return obs, masks, rewards, dones, info
 

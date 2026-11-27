@@ -58,7 +58,9 @@ are cited from elsewhere; keep them.
     `before_step(runner)` is called with the runner just before `step_flat_all`, while the cached observations still
     hold the positions about to be played (the take-battleground exploiter, `ai/rewards/take_reward.py`, reads each
     env's control there and again after the step); one with `episode_stats(env)` adds its per-game record to the
-    finished game's `completed_episodes` entry. Calculators without them are untouched.
+    finished game's `completed_episodes` entry. Calculators without them are untouched. A calculator with
+    `per_side = True` (P57, 2026-11-27) is asked `compute_side_rewards(...)` instead of `compute_step_rewards`: (2, N),
+    each side's own reward; `info["side_rewards"]` carries it and the returned `rewards` are the mover's own.
   - **Holding a game** (`TsVectorizedEnv.step(actions, hold=)`, P40 Arm S's searched opponent): a held env is
     sent a card slot its mask refuses, which `StateMachine::step` rejects before touching the game (by the mask
     at a card choice, by the decision-type check elsewhere): the observation, RNG and mask are unchanged and only
@@ -495,7 +497,11 @@ PYTHONPATH=.:build/release .venv/bin/python -m pytest -q tests/bindings    # pyt
   the Cuban Missile Crisis stands against the acting side, and its probe keys the dice stream before each roll under
   keyed chance (S-7).
 * `ts.gae_per_player` takes each side's bootstrap separately (`last_v_us`, `last_v_ussr`) and the afterstate node's
-  later-roll terms (`extra`, `ntgt`; training audit T-1 / T-4).
+  later-roll terms (`extra`, `ntgt`; training audit T-1 / T-4). P57 (2026-11-27): `side_rewards` (2, T, N), each side's
+  own reward per step joined to its own open transition in place of the zero-sum `rewards` x mover ((0, 0, 0): none),
+  and `moment_boot` (2, N), the sides whose bootstrap is a captured moment of their own last decision -- its value
+  holds that decision's step reward and every later one, which the scan then does not add again ((0, 0): none; with a
+  terminal-only reward it changes nothing, bit for bit).
 * `ts.vp_returns_per_player(players, cuts, dones, vps, last_vp_us, last_vp_ussr, ret)` (2026-11-24): the VP head's
   return per side (`RolloutBuffer._vp_returns_per_player`), so under `--per-player-gae` no side's VP target reads
   the other side's VP estimate.

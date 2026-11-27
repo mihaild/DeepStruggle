@@ -93,8 +93,8 @@ def test_the_cli_rejects_a_zero_budget_end_to_end() -> None:
     (dict(per_player_gae=True, afterstate_value_coef=1.0, afterstate_frac=1.0, gamma=0.99), "--gamma 1.0"),
     (dict(per_player_gae=True, afterstate_value_coef=1.0, afterstate_frac=1.0, reward_scheme="shaped"), "terminal-only"),
     (dict(per_player_gae=True, afterstate_value_coef=1.0, afterstate_frac=1.0, vp_potential=0.05), "terminal-only"),
-    (dict(per_player_gae=True, afterstate_value_coef=1.0, afterstate_frac=1.0, target_region="europe"),
-     "terminal-only"),
+    # (--target-region is accepted since P57: under --per-player-gae it pays each side its own, per_side --
+    # tests/training/test_per_side_dense_gae.py.)
     # Audit T-5: the critic prior against mechanisms that read the unshifted critic or treat pool games otherwise.
     (dict(critic_prior_window=200), "needs --opponent-per-game"),
     (dict(critic_prior_window=200, opponent_per_game=True), "needs an opponent pool"),
