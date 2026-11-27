@@ -1,0 +1,58 @@
+# Does the network take back a battleground whose control was broken? (2026-11-27)
+
+**Conclusion.**
+
+* **In its own games the network repairs about as often as people do:** 46% of contested breaks restored with the
+  next card (people 49%), 68% when that card's Ops cover the repair (people 65%).
+* **It is behind people on the cheapest repairs and late:** a repair costing 1 Op is made 52% of the time (people
+  61%), and in turns 8-10 44% (people 54%).
+* **It does not repair more when the breaks are an attack.** T1's US against its Europe Control exploiter restores
+  Italy 52%, France 48% and West Germany 48% of the time, and 54% of repairs its next card covers (68% in
+  self-play) -- in games where each break left is a step toward losing by Europe Control. R181 does better
+  (Italy 73%, France 61%, West Germany 52%) and still leaves a quarter to a half.
+* **Its own opponent seldom punishes a break left alone:** in self-play the breaker controls the battleground
+  after its next play in 24% of the unrepaired cases (14% where the repair cost 1 Op), so leaving it is cheap
+  there.
+
+**Question** (owner, 2026-11-27): the network seems not to recover a battleground that was broken, so battlegrounds
+can be taken from it cheaply.
+
+**Instrument.** A session probe (not in the repository). A game is a list of card plays with the board after each.
+A *break*: a side controlled a battleground before the opponent's action-round play and does not after it;
+*contested* if nobody controls it then, *flipped* if the opponent does. The read is the broken side's next
+action-round play in the same turn: *restored* if it controls the battleground again. The repair cost is the Ops
+needed to control it again by placing influence. Networks play greedy, 400 games, CPU, the running worktree's
+engine build; the human games are the ts-replayer corpus (288 logs, boards from the log's own entries). Per-row
+data: `data/reports/bg_break_*.json` (untracked).
+
+| contested breaks | people | R181 self-play | T1's US vs its Europe Control exploiter | R181's US vs its Europe Control exploiter |
+|:---|---:|---:|---:|---:|
+| breaks a game (all kinds) | 18.4 | 25.6 | 8.4 | 19.9 |
+| contested breaks read | 3,065 | 6,709 | 2,115 (US) | 3,235 (US) |
+| restored with the next card | 49.3% | 46.3% | 43.3% | 47.3% |
+| restored within three own plays of the turn | 55.9% | 55.3% | 48.6% | 55.9% |
+| repair costs 1 Op: restored | 60.6% | 51.6% | 58.0% | 51.3% |
+| repair costs 2 Ops: restored | 46.2% | 48.0% | 38.4% | 50.4% |
+| repair costs 3 Ops: restored | 35.1% | 33.6% | 33.4% | 39.0% |
+| the next card's Ops cover the repair: restored | 64.8% | 67.7% | 54.4% | 68.0% |
+| not restored: the breaker controls it after its next play | 27.8% | 24.3% | 13.7% | 20.8% |
+| turns 1-3 / 4-7 / 8-10: restored | 49.7 / 46.7 / 53.9% | 56.0 / 43.6 / 43.7% | 45.0 / 44.9 / 37.2% | |
+| the US broken / the USSR broken: restored | 51.5 / 46.5% | 50.0 / 41.3% | | |
+| Italy / France / West Germany: restored | n 100-170 each: 46-62% | 72% / - / - | 52% / 48% / 48% | 73% / 61% / 52% |
+
+The three exploiter columns' rows are the US's breaks only (T1: all sides in the cost rows). Networks: R181
+`...+A40-R181` 13,440-13,520M; T1 `E9-A39-R169-S45@1600M+R170` 10,320-10,400M against `+R173` 11,140-11,220M; R181
+against `+A41-R186` 13,860-13,940M.
+
+Other reads:
+
+* A battleground flipped at once (the opponent controls it after its play) is almost never taken back with the
+  next card: 7% by people, 6% by R181.
+* When a contested break is not restored, the side took control of another battleground in 28% of cases (people
+  30%) and broke one of the opponent's in 18% (people 14%).
+* By country in R181's self-play: Italy 72%, Thailand 69%, Brazil 56%, Iran 54%, Pakistan 52%, Venezuela 50%,
+  Algeria 48%, Mexico 46%, Panama 40%, Cuba 29%.
+
+**What it does not show.** Whether leaving a given break is a mistake: a repair is not always the best use of a
+card, and people leave half of them too. The human games are a mixed field with report bias, and their breaks
+arise in other positions than a network's. Greedy play; one network a line.
