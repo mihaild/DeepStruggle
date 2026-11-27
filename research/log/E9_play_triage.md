@@ -65,3 +65,37 @@ By phase and seat, the largest:
 
 **What step 1 does not show.** That people are right. The positions are people's, which a network seldom reaches
 by itself; the corpus is a mixed field with report bias; one network.
+
+## Step 2: nudging the network toward what people do, and pricing it (2026-11-27)
+
+**Verdict: none of the nudges is worth anything against the network itself or against the Europe Control
+exploiter.** Reinforcing a held battleground is free for the US (-0.4 / +0.6 points) and leans positive for the
+USSR (+2.8); answering the opponent's last move, favouring contested battlegrounds and favouring influence each
+cost 3 to 6 points. No nudge lowers the exploiter's Europe Control wins (38.6% -> 39-45%). The differences from
+people in step 1 are real and, against the opponents we have, not weaknesses.
+
+**Instrument.** R181 (13,440-13,520M), greedy, 1,000 games a matchup on the same deals, CPU; one seat nudged, the
+other the unmodified network or R186's USSR. A nudge adds 1.5 to the logits of one class of moves while the side
+is the phasing side, so the network keeps its own ranking inside the class and moves only where it was close
+already. `data/reports/soft_bias_r181.json` (untracked). One standard error of a score is 1.6; the deals are
+shared.
+
+| class nudged (+1.5) | moves changed a game | US nudged vs itself: US score | US nudged vs the exploiter: US score | USSR wins by Europe Control | USSR nudged vs itself: USSR change |
+|:---|---:|---:|---:|---:|---:|
+| none | | 53.7% | 54.4% | 38.6% | |
+| battlegrounds it already controls | 4.5 | 53.3% | 55.0% | 39.4% | +2.8 |
+| Europe's battlegrounds it already controls | 2.2 | 51.7% | 54.2% | 38.9% | |
+| battlegrounds held at exactly control with the opponent present | 1.7 | 52.9% | 54.0% | 40.4% | +1.9 |
+| the same, Europe only | 0.5 | 52.6% | 53.8% | 39.4% | |
+| where the opponent just added influence | 3.6 | 50.1% | 51.3% | 41.3% | |
+| contested battlegrounds | 10.8 | 50.0% | 50.0% | 44.1% | |
+| minus 1.5 on countries the opponent controls | 2.7 | 52.2% | 54.9% | 39.4% | |
+| Ops for influence, at the mode choice | 7.8 | 49.0% | 48.8% | 44.7% | |
+| held battlegrounds + answer + minus the opponent's countries | 9.4 | 51.7% | 51.2% | 42.2% | +0.5 |
+
+**Reading.** Played against this network, people's habits do not beat it; whatever strong people do to beat it is
+not one of these habits taken alone. And note the unmodified US already beats the exploiter overall (54.4%):
+since R181 the Europe route replaces other USSR wins more than it adds to them.
+
+**What it does not show.** One strength of nudge, one network, greedy; a habit could matter in combination with a
+plan, or against an opponent that plays as people do.
