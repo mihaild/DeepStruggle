@@ -3932,6 +3932,38 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R190": {
+   "description": "P57 scoring-VP exploiter (owner, 2026-11-27): the US network alone (A41), US seat locked, every game the target's SWA greedy; paid densely at each scoring (--target-region all --region-dense-share 1.0): 0.8 x the change in x = clip(its net VP from every scoring of every region / 18, -1, 1), +0.2 at a win, a loss -1 + 0.16x; per-player GAE with per-side dense rewards (1aecb71), learner rows only, lr 1e-4, --zero-avoid-coef 0; 800M.",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@16400M+A41-R190_20261127_170109",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "target_region": "all",
+    "region_scale": 18.0,
+    "region_dense_share": 1.0,
+    "region_cap": 1.0,
+    "opponent_frac": 1.0,
+    "opponent_checkpoints": [
+     "<parent snapshot at the branch point>"
+    ],
+    "opponent_lock_side": "us",
+    "adv_norm_learner_only": true,
+    "opponent_temperature": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "update_learner_rows_only": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -4330,7 +4362,8 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+A41-R186_20261127_005057": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+A41-R186",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R187_20261127_023154": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R187",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@15160M+A41-R186_20261127_114916": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@15160M+A41-R186",
-  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@15160M+A41-R188_20261127_133657": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@15160M+A41-R188"
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@15160M+A41-R188_20261127_133657": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@15160M+A41-R188",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@16400M+A41-R190_20261127_170109": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@16400M+A41-R190"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
