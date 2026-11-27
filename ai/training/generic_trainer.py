@@ -35,6 +35,7 @@ from ai.models.token_transformer import TokenTransformer
 from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, policy_head_lr_mults,
                            zero_output_layers)
 from ai.rewards.region_reward import RegionTargetedReward
+from ai.rewards.take_reward import TakeTargetedReward
 from ai.rewards.reward_calculator import ZeroSumTerminalReward, ShapedZeroSumReward, UsefulActionsReward, VPPotentialShaping, EndingTargetedReward
 from bindings.ts_env import (OBS_LAYOUT_NAME, TsVectorizedEnv, check_obs_width,
                              model_obs_features)
@@ -2161,6 +2162,12 @@ def train_pipeline(
     region_cap: float = 2.0,
     region_weight: float = 0.8,
     region_win_bonus: float = 0.2,
+    target_takes: Optional[str] = None,
+    takes_scale: float = 0.0,
+    takes_weight: float = 0.8,
+    takes_win_bonus: float = 0.2,
+    takes_loss_weight: float = 0.2,
+    takes_cap: float = 2.0,
     searched_games_workers: int = 0,
     searched_games_envs: int = 32,
     searched_value_coef: float = 0.0,
@@ -2345,6 +2352,17 @@ def train_pipeline(
         raise ValueError("--merged-influence and --macro-influence are separate action views; pick one")
     if macro_influence and not (ladder_config and ladder_config.get("macro_influence")):
         raise ValueError("--macro-influence needs --arch ladder built with it (its policy covers the 304 slots)")
+    if target_takes:
+        # Owner, 2026-11-27: a take-battleground exploiter -- one seat, every game against the fixed target, one payoff.
+        _tk = [p for p, bad in (
+            ("--opponent-lock-side us|ussr (the takes are the locked seat's)", opponent_lock_side not in ("us", "ussr")),
+            ("--opponent-frac 1.0 (every game against the fixed target)", float(opponent_frac) != 1.0),
+            ("--reward-scheme terminal (it replaces the terminal scheme's payoff)", reward_scheme != "terminal"),
+            ("no --target-region / --target-endings (one payoff)", bool(target_region or target_endings)),
+            ("no --vp-potential (the shaping wrapper hides the reward's hooks)", bool(vp_potential)),
+            (f"--takes-scale > 0 (got {takes_scale})", not float(takes_scale) > 0.0)) if bad]
+        if _tk:
+            raise ValueError(f"--target-takes {target_takes} needs {'; '.join(_tk)}")
     if vp_potential and (target_region or target_endings):
         # Audit T-12: VPPotentialShaping wraps the calculator, so the isinstance checks the targeted rewards need --
         # RegionTargetedReward.attach (its in-game Event VP record), attach_sides / the seat guard for both-seat
@@ -2631,6 +2649,12 @@ def train_pipeline(
         "region_cap": float(region_cap),
         "region_weight": float(region_weight),
         "region_win_bonus": float(region_win_bonus),
+        "target_takes": target_takes,
+        "takes_scale": float(takes_scale),
+        "takes_weight": float(takes_weight),
+        "takes_win_bonus": float(takes_win_bonus),
+        "takes_loss_weight": float(takes_loss_weight),
+        "takes_cap": float(takes_cap),
         "searched_games_workers": int(searched_games_workers),
         "searched_games_envs": int(searched_games_envs),
         "searched_value_coef": float(searched_value_coef),
@@ -2985,6 +3009,15 @@ def train_pipeline(
               f"and final scoring) / {region_scale:g}, clipped to [{region_floor:g}, {region_cap:g}]; a win pays "
               f"{region_win_bonus:g} + {region_weight:g}x, a loss -1 + {region_loss_share * region_weight:g}x, a draw "
               f"{region_loss_share * region_weight:g}x", flush=True)
+    elif target_takes:
+        reward_calc = TakeTargetedReward({"us": 1, "ussr": -1}[str(opponent_lock_side)], float(takes_scale),
+                                         int(num_envs), weight=float(takes_weight), win_bonus=float(takes_win_bonus),
+                                         loss_weight=float(takes_loss_weight), cap=float(takes_cap),
+                                         target=str(target_takes))
+        print(f"[reward] take-targeted ({target_takes}): x = the {opponent_lock_side} seat's takes (a battleground the "
+              f"opponent held turned to its control by its own step; once per battleground and turn) / "
+              f"{takes_scale:g}, clipped to [0, {takes_cap:g}]; a win pays {takes_win_bonus:g} + {takes_weight:g}x, a "
+              f"loss -1 + {takes_loss_weight:g}x, a draw {takes_loss_weight:g}x (terminal only)", flush=True)
     elif target_endings:
         reward_calc = EndingTargetedReward(list(target_endings), {"us": 1, "ussr": -1}.get(str(opponent_lock_side), 0))
         print(f"[reward] ending-targeted: +1 for the {opponent_lock_side or 'exploiter (both seats, drawn per game)'} seat's wins by {sorted(target_endings)}, "
@@ -3578,6 +3611,12 @@ def train_pipeline(
             raise ValueError("a both-seat exploiter (no --opponent-lock-side) needs --adv-norm-learner-only: both seats "
                              "against a frozen opponent collapse without it")
         reward_calc.attach_sides(lambda: trainer.opponent_pool.learner_side)
+    if isinstance(reward_calc, TakeTargetedReward):
+        # Seat-locked: the pool's learner seat is checked against the lock at every step.
+        _take_pool = trainer.opponent_pool
+        if _take_pool is None:
+            raise ValueError("--target-takes needs the fixed opponent (--opponent-frac 1.0 --opponent-checkpoints)")
+        reward_calc.attach_sides(lambda: _take_pool.learner_side)
     if searched_opponent_spec:
         # P40 Arm S. Its block of envs sits after the pool's mixed ones, and nothing else may move
         # those games or reassign them: forced plays, the active search, seat balancing (which
@@ -4063,7 +4102,7 @@ def train_pipeline(
             # P48b: the restart pool's (restart/...) by prefix as well.
             if (_ok.startswith("opp_") or _ok.startswith("prior_") or _ok.startswith("restart/")
                     or _ok.startswith("afterstate") or _ok.startswith("setup_random")
-                    or _ok.startswith("region/")) \
+                    or _ok.startswith("region/") or _ok.startswith("takes/")) \
                     and isinstance(_ov, (int, float)):
                 step_metrics[_ok] = float(_ov)
         # Per-seat learning signal, by name pattern for the same reason: the buffer computed

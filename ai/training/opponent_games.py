@@ -20,7 +20,11 @@ and `vs_opp_<stem>_learner_us` / `_learner_ussr` per seat; a seat with no game t
   by `defcon1_self` is the learner setting off DEFCON 1 itself;
 * `vs_opp_mean_turn`, `vs_opp_mean_ply` -- game length;
 * `vs_opp_mean_vp` -- final VP from the learner's side (positive: the learner ahead), `vs_opp_mean_vp_margin` its size;
-* `vs_opp_target_win_rate` -- under `--target-endings`, the share of games the learner won by a target ending.
+* `vs_opp_target_win_rate` -- under `--target-endings`, the share of games the learner won by a target ending;
+* under `--target-takes` (ai/rewards/take_reward.py), per game: `vs_opp_takes` / `vs_opp_opp_takes` -- battlegrounds the
+  learner / the opponent took (the other side held it, a step of the taker's own turned it), `vs_opp_breaks` /
+  `vs_opp_opp_breaks` -- the other side's control ended by the breaker's step without its own, and `vs_opp_takes_x` --
+  the learner's clipped take term x. Each side's counts are its own steps' only.
 """
 
 from __future__ import annotations
@@ -53,10 +57,17 @@ ENDING_STEMS: Tuple[str, ...] = tuple(ENDING_REASON_KEYS) + ("defcon1",)
 #: the way to that iteration's rate (an exploiter at 512 envs finishes ~300 games an iteration, so ~7 iterations).
 EMA_GAMES = 2000.0
 
+#: Under --target-takes: each per-game take statistic's stem and the episode key the take reward recorded it under
+#: (TakeTargetedReward.episode_stats), all from the learner's side.
+TAKE_STEMS: Tuple[Tuple[str, str], ...] = (
+    ("takes", "takes_learner"), ("opp_takes", "takes_opponent"), ("breaks", "breaks_learner"),
+    ("opp_breaks", "breaks_opponent"), ("takes_x", "takes_x"))
+
 #: Every stem a seat group carries (the pooled and per-seat keys are `vs_opp_<stem>[<suffix>]`).
 STEMS: Tuple[str, ...] = (
     ("games", "win_rate", "draw_rate", "loss_rate", "win_rate_ema", "target_win_rate",
      "mean_turn", "mean_ply", "mean_vp", "mean_vp_margin")
+    + tuple(stem for stem, _key in TAKE_STEMS)
     + tuple(f"{kind}_by_{e}" for kind in ("win", "loss") for e in ENDING_STEMS))
 
 
@@ -102,6 +113,10 @@ def _group(episodes: Sequence[Mapping[str, Any]], suffix: str,
     plies = [float(ep["ply"]) for ep in episodes if "ply" in ep]
     if plies:
         out[f"{PREFIX}mean_ply{suffix}"] = float(np.mean(plies))
+    for stem, key in TAKE_STEMS:
+        vals = [float(ep[key]) for ep in episodes if key in ep]
+        if vals:
+            out[f"{PREFIX}{stem}{suffix}"] = float(np.mean(vals))
     vps = [float(ep["victory_points"]) * int(ep["learner_seat"]) for ep in episodes if "victory_points" in ep]
     if vps:
         out[f"{PREFIX}mean_vp{suffix}"] = float(np.mean(vps))

@@ -54,6 +54,11 @@ are cited from elsewhere; keep them.
     from `next_game_seed()` -- the env's own generator when it was built with `game_seed` (training passes
     `--seed-env`; `game_rng_state` / `set_game_rng_state` carry it through a resume), else the global numpy RNG,
     as every evaluation tool still uses.
+  - **Reward hooks around a step** (`TsVectorizedEnv.step`; 2026-11-27): a reward calculator with
+    `before_step(runner)` is called with the runner just before `step_flat_all`, while the cached observations still
+    hold the positions about to be played (the take-battleground exploiter, `ai/rewards/take_reward.py`, reads each
+    env's control there and again after the step); one with `episode_stats(env)` adds its per-game record to the
+    finished game's `completed_episodes` entry. Calculators without them are untouched.
   - **Holding a game** (`TsVectorizedEnv.step(actions, hold=)`, P40 Arm S's searched opponent): a held env is
     sent a card slot its mask refuses, which `StateMachine::step` rejects before touching the game (by the mask
     at a card choice, by the decision-type check elsewhere): the observation, RNG and mask are unchanged and only

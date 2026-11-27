@@ -40,6 +40,7 @@ from ai.training.afterstate_critic import (last_moment_values, last_moment_vp_va
                                            next_decision_targets, node_tensors, read_all_node_values)
 from ai.training.restart_pool import critic_judge
 from ai.rewards.region_reward import RegionTargetedReward
+from ai.rewards.take_reward import TakeTargetedReward
 from tools.lib.openings import FORCED_OPENINGS_US, FORCED_OPENINGS_USSR, NODE_OFFSET as _NODE, OPENINGS
 
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
@@ -2744,7 +2745,7 @@ class BaseNashPGTrainer:
             metrics.update(self.restart_pool.metrics())
         if self.afterstate is not None:
             metrics.update(self.afterstate.metrics())
-        if isinstance(self.env.reward_calc, RegionTargetedReward):
+        if isinstance(self.env.reward_calc, (RegionTargetedReward, TakeTargetedReward)):
             metrics.update(self.env.reward_calc.metrics())
         if self.setup_random_frac > 0.0:
             metrics["setup_random_forced"] = float(self.setup_random_forced)

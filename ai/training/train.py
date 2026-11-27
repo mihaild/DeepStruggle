@@ -1303,6 +1303,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target-endings", nargs="+", default=None,
                         choices=["20vp", "europe_control", "defcon", "wargames", "final_scoring"],
                         help="An exploiter that pursues one way of winning (owner, 2026-11-18): with the terminal scheme and --opponent-lock-side, the learner seat is paid +1 for a win by one of these endings, -1 for any loss, 0 for a win any other way or a draw. defcon is either DEFCON 1 ending won by the learner.")
+    parser.add_argument("--target-takes", default=None, choices=["battleground"],
+                        help="A take-battleground exploiter (owner, 2026-11-27; ai/rewards/take_reward.py): the learner seat is paid at the game's end for its takes -- a battleground the opponent held (controlled last) that a step the learner decided turns to the learner's control (any means: Ops, coup, realignment, event; at most once per battleground and turn; the headline phase credits either side). x = clip(takes / --takes-scale, 0, --takes-cap); a win pays --takes-win-bonus + --takes-weight x, a loss -1 + --takes-loss-weight x, a draw --takes-loss-weight x. Terminal only (accepted by --per-player-gae); needs --reward-scheme terminal, --opponent-lock-side and --opponent-frac 1.0.")
+    parser.add_argument("--takes-scale", type=float, default=0.0,
+                        help="The 90th percentile of the locked seat's takes per game in the target's own self-play (required with --target-takes).")
+    parser.add_argument("--takes-weight", type=float, default=0.8,
+                        help="--target-takes: a won game pays --takes-win-bonus + this x clip(takes / --takes-scale, 0, --takes-cap).")
+    parser.add_argument("--takes-win-bonus", type=float, default=0.2)
+    parser.add_argument("--takes-loss-weight", type=float, default=0.2,
+                        help="--target-takes: a lost game pays -1 + this x x, a draw this x x (the worst win must still pay more than the best loss).")
+    parser.add_argument("--takes-cap", type=float, default=2.0)
     parser.add_argument("--setup-random-frac", type=float, default=0.0,
                         help="P49b arm S (owner, 2026-11-18): the share of games, drawn per game, whose LEARNER-seat setup placements are a uniform legal choice made by the environment (learner 0 on those rows: no policy gradient, the critic trained on the rest of the game). The opponent sets up itself. Unlike --setup-explore-frac, which forces both sides and trains on the forced placements. 0 = off.")
     parser.add_argument("--afterstate-frac", type=float, default=0.25,
@@ -1619,6 +1629,12 @@ def main():
             region_cap=args.region_cap,
             region_weight=args.region_weight,
             region_win_bonus=args.region_win_bonus,
+            target_takes=args.target_takes,
+            takes_scale=args.takes_scale,
+            takes_weight=args.takes_weight,
+            takes_win_bonus=args.takes_win_bonus,
+            takes_loss_weight=args.takes_loss_weight,
+            takes_cap=args.takes_cap,
             searched_games_workers=args.searched_games_workers,
             searched_games_envs=args.searched_games_envs,
             searched_value_coef=args.searched_value_coef,

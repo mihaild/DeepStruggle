@@ -501,6 +501,11 @@ class TsVectorizedEnv:
         for raw in held_idx:
             action_list[int(raw)] = self._refused_card_slot(int(raw), prev_masks[int(raw)])
 
+        # A reward that compares each position before and after its step (the take-battleground exploiter's,
+        # ai/rewards/take_reward.py) reads the runner's cached positions here, before they are stepped.
+        before_step = getattr(self.reward_calc, "before_step", None)
+        if before_step is not None:
+            before_step(self.runner)
         step_results = self.runner.step_flat_all(action_list, self._auto_advance)
         if len(held_idx):
             not_refused = [int(i) for i in held_idx if step_results[int(i)] != 0]
@@ -641,6 +646,10 @@ class TsVectorizedEnv:
                 })
                 if i in final_control:
                     completed_episodes[-1]["final_control"] = final_control[i]
+                # A reward that keeps a per-game record (the take exploiter's takes and breaks) adds it here.
+                episode_stats = getattr(self.reward_calc, "episode_stats", None)
+                if episode_stats is not None:
+                    completed_episodes[-1].update(episode_stats(i))
                 new_seed = self.next_game_seed()
                 self.runner.reset_game(i, new_seed)
                 # Inject before on_env_reset so the reward calculator sees the position
