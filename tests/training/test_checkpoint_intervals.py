@@ -10,6 +10,7 @@ from typing import List, Optional
 
 import pytest
 
+from ai.training.generic_trainer import tagged_resume_due
 from ai.training.train import build_parser
 
 
@@ -68,4 +69,18 @@ def test_spacing_holds_for_any_interval(every: int) -> None:
 def test_the_cli_default_is_the_coarse_one() -> None:
     """Guards against the default silently reverting to 'every snapshot'."""
     defaults = {a.dest: a.default for a in build_parser()._actions}
-    assert defaults.get("resume_every_steps") == 40_000_000
+    assert defaults.get("resume_every_steps") == 80_000_000
+
+
+def test_tagged_resume_files_sit_on_the_grid() -> None:
+    """Owner, 2026-11-27: a step-tagged resume state at the first snapshot at or past each multiple of the grid."""
+    grid = 80_000_000
+    steps = range(15_960_047_616, 16_200_000_000, 10_000_000)
+    tagged, tag_from = [], 15_960_047_616
+    for t in steps:
+        if tagged_resume_due(tag_from, t, grid):
+            tagged.append(t)
+            tag_from = t
+    assert [t // 1_000_000 for t in tagged] == [16_000, 16_080, 16_160]
+    assert not tagged_resume_due(16_000_024_576, 16_000_024_576, grid)
+    assert not tagged_resume_due(0, 10, 0)

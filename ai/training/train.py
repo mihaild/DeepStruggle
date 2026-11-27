@@ -609,8 +609,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="The engine's per-game streams: card deals and dice.")
     grp.add_argument("--seed-pool", type=int, default=None,
                      help="Opponent-pool draws and which side the learner takes.")
-    parser.add_argument("--resume-every-steps", type=int, default=40_000_000,
-                        help="Write a step-tagged resume_<steps>.pt at most this often. Resume files are 48MB against a snapshot's 13MB, so this is deliberately much coarser than the snapshot interval.")
+    parser.add_argument("--resume-every-steps", type=int, default=80_000_000,
+                        help="Write a step-tagged resume_<steps>.pt at the first snapshot at or past each multiple of this many steps (owner, 2026-11-27: 80M, so a resume state exists at every 800M branch step; before, every 40M from the previous file, which drifted off the grid). Resume files are 48MB against a snapshot's 13MB, so this is deliberately much coarser than the snapshot interval.")
     parser.add_argument("--snapshot-every-steps", type=int, default=10_000_000,
                         help="Save and evaluate a snapshot every N env steps (10M since "
                              "2026-09-24; 5M before, when evaluating one cost ~17%% of a run's "

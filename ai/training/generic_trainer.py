@@ -1533,6 +1533,15 @@ def resolve_side_independent_update(given: Optional[bool], side_nets: bool, resu
     return bool(side_nets)
 
 
+def tagged_resume_due(tag_from: int, total_env_steps: int, grid: int) -> bool:
+    """A step-tagged resume file is due when the steps have crossed a multiple of `grid` since `tag_from` (the last
+    tagged file, or this leg's start): the files then sit at the first snapshot at or past each grid step -- e.g. with
+    an 80M grid and 10M snapshots at 16,000,024,576 for the 16,000M step -- instead of drifting by the interval."""
+    if grid <= 0:
+        return False
+    return total_env_steps // grid > tag_from // grid
+
+
 def save_resume_state(path: str, model: nn.Module, trainer: Any, iteration: int,
                       total_env_steps: int, elapsed_seconds: float,
                       seed: Optional[int] = None, ema: Any = None,
@@ -2062,7 +2071,7 @@ def train_pipeline(
     seed: Optional[int] = None,
     resume: Optional[str] = None,
     resume_every_snapshot: bool = True,
-    resume_every_steps: int = 40_000_000,
+    resume_every_steps: int = 80_000_000,
     warmup_checkpoint: Optional[str] = None,
     warmup_dataset: Optional[str] = None,
     inject_dataset: Optional[str] = None,
@@ -4003,9 +4012,11 @@ def train_pipeline(
     prev_steps = int(trainer.total_env_steps)
     prev_elapsed = time.time() - t_start - overhead_seconds
 
-    # Step count of the most recent step-tagged resume file, so the interval is
-    # measured from what was actually written rather than from the loop counter.
-    last_tagged_resume: Optional[int] = None
+    # The step-tagged resume files sit on a grid of `resume_every_steps` (owner, 2026-11-27: branches are taken at
+    # multiples of 800M, so a resume state must exist at each grid step): one is written at the first snapshot at or
+    # past each multiple. `tag_from` is the step the grid is counted from -- this leg's start, so a resumed run does not
+    # re-tag the step it resumed at.
+    tag_from: int = int(trainer.total_env_steps)
 
     _refresh_start_pool("initial")
 
@@ -4298,13 +4309,11 @@ def train_pipeline(
             # resume files become 80% of the directory. Branch points are wanted every tens of
             # millions of steps; snapshots are wanted far more often than that, because they
             # are what tournaments and probes read.
-            if resume_every_snapshot and (
-                    last_tagged_resume is None
-                    or total_env_steps - last_tagged_resume >= resume_every_steps):
+            if resume_every_snapshot and tagged_resume_due(tag_from, total_env_steps, resume_every_steps):
                 save_resume_state(
                     os.path.join(out_dir, RESUME_AT_STEPS.format(steps=total_env_steps)),
                     model, trainer, it, total_env_steps, elapsed, seed=seed, ema=ema, seeds=_launch_seeds)
-                last_tagged_resume = total_env_steps
+                tag_from = total_env_steps
             decisive = evaluate_and_log_snapshot(
                 model=rated,
                 merged_influence=merged_influence,
