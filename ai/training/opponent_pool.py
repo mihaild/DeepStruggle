@@ -77,6 +77,12 @@ draw, from the run's own members only, and consume the pool's random stream exac
 league's draws use a stream of their own, so a pool without league members, or with `league_frac`
 0, plays the same sequence it did before this change. A member evicted mid-game hands its games to
 the own pool for the rest of the episode (`opp_league_orphaned_games`).
+
+**Seat-true fixed members (owner, 2026-11-27).** Fixed members given a seat (`seats` on own-group members, from
+`--opponent-checkpoints ... --opponent-seat us|ussr`) play that seat only: every one takes the same seat and the learner
+is locked to the other in every mixed env, so a single-side network (one side of a `--ladder-side-nets` run trained
+alone) is never asked to play the seat it was never trained in. With `per_game_own` each game keeps one member, drawn
+evenly from the game stream. `opp_m<id>_games` / `opp_m<id>_win_rate` report each, `opp_wrong_seat_games` must stay 0.
 """
 from __future__ import annotations
 
@@ -211,6 +217,14 @@ class OpponentPool:
             raise ValueError("seats must give one seat per seed net")
         self.seats: List[Optional[int]] = [self._check_seat(x) for x in seats] if seats is not None \
             else [None] * len(self.nets)
+        # Seat-true fixed members (--opponent-seat, 2026-11-27): an own-group member with a seat plays it in every one of
+        # its games, so the learner must be locked to the other seat in every mixed env.
+        _own_seats = {x for x, g in zip(self.seats, self.groups) if g == "self" and x is not None}
+        if _own_seats and (len(_own_seats) > 1 or lock_learner_side is None
+                           or int(lock_learner_side) != -next(iter(_own_seats))
+                           or any(x is None for x, g in zip(self.seats, self.groups) if g == "self")):
+            raise ValueError("seated own-pool members must all take one seat, with the learner locked to the other "
+                             f"(seats {self.seats}, learner side {lock_learner_side})")
         #: The league's own random stream: per-episode league draws never touch `self.rng`, so the
         #: own pool's sequence is unchanged whatever the league does.
         self.league_rng = random.Random((int(seed) * 1_000_003) ^ 0x1EA6)
@@ -928,6 +942,15 @@ class OpponentPool:
             out["opp_league_frac_envs"] = float((self.env_member >= 0).mean())
             out["opp_league_wrong_seat_games"] = float(self.league_wrong_seat_games)
             out["opp_league_orphaned_games"] = float(self.league_orphaned_games)
+        seated = [i for i in self._members("self") if self.seats[i] is not None]
+        if seated:
+            # --opponent-seat: each seat-true member's games and the learner's whole-run score against it (Beta-
+            # smoothed, by exposure); and games in which a member sat in the learner's seat (must stay 0).
+            for i in seated:
+                oid = self.ids[i]
+                out[f"opp_m{oid}_games"] = float(self.games.get(oid, 0.0))
+                out[f"opp_m{oid}_win_rate"] = float(self.win_rate(oid))
+            out["opp_wrong_seat_games"] = float(self.league_wrong_seat_games)
         if self.per_game_own:
             mixed = self.is_mixed
             out["opp_per_game_frac"] = float((self.env_member[mixed] >= 0).mean()) if mixed.any() else 0.0

@@ -136,6 +136,28 @@ league uses a random stream of its own). Metrics: `opp_league_m<id>_games_learne
 before this change seated members 50/50 and changed opponent every 128 steps; their metadata has no
 `league_seating`.
 
+### Seat-true fixed members (`--opponent-seat`, owner 2026-11-27)
+
+`--opponent-checkpoints <a> <b> --opponent-seat ussr` seats every fixed member in that seat only, the learner in the
+other in every one of their games: the way to play one side's network of a `--ladder-side-nets` run trained alone
+(an A41, `tools/scripts/extract_side_net.py`), which has never played the other seat -- use it as extracted, not
+recombined. The pool is exactly the fixed members: `--opponent-self-pool`, `--league-dirs`, `--opponent-lock-side`,
+`--seat-balance` and `--opponent-fixed-env-sides` are refused (a recipe derived from a run that carries
+`--opponent-self-pool` at `--opponent-frac 0` must drop it). A member whose run says it is one side alone
+(`side_only_of`: its resume states, or its parent's) is refused in any other seat, and in a pool without
+`--opponent-seat` or an opposite `--opponent-lock-side`. Members must have the learner's feature set (the pool's
+check). The absorption recipe adds `--opponent-frac 0.15 --opponent-per-game` (one member a whole game, drawn
+evenly) `--opponent-temperature 0` (greedy) `--update-learner-rows-only --adv-norm-learner-only`: with
+`--side-independent-update --per-player-gae` only the learner's own-seat rows in member games train it, and the
+learner's network of the member's seat sees self-play alone (`tests/training/test_seat_true_members.py`: corrupting
+every target of the member games leaves that network's update unchanged; without the two options it moves).
+Banner: `[opponent pool] 2 fixed snapshot(s) seated ussr ..., frac=0.15` and one `member m<id>: <path> seat=ussr` line
+each. Metrics: `opp_m<id>_games` / `opp_m<id>_win_rate` (whole run), `opp_wrong_seat_games` (must be 0), and per
+iteration `vs_opp_m<id>_games|win_rate|draw_rate|mean_vp|win_rate_ema` beside the pooled `vs_opp_*`. Not available
+on this recipe: the critic prior (`--critic-prior-window`, refused with the afterstate / pre-deal critics and with
+`--side-independent-update`) and restarts from member games (`--restart-pool-frac` is refused with any pool and
+cannot take turn-2 positions, audit T-8).
+
 **The opponent pool is unmaintained since the pure self-play recipes (audit T-17, `TODO(pool)` in the code).**
 A mixed game that starts and ends inside one rollout without `--seat-balance` reaches no member's record:
 counted in `opp_unattributed_games` (must be 0) and warned once. A resume that cannot find a recorded member

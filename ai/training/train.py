@@ -1251,6 +1251,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Weight of the auxiliary DEFCON-risk head, which predicts whether the player to move is about to lose the game to its own DEFCON-1 choice (0 = head disabled). Added because val_win_head largely restates the VP margin -- corr(v_win, v_vp) = 0.86 -- so it reads self-inflicted DEFCON-1 deaths as roughly even positions while pricing ordinary losing positions correctly. Try 0.1.")
     parser.add_argument("--opponent-checkpoints", nargs="+", default=None,
                         help="Frozen snapshots to play a share of environments against, instead of pure self-play")
+    parser.add_argument("--opponent-seat", choices=["us", "ussr"], default=None,
+                        help="Seat-true fixed members (owner, 2026-11-27): every --opponent-checkpoints member plays this "
+                             "seat only, and the learner the other in all of their games -- for one side's network of a "
+                             "--ladder-side-nets run trained alone (tools/scripts/extract_side_net.py), which has never "
+                             "played the other seat. The pool is the fixed members alone (refuses --opponent-self-pool, "
+                             "--league-dirs, --opponent-lock-side, --seat-balance); use with --opponent-per-game (one "
+                             "member a whole game, drawn evenly) and --opponent-temperature 0 for greedy members. A "
+                             "side-only member is refused in any other seat, and in an unseated pool.")
     parser.add_argument("--opponent-frac", type=float, default=0.0,
                         help="Fraction of environments facing a frozen opponent (0 disables)")
     parser.add_argument("--opponent-self-pool", action="store_true",
@@ -1607,6 +1615,7 @@ def main():
             opponent_checkpoints=args.opponent_checkpoints,
             opponent_frac=args.opponent_frac,
             opponent_lock_side=args.opponent_lock_side,
+            opponent_seat=args.opponent_seat,
             opponent_self_pool=args.opponent_self_pool,
             opponent_pool_size=args.opponent_pool_size,
             reset_opponent_pool=args.reset_opponent_pool,

@@ -64,6 +64,7 @@ from tools.lib.data_root import checkpoints_dir
 from tools.lib.openings import (FORCED_OPENINGS_US, FORCED_OPENINGS_USSR, HUMAN_OPENING_MIX, OPENINGS,
                                 play_scripted_setup)
 from tools.lib.player_agent import load_checkpoint_into
+from tools.lib.side_nets import side_only_of
 from tools.tournament import run_massive_tournament
 from ai.eval.blunders import measure_blunders_batched
 from ai.eval.decisive_probe import measure_decisive_batched
@@ -1521,6 +1522,49 @@ def check_side_only(side_only: Optional[str], model: nn.Module, opponent_lock_si
                          f"that seat only; it needs {', '.join(problems)}")
 
 
+#: --opponent-seat's names and seat codes.
+SEAT_CODES: Dict[str, int] = {"us": 1, "ussr": -1}
+
+
+def fixed_member_seats(opponent_checkpoints: Sequence[str], opponent_seat: Optional[str],
+                       opponent_lock_side: Optional[str], opponent_frac: float, opponent_self_pool: bool,
+                       league_dirs: Optional[Sequence[str]], seat_balance: bool,
+                       opponent_fixed_env_sides: bool) -> Optional[List[int]]:
+    """The seat each fixed --opponent-checkpoints member plays, or None where the pool does not seat them.
+
+    --opponent-seat us|ussr (owner, 2026-11-27, the absorption arm): every fixed member plays that seat only and the
+    learner the other in each of its games, one member a whole game (--opponent-per-game). The pool is the fixed
+    members alone: no learner snapshot joins it (--opponent-self-pool refused) and no league. A member that is one side's
+    network of a --ladder-side-nets run trained alone (tools/scripts/extract_side_net.py; `side_only_of`) must be seated
+    in that side -- with --opponent-seat, or a learner locked to the other side --, never left to play both seats."""
+    seats: Optional[List[int]] = None
+    if opponent_seat is not None:
+        if opponent_seat not in SEAT_CODES:
+            raise ValueError(f"--opponent-seat is 'us' or 'ussr', got {opponent_seat!r}")
+        problems = [p for p, bad in (
+            ("needs --opponent-checkpoints (the members it seats)", not opponent_checkpoints),
+            ("needs --opponent-frac > 0", float(opponent_frac) <= 0.0),
+            ("refuses --opponent-self-pool (a learner snapshot would join the pool and play both seats)",
+             bool(opponent_self_pool)),
+            ("refuses --league-dirs", bool(league_dirs)),
+            ("refuses --opponent-lock-side (the member's seat decides the learner's)", opponent_lock_side is not None),
+            ("refuses --seat-balance (it draws the learner's seat)", bool(seat_balance)),
+            ("refuses --opponent-fixed-env-sides (it fixes the learner's seat per env)", bool(opponent_fixed_env_sides)),
+        ) if bad]
+        if problems:
+            raise ValueError("--opponent-seat " + "; ".join(problems))
+        seats = [SEAT_CODES[opponent_seat]] * len(opponent_checkpoints)
+    member_seat = (SEAT_CODES[opponent_seat] if opponent_seat is not None
+                   else -SEAT_CODES[opponent_lock_side] if opponent_lock_side in SEAT_CODES else None)
+    for path in (opponent_checkpoints or []) if float(opponent_frac) > 0.0 else []:
+        side = side_only_of(path)
+        if side is not None and (member_seat is None or SEAT_CODES[side] != member_seat):
+            where = "both seats" if member_seat is None else ("the US seat" if member_seat == 1 else "the USSR seat")
+            raise ValueError(f"opponent {path} is the {side} network of a --ladder-side-nets run trained alone, and "
+                             f"this pool would play it in {where}; seat it with --opponent-seat {side}")
+    return seats
+
+
 def resolve_side_independent_update(given: Optional[bool], side_nets: bool, resume_file: Optional[str]) -> bool:
     """--side-independent-update as a launch takes it: as given (--side-independent-update / --no-...); else, resuming,
     what the resume state recorded (False for a state written before the option: such a run keeps its pooled update);
@@ -2138,6 +2182,7 @@ def train_pipeline(
     opponent_self_pool: bool = False,
     opponent_pool_size: int = 12,
     reset_opponent_pool: bool = False,
+    opponent_seat: Optional[str] = None,
     setup_explore_frac: float = 0.0,
     rollout_temps: Optional[List[float]] = None,
     search_ce_coef: float = 0.0,
@@ -2449,6 +2494,8 @@ def train_pipeline(
     if league_dirs and opponent_checkpoints:
         raise ValueError("--league-dirs grows the pool from other runs; it is not combined with a "
                          "fixed --opponent-checkpoints pool.")
+    _fixed_seats = fixed_member_seats(opponent_checkpoints or [], opponent_seat, opponent_lock_side, opponent_frac,
+                                      opponent_self_pool, league_dirs, seat_balance, opponent_fixed_env_sides)
     if int(pool_every_steps) <= 0:
         raise ValueError(
             f"pool_every_steps must be positive, got {pool_every_steps}. It sets the rate the "
@@ -2745,6 +2792,8 @@ def train_pipeline(
         # ever receives a gradient; the warm start decides what the run began from; the
         # eval opponents decide whether the in-run trace can rate the arm at all.
         "opponent_lock_side": opponent_lock_side,
+        # The seat every fixed member plays (--opponent-seat; the learner the other in their games); None unseated.
+        **({"opponent_seat": opponent_seat} if opponent_seat is not None else {}),
         "warmup_checkpoint": warmup_checkpoint,
         "eval_opponents": list(eval_opponents or []),
         "ent_coef": entropy_coef,
@@ -3419,6 +3468,11 @@ def train_pipeline(
             _seed_merged = [checkpoint_merged_influence(p) for p in opponent_checkpoints]
             _seed_macro = [_is_macro(n) for n in _seed_nets]
             _src = f"{len(opponent_checkpoints)} fixed snapshot(s)"
+            if _fixed_seats is not None:
+                # --opponent-seat: each member plays its seat only, the learner the other in all their games.
+                _seed_seats = list(_fixed_seats)
+                _lock = -_fixed_seats[0]
+                _src += f" seated {opponent_seat} (the learner plays {'ussr' if opponent_seat == 'us' else 'us'} in their games)"
         elif not opponent_self_pool:
             # P24: a pool made only of other runs' snapshots -- the main exploiter's, which plays
             # nothing but the main agent's newest. Everything already on disk is marked seen, so
@@ -3605,11 +3659,17 @@ def train_pipeline(
                   "deliberately.", flush=True)
         print(f"[opponent pool] {_src}, frac={opponent_frac}, capacity={opponent_pool_size}, "
               f"self-growing={bool(opponent_self_pool)}, learner side="
-              f"{opponent_lock_side or 'alternating'}, "
+              f"{opponent_lock_side or ({1: 'us', -1: 'ussr'}[_lock] if _lock is not None else 'alternating')}, "
               f"draw={'PFSP-' + opponent_pfsp_weighting if opponent_pfsp else 'uniform'}"
               + (f" (uniform floor {opponent_pfsp_uniform_mix})" if opponent_pfsp else "")
               + (f", eviction={opponent_pool_eviction}" if opponent_pool_eviction != "spread" else "")
               + (f", seat-balance=on (max frac {seat_balance_max_frac})" if seat_balance else ""))
+        if _fixed_seats is not None:
+            _pool = trainer.opponent_pool
+            for _k, (_oid, _path) in enumerate(zip(_pool.ids, opponent_checkpoints or [])):
+                print(f"[opponent pool] member m{_oid}: {_path} seat={opponent_seat} "
+                      f"(features {model_obs_features(_pool.nets[_k]):#x}, the learner's {trainer.obs_features:#x})",
+                      flush=True)
         if league_dirs:
             print(f"[league] dirs={', '.join(league_dirs)}, capacity={league_pool_size}, "
                   f"share of draws={'by size' if league_frac is None else league_frac}", flush=True)

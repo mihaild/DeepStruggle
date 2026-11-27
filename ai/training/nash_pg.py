@@ -2546,10 +2546,14 @@ class BaseNashPGTrainer:
             # Per finished env, the learner's seat in the game that just ended (0: a self-play game), read BEFORE the
             # pool and the searched opponent redraw it for the next game below.
             _ended_seat: Dict[int, int] = {}
+            # And the pool member that played it as a whole game (--opponent-per-game), for vs_opp_m<id>_*.
+            _ended_member: Dict[int, int] = {}
             for _i, _reason in enumerate(self._info.get("ending_reasons", [])):
                 if not _reason:
                     continue
                 _ended_seat[_i] = self._learner_seat_of(_i)
+                if self.opponent_pool is not None and bool(self.opponent_pool.is_mixed[_i]):
+                    _ended_member[_i] = int(self.opponent_pool.env_member[_i])
                 if _sp_now[_i]:
                     _vp = float(self._info["victory_points"][_i])
                     self.critic_tracker.resolve(_i, None if _vp == 0 else _vp > 0)
@@ -2598,7 +2602,9 @@ class BaseNashPGTrainer:
                     if _seat == 0:
                         completed_episodes.append(e)
                     else:
-                        opponent_episodes.append({**e, "learner_seat": int(_seat)})
+                        _m = _ended_member.get(_env, -1)
+                        opponent_episodes.append({**e, "learner_seat": int(_seat),
+                                                  **({"opponent_member": _m} if _m >= 0 else {})})
 
             self._obs_np = next_obs_np
             self._masks_np = next_masks_np

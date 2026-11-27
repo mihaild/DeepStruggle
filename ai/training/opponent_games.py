@@ -18,6 +18,8 @@ and `vs_opp_<stem>_learner_us` / `_learner_ussr` per seat; a seat with no game t
   ending (ENDING_REASON_KEYS, plus `defcon1` for the two DEFCON endings together), so the win splits sum to the win
   rate. As everywhere, `defcon1_self` is the LOSER's own decision and `defcon1_provoked` the winner's: a learner loss
   by `defcon1_self` is the learner setting off DEFCON 1 itself;
+* `vs_opp_m<id>_games` / `_win_rate` / `_draw_rate` / `_mean_vp` / `_win_rate_ema` -- per pool member that played whole
+  games (`--opponent-per-game`; the seat-true members of `--opponent-seat`), not split by seat;
 * `vs_opp_mean_turn`, `vs_opp_mean_ply` -- game length;
 * `vs_opp_mean_vp` -- final VP from the learner's side (positive: the learner ahead), `vs_opp_mean_vp_margin` its size;
 * `vs_opp_target_win_rate` -- under `--target-endings`, the share of games the learner won by a target ending;
@@ -156,6 +158,28 @@ def summarize_opponent_episodes(episodes: Sequence[Mapping[str, Any]],
         group = [ep for ep in episodes if int(ep["learner_seat"]) == seat]
         if group or seat in seen:
             out.update(_group(group, suffix, targets))
+    out.update(_member_groups(episodes))
+    return out
+
+
+def member_key(member: int, stem: str) -> str:
+    """A per-member key: `vs_opp_m<id>_<stem>` (charted as vs_opponent/m<id>_<stem>)."""
+    return f"{PREFIX}m{int(member)}_{stem}"
+
+
+def _member_groups(episodes: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
+    """Per pool member that played whole games (`opponent_member`, --opponent-per-game): games, the learner's win /
+    draw rate and mean VP from its side. Seat-true members (--opponent-seat) take one seat, so no seat split."""
+    out: Dict[str, float] = {}
+    for m in sorted({int(ep["opponent_member"]) for ep in episodes if "opponent_member" in ep}):
+        group = [ep for ep in episodes if int(ep.get("opponent_member", -1)) == m]
+        results = [_learner_result(ep) for ep in group]
+        out[member_key(m, "games")] = float(len(group))
+        out[member_key(m, "win_rate")] = sum(1 for r in results if r > 0) / len(group)
+        out[member_key(m, "draw_rate")] = sum(1 for r in results if r == 0) / len(group)
+        vps = [float(ep["victory_points"]) * int(ep["learner_seat"]) for ep in group if "victory_points" in ep]
+        if vps:
+            out[member_key(m, "mean_vp")] = float(np.mean(vps))
     return out
 
 
@@ -193,6 +217,23 @@ class ResultSmoother:
                     self.rate[suffix] = w
             if suffix in self.rate:
                 out[f"{PREFIX}win_rate_ema{suffix}"] = self.rate[suffix]
+        # Per pool member (vs_opp_m<id>_win_rate_ema), by the same rule.
+        for key, n in stats.items():
+            if not (key.startswith(f"{PREFIX}m") and key.endswith("_games")) or n <= 0:
+                continue
+            m = key[len(PREFIX) + 1:-len("_games")]
+            if not m.isdigit():
+                continue
+            w = float(stats[member_key(int(m), "win_rate")])
+            tag = f"m{m}"
+            if tag in self.rate:
+                a = min(1.0, float(n) / self.memory_games)
+                self.rate[tag] = (1.0 - a) * self.rate[tag] + a * w
+            else:
+                self.rate[tag] = w
+        for tag, rate in self.rate.items():
+            if tag.startswith("m"):
+                out[member_key(int(tag[1:]), "win_rate_ema")] = rate
         return out
 
     def observe_seats(self, episodes: Sequence[Mapping[str, Any]]) -> None:
