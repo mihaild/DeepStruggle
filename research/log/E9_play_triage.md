@@ -99,3 +99,36 @@ since R181 the Europe route replaces other USSR wins more than it adds to them.
 
 **What it does not show.** One strength of nudge, one network, greedy; a habit could matter in combination with a
 plan, or against an opponent that plays as people do.
+
+## The searched player on the same positions (2026-11-27)
+
+**Verdict: search shares the network's habits.** On every feature where the network differs from people, the
+rollout root's card play is the raw network's to within a few percent of the gap. So search cannot teach these
+behaviours however well it distils; it does not have them.
+
+7,964 of the positions above (every third action round), R185 at 15,330M: the person's play (the log), the raw
+network's (greedy), and the rollout root's on the same network (`rollout:<checkpoint>`, the measured player:
+4 candidates, 16 worlds, horizon 4, rule z2), each card play played out to its end. CPU;
+`data/reports/search_triage_r185.json` (untracked).
+
+| feature of a card play | people | raw network | searched | searched - raw | share of the gap to people closed |
+|:---|---:|---:|---:|---:|---:|
+| adds to a battleground it already controls (points) | 0.113 | 0.025 | 0.023 | -0.003 ± 0.002 | -3% |
+| card used for influence | 47.5% | 38.2% | 38.8% | +0.6 ± 0.3 | +7% |
+| answers where the opponent just added influence | 19.7% | 12.0% | 12.6% | +0.5 ± 0.2 | +7% |
+| restores a battleground just broken | 35.7% | 19.3% | 20.5% | +1.2 ± 0.6 | +7% |
+| breaks the opponent's battleground, leaving it contested | 10.1% | 15.4% | 15.1% | -0.3 ± 0.3 | +5% |
+| places where the opponent controls (points) | 0.449 | 0.614 | 0.601 | -0.013 ± 0.008 | +8% |
+| places in a contested battleground (points) | 0.808 | 0.671 | 0.666 | -0.004 ± 0.006 | -3% |
+| card played as an Event | 23.1% | 27.6% | 26.7% | -0.9 ± 0.3 | +20% |
+| card used for a coup | 17.9% | 21.0% | 20.5% | -0.5 ± 0.2 | +16% |
+| placed in Europe (points) | 0.240 | 0.163 | 0.162 | -0.002 ± 0.004 | -2% |
+| takes control of a battleground | 32.9% | 28.6% | 28.8% | +0.2 ± 0.3 | +4% |
+
+The root takes its candidates from the network's four most probable moves and plays them out with the network on
+both sides, so it can re-rank what the network already considers against an opponent that plays as the network
+does; it has no way to arrive at a habit neither has.
+
+**Where this leaves the triage.** Self-play does not produce these behaviours, the plain exploiters do not punish
+their absence, search does not show them, and nudged in they gain nothing against the opponents we have. Either
+they are not weaknesses, or the only opponents that make them matter are people.
