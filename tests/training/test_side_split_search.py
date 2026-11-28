@@ -164,7 +164,28 @@ def test_single_network_searchers_are_unchanged() -> None:
     got = json.loads(json.dumps(single_network_outcomes()))
     assert sorted(got) == sorted(want)
     for name in want:
-        assert got[name] == want[name], name
+        _assert_same(got[name], want[name], name)
+
+
+#: The golden values are rounded to 5 decimals (_r), so a value on a rounding edge can differ in its last digit
+#: between CPUs (GitHub CI: 0.0979 against 0.09789). Picks and visit counts must match exactly; a value within
+#: two units of the last recorded digit is the same value.
+_GOLDEN_ATOL = 2e-5
+
+
+def _assert_same(got: Any, want: Any, where: str) -> None:
+    if isinstance(want, dict):
+        assert isinstance(got, dict) and sorted(got) == sorted(want), where
+        for k in want:
+            _assert_same(got[k], want[k], f"{where}.{k}")
+    elif isinstance(want, list):
+        assert isinstance(got, list) and len(got) == len(want), where
+        for i, (g, w) in enumerate(zip(got, want)):
+            _assert_same(g, w, f"{where}[{i}]")
+    elif isinstance(want, float) or isinstance(got, float):
+        assert abs(float(got) - float(want)) <= _GOLDEN_ATOL, f"{where}: {got} != {want}"
+    else:
+        assert got == want, f"{where}: {got} != {want}"
 
 
 # ---------------------------------------------------------------------------------------------- per-side networks
