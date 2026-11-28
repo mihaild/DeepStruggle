@@ -3619,7 +3619,9 @@ def train_pipeline(
                           "is deliberate; otherwise check that the resume path names a run "
                           "directory that holds snapshot_<n>steps.pt files.", flush=True)
         # A fixed opponent trained under other rule bits (e.g. an E8 network against an E8.1 learner) keeps
-        # its own rules in its seat; OpponentPool refuses any difference in observation bits.
+        # its own rules in its seat. One that reads other observation bits (2026-11-28: J1 / B6, 0x4 / 0xc, against
+        # R185's 0x380c) is observed in its own set only under --per-player-gae --update-learner-rows-only, where no
+        # learner target reads a value at its rows; OpponentPool refuses it otherwise.
         _opp_features: Optional[int] = None
         if opponent_checkpoints and not opponent_self_pool:
             _fs = {model_obs_features(n) for n in _seed_nets}
@@ -3650,11 +3652,16 @@ def train_pipeline(
             prior_turn_weight=(float(critic_prior_turn_weight[0]), float(critic_prior_turn_weight[1])),
             eviction=str(opponent_pool_eviction),
             opponent_obs_features=_opp_features,
+            opponent_own_view=bool(per_player_gae and update_learner_rows_only),
         )
         if _opp_features is not None:
-            trainer.env.set_obs_features(*trainer.opponent_pool.seat_features())
-            print(f"[opponent pool] the fixed opponent's seat plays its own rule bits: features "
-                  f"{_opp_features:#x} against the learner's {trainer.obs_features:#x}", flush=True)
+            trainer.seat_env(*trainer.opponent_pool.seat_features())
+            _own = trainer.opponent_pool.observation_bits_differ
+            print(f"[opponent pool] the fixed opponent's seat plays its own rule bits"
+                  f"{' and is observed in its own observation bits' if _own else ''}: features "
+                  f"{_opp_features:#x} against the learner's {trainer.obs_features:#x}"
+                  + (f" (observation bits {_own:#x} differ; each seat's rows are built in its own set)" if _own else ""),
+                  flush=True)
         if any(_seed_merged) or any(_seed_macro) or merged_influence or macro_influence:
             print(f"[opponent pool] action views (P23 / P42): learner "
                   f"{'E4.1' if merged_influence else 'macro' if macro_influence else 'E4'}, members "

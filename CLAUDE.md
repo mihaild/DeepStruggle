@@ -326,7 +326,11 @@ E8.1's rules plus every engine fix of the 2026-11-22 audit (`engine/AGENTS.md` Â
 `ts.obs_size_for(features)` is the width, and the batch runner holds a set per env and side
 (`set_obs_features(us, ussr)`), zero-padding rows to the widest so models with different sets share
 a batch. Training pools require every member, including fixed and league opponents, to have the
-learner's exact feature bits; equal observation widths are insufficient. Blocks so far:
+learner's exact feature bits; equal observation widths are insufficient. The exception is one fixed opponent in
+every env with the learner's seat locked (`--opponent-frac 1.0 --opponent-lock-side`): it may differ in rule bits, and
+under `--per-player-gae --update-learner-rows-only` (no learner target reads a value at its rows) in observation bits
+too, each seat observed and ruled in its own set (`OpponentPool.opponent_own_view`; 2026-11-28, the J1 / B6 exploiters
+of R185). Blocks so far:
 `OPS_BUDGET` (bit 1, 3 floats; P30 C4) and `HEADLINE_REVEAL` (bit 2, no width:
 it shows the box-4 holder the opponent's revealed headline in the base's card rows, for models trained with it;
 2026-10-20). `OPP_EVENT_GATED` (bit 3, `opp_event_gated`, 2026-11-06) is a *rule bit*: no width and no

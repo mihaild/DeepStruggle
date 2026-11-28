@@ -242,7 +242,11 @@ equal-width feature sets and newly added league members. One exception (owner, 2
 `--opponent-checkpoints` with no self pool that differ from the learner in *rule* bits only
 (`ts.OBS_FEATURES_RULES`: no width, no observation content), with `--opponent-lock-side` and
 `--opponent-frac 1.0` -- the opponent's seat plays its own rules, as in a tournament (an E8
-network exploited by an E8.1 learner).
+network exploited by an E8.1 learner). Under `--per-player-gae --update-learner-rows-only` it may differ in
+*observation* bits too (2026-11-28, the J1 / B6 exploiters of R185: 0x4 / 0xc against 0x380c): the runner builds every
+row in the set of the seat it is read for, so each network reads its own view, and those two flags guarantee no
+learner target reads the learner's critic at the opponent's rows (`OpponentPool.opponent_own_view`; NashPGTrainer
+refuses it otherwise, and `seat_env` re-reads the first step's rows after the env is re-seated).
 Every `training_metrics.jsonl` metric is mirrored to `<run-dir>/tb` for TensorBoard
 (`.venv/bin/python -m tensorboard.main --logdir <run-dir>/tb`; `--no-tensorboard` to skip).
 How to run and rate an arm, and how to record it: `research/method/running_experiments.md`,

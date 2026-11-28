@@ -2200,10 +2200,42 @@ class BaseNashPGTrainer:
             return int(self.searched_opp.side[env_idx])
         return 0
 
+    def seat_env(self, us: Any, ussr: Any) -> None:
+        """Seat each env's sides in a feature set (`TsVectorizedEnv.set_obs_features`) and re-read the observations and
+        masks the next rollout step acts on. The runner rebuilds them for the current positions, but the arrays taken
+        at reset are views of the buffer it replaced: without this the first step's rows stay in the old sets (and a
+        rule bit's mask unapplied) -- for an opponent observed in its own observation bits, the wrong view."""
+        self.env.set_obs_features(us, ussr)
+        self._obs_np = np.array(self.env.runner.get_observations(), copy=False)
+        self._masks_np = np.array(self.env.runner.get_action_masks(), copy=False)
+
+    def _check_opponent_view(self, pool: Any) -> None:
+        """Refuse a pool whose seats are not observed as it says before a rollout touches the env.
+
+        The pool's learner set must be the learner's. A frozen seat with its own observation bits
+        (`OpponentPool.opponent_own_view`) is sound only where no learner target reads a value at an opponent row --
+        the learner's one pass over the batch reads the opponent's rows in the opponent's view -- which is per-player
+        GAE with the update on the learner's rows only. And the env must seat each side in the set the pool gives it,
+        or one network would read the other's view without failing."""
+        if pool.obs_features != self.obs_features:
+            raise ValueError("opponent pool observation features do not match the learner")
+        own = int(getattr(pool, "observation_bits_differ", 0))
+        if own and not (self.per_player_gae and self.update_learner_rows_only):
+            raise ValueError(f"an opponent observed in its own observation bits ({own:#x} differ from the learner's) "
+                             "needs --per-player-gae and --update-learner-rows-only: the learner's critic reads the "
+                             "opponent's rows in the opponent's view, so no learner target may read a value there")
+        env_us = getattr(self.env, "obs_features_us", None)
+        env_ussr = getattr(self.env, "obs_features_ussr", None)
+        if own and env_us is not None and env_ussr is not None:
+            us, ussr = pool.seat_features()
+            if not (np.array_equal(np.asarray(env_us), us) and np.array_equal(np.asarray(env_ussr), ussr)):
+                raise ValueError("the env does not seat each side in the feature set the opponent pool gives it "
+                                 "(env.set_obs_features(*pool.seat_features()))")
+
     def collect_rollouts(self) -> Dict[str, Any]:
         """Collects on-policy rollouts across all parallel environments."""
-        if self.opponent_pool is not None and self.opponent_pool.obs_features != self.obs_features:
-            raise ValueError("opponent pool observation features do not match the learner")
+        if self.opponent_pool is not None:
+            self._check_opponent_view(self.opponent_pool)
         t0 = time.time()
         if self._search_pool is not None:
             self._search_pool.begin()

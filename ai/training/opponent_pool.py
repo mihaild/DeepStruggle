@@ -120,7 +120,8 @@ class OpponentPool:
                  league_frac: Optional[float] = None, obs_features: Optional[int] = None,
                  seats: Optional[Sequence[Optional[int]]] = None, per_game_own: bool = False,
                  prior_window: int = 0, prior_turn_weight: Tuple[float, float] = (1.0, 1.0),
-                 eviction: str = "spread", opponent_obs_features: Optional[int] = None) -> None:
+                 eviction: str = "spread", opponent_obs_features: Optional[int] = None,
+                 opponent_own_view: bool = False) -> None:
         if not nets:
             raise ValueError("OpponentPool needs at least one frozen network")
         if capacity < 1:
@@ -154,17 +155,25 @@ class OpponentPool:
         # alone do not imply equal semantics (HEADLINE_REVEAL changes existing slots).
         self.obs_features = model_obs_features(self.nets[0]) if obs_features is None else obs_features
         #: The feature set the frozen side is seated with. Normally the learner's. A fixed opponent may differ from
-        #: the learner in rule bits only (ts.OBS_FEATURES_RULES: no width, no observation content), so its rows read
-        #: the learner's observation unchanged while its seat plays its own rules -- as in a tournament. Only for a
-        #: fixed opponent in every environment with the learner's side locked, so each seat's rules never change.
+        #: the learner in rule bits (ts.OBS_FEATURES_RULES: no width, no observation content), so its seat plays its
+        #: own rules -- as in a tournament. Only for a fixed opponent in every environment with the learner's side
+        #: locked, so each seat's set never changes.
+        #:
+        #: `opponent_own_view` (2026-11-28, the per-seat exploiters of R185 from J1 / B6): it may then differ in
+        #: observation bits too. The runner builds every row in the set of the seat it is read for (the frozen seat's
+        #: decisions, afterstate moments and pre-deal rows in the opponent's set, the learner's in its own), so each
+        #: network reads its own view. The learner's critic still runs over the opponent's rows (one pass over the
+        #: batch) and misreads them, so the caller must guarantee no learner target reads a value there: per-player
+        #: GAE with the update on the learner's rows only (NashPGTrainer checks it before every rollout).
         self.opponent_obs_features = self.obs_features if opponent_obs_features is None else int(opponent_obs_features)
+        self.opponent_own_view = bool(opponent_own_view)
         if self.opponent_obs_features != self.obs_features:
             diff = self.opponent_obs_features ^ self.obs_features
-            if diff & ~int(ts.OBS_FEATURES_RULES):
+            if diff & ~int(ts.OBS_FEATURES_RULES) and not self.opponent_own_view:
                 raise ValueError(f"opponent observation features {self.opponent_obs_features:#x} differ from the "
                                  f"learner's {self.obs_features:#x} in observation bits, not only rule bits")
             if lock_learner_side is None or frac < 1.0:
-                raise ValueError("an opponent with its own rule bits needs the learner's side locked and every "
+                raise ValueError("an opponent with its own feature bits needs the learner's side locked and every "
                                  "environment mixed (--opponent-lock-side, --opponent-frac 1.0)")
         for net in self.nets:
             self._check_obs_features(net)
@@ -351,7 +360,8 @@ class OpponentPool:
 
     def seat_features(self) -> Tuple[np.ndarray, np.ndarray]:
         """(US, USSR) feature set of each environment's seats: the learner's, and on the frozen side the
-        opponent's (which differs only in rule bits, and only under a locked side in every environment)."""
+        opponent's (which differs only under a locked side in every environment: in rule bits, or with
+        `opponent_own_view` in observation bits too)."""
         us = np.full(self.num_envs, self.obs_features, dtype=np.uint32)
         ussr = us.copy()
         if self.opponent_obs_features != self.obs_features:
@@ -360,6 +370,12 @@ class OpponentPool:
             us[frozen_us] = self.opponent_obs_features
             ussr[frozen_ussr] = self.opponent_obs_features
         return us, ussr
+
+    @property
+    def observation_bits_differ(self) -> int:
+        """The observation bits (not rule bits) in which the frozen seat's set differs from the learner's; 0 unless
+        `opponent_own_view`."""
+        return (self.opponent_obs_features ^ self.obs_features) & ~int(ts.OBS_FEATURES_RULES)
 
     def _register(self) -> int:
         """Give the newest net a stable id and zeroed statistics."""
