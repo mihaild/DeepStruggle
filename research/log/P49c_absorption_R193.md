@@ -1,14 +1,19 @@
 # The first absorption run: R185's US against its Europe Control exploiters (R193, 2026-11-28)
 
-**Conclusion so far (read 5, the fresh exploiters, is still training).**
+**Conclusion.** Training the main's US against two fixed Europe Control exploiters made it harder to beat by
+Europe Control **in general, at no visible cost, and changed nothing else.**
 
-* **The main learned from the opponents it was shown:** the two exploiters' Europe Control wins fall from 34% of
-  games against the control to 19-21% against the arm, and their scores by 11-13 points.
-* **It cost nothing that can be seen:** 48.9% ± 0.8 against the control, the references split two up and one down,
-  and the critic is not distorted (its error on the exploiters' positions -2.9 points against the control's -2.2).
-* **Its play on people's positions did not move at all:** it restores a broken battleground in 28.7% of contested
-  cases, the control in 28.7% (people 49.6%); points into Europe 0.194 against 0.190 (people 0.257). What it
-  learned is how to meet these two opponents, not the habit people have.
+* **It learned from the opponents it was shown:** their Europe Control wins fall from 34% of games against the
+  control to 19-21% against the arm, their scores by 11-13 points.
+* **It generalised on that threat:** a fresh Europe Control exploiter trained against the arm wins by Europe
+  Control in 21.9% of games, one trained against the control in 36.0% -- 39% fewer.
+* **The fresh exploiter's overall score did not fall** (45.8% ± 1.6 against 47.4% ± 1.6): it makes up the lost
+  Europe wins at final scoring, by 20 VP and at Wargames. The hole is closed; the total a best-responder of this
+  recipe takes is unchanged.
+* **It cost nothing that can be seen:** 48.9% ± 0.8 against the control, the references split two up and one
+  down, the critic not distorted.
+* **Its play on people's positions did not move:** contested breaks restored 28.7% against the control's 28.7%
+  (people 49.6%); points into Europe 0.194 against 0.190 (people 0.257).
 
 **The run.** `...+R185@17600M+R193`: R185 from 17,600M to 18,400M, 15% of its games against the two USSR Europe
 Control exploiters with A40's observation bits (R181's, 13,860-13,940M, and R185's, 15,480-15,560M), fixed, always
@@ -78,7 +83,21 @@ continuations, 600 games a pair, the same deals for both networks (critic minus 
 Within the 3 points allowed; the arm and the control differ by -0.7 ± 0.6. Where the USSR already has Europe
 Control at turn 3 the arm reads -12 ± 4 (19 positions) against the control's -1 ± 4 (36): too few to call.
 
-## Read 5
+## Read 5: a fresh exploiter of each
 
-Running: a fresh USSR Europe Control exploiter of the arm and one of the control from their 18,400M states
-(R186's recipe, 400M each).
+A new USSR Europe Control exploiter of the arm and one of the control, each from its network's 18,400M state
+against that network's 18,320-18,400M SWA (R186's recipe: the USSR network alone, lr 1e-4, no zero-avoiding term,
+400M); read at 18,720-18,800M, `--seat ussr`, 1,000 deals. By the running session.
+
+| the fresh exploiter of | greedy: score | wins by Europe Control | sampled: score | wins by Europe Control |
+|:---|---:|---:|---:|---:|
+| the control | 47.4% ± 1.6 | 36.0% of games | 40.2% | 31.7% |
+| the arm | 45.8% ± 1.6 | 21.9% | 40.4% | 16.8% |
+
+The arm's exploiter's other greedy wins: final scoring 126, 20 VP 59, Wargames 35. For the record: it needed two
+fixes to start -- the arm's resume state carries its opponent pool (the network was extracted from a copy without
+it), and the extracted USSR network carried the critic prior's gain head (those four parameters and their Adam
+moments were stripped from that one state); a failed launch directory is marked `_VOID`.
+
+**What would overturn the reading.** One arm, one seat, one seed; the exploiters' scores are 1,000 deals each
+(± 1.6), so "the overall score did not fall" is a difference of 1.6 points that could be 0 to 4.
