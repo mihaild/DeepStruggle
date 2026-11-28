@@ -156,7 +156,7 @@
     ]
   },
   "E9": {
-    "description": "The E9 engine (owner, 2026-11-22): E8.1's rules with every engine finding of the 2026-11-22 audit fixed (research/log/audit_2026-11-22_verification.md, engine/AGENTS.md section 24) -- among them the Olympic Games sponsor after Grain Sales, Star Wars running a USSR war as the USSR's, We Will Bury You and Missile Envy settled only by their own plays, Five Year Plan placing a card after its Event, events not finding a card being played for its Ops, headline cards and Grain Sales' decline not lingering, an owed Event clearing the Ops' start-of-round snapshot (observation: the 'can place' slot), Flower Power on US-played USSR wars, UN Intervention barred from a headline Missile Envy, the eighth round optional to a trapped or forced player, Our Man in Tehran's cards hidden from the USSR, the first headline pick visible to its picker, and the held-scoring loss recorded where it happens. Games here are played under E9's rules. Anchor (owner, 2026-11-22): B6's soup, greedy, at 1500 -- the epoch's one main player; every other player is rated against it. Ratings here are not comparable with E8's scale. Greedy unless a player's id says otherwise.",
+    "description": "The E9 engine (owner, 2026-11-22): E8.1's rules with every engine finding of the 2026-11-22 audit fixed (research/log/audit_2026-11-22_verification.md, engine/AGENTS.md section 24) -- among them the Olympic Games sponsor after Grain Sales, Star Wars running a USSR war as the USSR's, We Will Bury You and Missile Envy settled only by their own plays, Five Year Plan placing a card after its Event, events not finding a card being played for its Ops, headline cards and Grain Sales' decline not lingering, an owed Event clearing the Ops' start-of-round snapshot (observation: the 'can place' slot), Flower Power on US-played USSR wars, UN Intervention barred from a headline Missile Envy, the eighth round optional to a trapped or forced player, Our Man in Tehran's cards hidden from the USSR, the first headline pick visible to its picker, and the held-scoring loss recorded where it happens. Games here are played under E9's rules. Anchor (owner, 2026-11-22): B6's soup, greedy, at 1500. Main players: the anchor and, since 2026-11-28 (owner), R185's 19,920-20,000M SWA, greedy; every other player is rated against them. Ratings here are not comparable with E8's scale. Greedy unless a player's id says otherwise.",
     "behaviour": {
       "version": 3,
       "runner": "3cf6c5b2abfa6e831e8239552da5f2ffc7ae63b5dd30c894968b179ab2eaee49",
@@ -167,7 +167,8 @@
     "anchor": "E8.1-A8-R132-S45@11160M+(S45,46,47)@11520..11600M",
     "anchor_elo": 1500.0,
     "main": [
-      "E8.1-A8-R132-S45@11160M+(S45,46,47)@11520..11600M"
+      "E8.1-A8-R132-S45@11160M+(S45,46,47)@11520..11600M",
+      "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M"
     ],
     "also_accepts": [
       {

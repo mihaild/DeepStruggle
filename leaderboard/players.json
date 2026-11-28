@@ -645,5 +645,32 @@
     },
     "description": "B6's soup under the raced 64-world root with keyedsym chance: both sides keyed as keyed keys the USSR (owner, 2026-11-22)",
     "report": null
+  },
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M": {
+    "network": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M",
+    "inference": {
+      "kind": "policy",
+      "temperature": 0.0
+    },
+    "description": "R185's 19,920-20,000M SWA, greedy.",
+    "report": null
+  },
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M~rollout(k=4,worlds=64,horizon=4,rule=z2,stop=earlier,leaf=own,chance=keyed,aligned=true,box4=true,race=16)": {
+    "network": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M",
+    "inference": {
+      "kind": "rollout",
+      "k": 4,
+      "worlds": 64,
+      "horizon": 4,
+      "rule": "z2",
+      "stop": "earlier",
+      "leaf": "own",
+      "chance": "keyed",
+      "aligned": true,
+      "box4": true,
+      "race": 16
+    },
+    "description": "R185's 19,920-20,000M SWA under the raced 64-world keyed rollout root (k4, horizon 4, rule z2, stop earlier, leaf=own: each side's own network and critic, keyed chance, aligned, box 4, race 16) -- B6's soup's rollout player's configuration.",
+    "report": null
   }
 }

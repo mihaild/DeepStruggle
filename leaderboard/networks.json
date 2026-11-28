@@ -165,5 +165,13 @@
     "old_names": [],
     "hf": "_models/E8.1-A8-R132-S45@11160M+(S45,46,47)@11520..11600M.pt",
     "report": "research/log/per_checkpoint/E8.1-A8-R132-S45_11160M+_S45_46_47_11520..11600M.md"
+  },
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M": {
+    "file": "checkpoints/E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185_20261127_005026/swa_19920-20000M.pt",
+    "sha256": "ca4ae4eead0b6a4056c56764cd81f20c862d88b3ea5614028214972270feb3f8",
+    "description": "SWA (weight average) of R185's 19,920-20,000M snapshots. A40: per-side networks (two LadderNets, one per seat) reading the 2026-11-26 observation bits uncapped_deficit, honest_context and relative_effects. Lineage T1 (E9-A39-R169-S45@1600M+R170) -> R180 at 12,700M -> R181 (R180 + those observation bits + the side-independent update) at 13,540M -> R185: R181 with the zero-avoiding term at 0.003 instead of 0.01. At 20,000M: 66.5% against J1's best, 61.8% against B6's soup, 55.8% against R181's best.",
+    "old_names": [],
+    "hf": null,
+    "report": null
   }
 }
