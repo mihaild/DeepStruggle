@@ -94,6 +94,15 @@ class AfterstateRows:
     #: P56, the exact walk (roll faces on; owner, 2026-11-22): the before-roll rows are exactly the rows that wait on a
     #: die, their outcomes are compound, and they are neither read (values NaN) nor trained on.
     exact: bool = False
+    #: The critic prior (P46; 2026-11-28): per row, its game's beta signed by the row's side (0: self-play, or no prior)
+    #: and the gain's base. A row's roll outcomes take its prior; every value read for the row is shifted by it.
+    prior_beta: Optional[np.ndarray] = None
+    prior_base: Optional[np.ndarray] = None
+
+
+#: read_all_node_values's prior: (observations read, their values, each one's signed beta, each one's base) -> the
+#: values with the prior applied (the trainer's `_shift_node_values`).
+PriorFn = Callable[[torch.Tensor, torch.Tensor, np.ndarray, np.ndarray], torch.Tensor]
 
 
 def _is_chance(state: Any) -> bool:
@@ -557,13 +566,35 @@ def _node_inputs(rows: AfterstateRows) -> List[torch.Tensor]:
     return parts
 
 
+def _node_prior(rows: AfterstateRows) -> Tuple[np.ndarray, np.ndarray]:
+    """(beta, base) of every observation `_node_inputs` reads, in its order: the rows read, then the outcomes, each
+    outcome with its row's prior (zeros where the rows carry none)."""
+    n_read = _node_count(rows) - (0 if rows.face_obs is None else int(rows.face_obs.shape[0]))
+    if rows.prior_beta is None or rows.prior_base is None:
+        z = np.zeros(_node_count(rows), dtype=np.float32)
+        return z, z
+    keep = _read_mask(rows)
+    rb = np.asarray(rows.prior_beta, dtype=np.float32)
+    rg = np.asarray(rows.prior_base, dtype=np.float32)
+    beta = [rb if keep is None else rb[keep]]
+    base = [rg if keep is None else rg[keep]]
+    assert len(beta[0]) == n_read
+    if rows.face_obs is not None and rows.face_obs.shape[0]:
+        assert rows.face_row is not None
+        fr = np.asarray(rows.face_row, dtype=np.int64)
+        beta.append(rb[fr])
+        base.append(rg[fr])
+    return np.concatenate(beta), np.concatenate(base)
+
+
 def _node_count(rows: AfterstateRows) -> int:
     keep = _read_mask(rows)
     n = int(rows.obs.shape[0]) if keep is None else int(keep.sum())
     return n + (0 if rows.face_obs is None else int(rows.face_obs.shape[0]))
 
 
-def read_node_values(rows: AfterstateRows, value_fn: Callable[[torch.Tensor], torch.Tensor]) -> None:
+def read_node_values(rows: AfterstateRows, value_fn: Callable[[torch.Tensor], torch.Tensor],
+                     prior_fn: Optional[PriorFn] = None) -> None:
     """P56: fill rows.values (every row's value from its side, read by `value_fn` -- the rollout-time network; NaN at
     the exact walk's before-roll rows, which wait on a die and are never read) and rows.avg (a before-roll row's
     probability-weighted value over its die's outcomes -- compound in the exact walk --, a finished game counting its
@@ -572,6 +603,8 @@ def read_node_values(rows: AfterstateRows, value_fn: Callable[[torch.Tensor], to
     obs = parts[0] if len(parts) == 1 else torch.cat(parts)
     with torch.no_grad():
         v = value_fn(obs).reshape(-1).float()
+    if prior_fn is not None:
+        v = prior_fn(obs, v, *_node_prior(rows))
     fill_node_values(rows, v)
 
 
@@ -604,9 +637,13 @@ def fill_node_values(rows: AfterstateRows, v: torch.Tensor) -> None:
 
 
 def read_all_node_values(rows: Sequence[AfterstateRows], value_fn: Callable[[torch.Tensor], torch.Tensor],
-                         chunk: int = 32768) -> None:
+                         chunk: int = 32768, prior_fn: Optional[PriorFn] = None) -> None:
     """read_node_values for a whole rollout's rows in a few large batches instead of one small read a step: the
-    network does not change during a rollout, so the values are the rollout-time network's either way."""
+    network does not change during a rollout, so the values are the rollout-time network's either way.
+
+    `prior_fn` (the critic prior, 2026-11-28): every value read -- a row's, and each roll outcome's before the average
+    (a finished outcome counts its result, unshifted) -- is shifted by its row's prior (`AfterstateRows.prior_beta`),
+    so the nodes, the averages and the last moments are the critic against the game's opponent."""
     group: List[AfterstateRows] = []
     size = 0
     def flush() -> None:
@@ -616,8 +653,12 @@ def read_all_node_values(rows: Sequence[AfterstateRows], value_fn: Callable[[tor
         parts: List[torch.Tensor] = []
         for r in group:
             parts.extend(_node_inputs(r))
+        obs_all = torch.cat(parts)
         with torch.no_grad():
-            v = value_fn(torch.cat(parts)).reshape(-1).float().cpu()
+            v = value_fn(obs_all).reshape(-1).float().cpu()
+        if prior_fn is not None:
+            pri = [_node_prior(r) for r in group]
+            v = prior_fn(obs_all, v, np.concatenate([b for b, _ in pri]), np.concatenate([g for _, g in pri]))
         at = 0
         for r in group:
             m = _node_count(r)
@@ -830,9 +871,21 @@ def build_targets(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np
     """(observations, targets, kinds) of the rows that have a target, or Nones. With `learner_seat` (per buffer row,
     the learner's seat: --update-learner-rows-only), a row of a seat the learner does not play is dropped too.
     `side_rewards`: a per-side reward's (2, T, N) record (`next_decision_targets`)."""
+    obs, tgt, kinds, _prior = build_targets_with_prior(rows, players, dones, rewards, rets, learner, device,
+                                                       learner_seat, side_rewards)
+    return obs, tgt, kinds
+
+
+def build_targets_with_prior(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np.ndarray,
+                             rewards: np.ndarray, rets: np.ndarray, learner: np.ndarray, device: Any,
+                             learner_seat: Optional[np.ndarray] = None, side_rewards: Optional[np.ndarray] = None
+                             ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
+                                        Optional[Tuple[torch.Tensor, torch.Tensor]]]:
+    """`build_targets`, and the kept rows' critic prior (signed beta, base; None when the rows carry none): the value
+    loss shifts their predictions by it, as the decision rows' (2026-11-28)."""
     rows = [r for r in rows if len(r.envs)]
     if not rows:
-        return None, None, None
+        return None, None, None, None
     t = np.concatenate([np.full(len(r.envs), r.step, dtype=np.int64) for r in rows])
     e = np.concatenate([r.envs for r in rows]).astype(np.int64)
     side = np.concatenate([r.sides for r in rows]).astype(np.int64)
@@ -849,7 +902,14 @@ def build_targets(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np
     if learner_seat is not None:
         keep = keep & learner_seat_rows(t, e, side, learner_seat)
     if not keep.any():
-        return None, None, None
+        return None, None, None, None
     idx = torch.from_numpy(np.flatnonzero(keep)).to(rows[0].obs.device)
     obs = torch.cat([r.obs for r in rows]).index_select(0, idx)
-    return (obs, torch.from_numpy(target[keep]).to(device), torch.from_numpy(kinds[keep]).to(device))
+    prior: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
+    if any(r.prior_beta is not None for r in rows):
+        def cat(attr: str) -> np.ndarray:
+            return np.concatenate([np.zeros(len(r.envs), np.float32) if getattr(r, attr) is None
+                                   else np.asarray(getattr(r, attr), np.float32) for r in rows])
+        prior = (torch.from_numpy(cat("prior_beta")[keep]).to(device),
+                 torch.from_numpy(cat("prior_base")[keep]).to(device))
+    return (obs, torch.from_numpy(target[keep]).to(device), torch.from_numpy(kinds[keep]).to(device), prior)

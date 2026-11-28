@@ -34,7 +34,7 @@ from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
 from ai.training.afterstate_critic import KIND_NAMES as AFTERSTATE_KINDS
 from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
-from ai.training.afterstate_critic import build_targets as build_afterstate_targets
+from ai.training.afterstate_critic import build_targets_with_prior as build_afterstate_targets
 from ai.training.afterstate_critic import learner_seat_rows
 from ai.training.afterstate_critic import (last_moment_values, last_moment_vp_values, missing_last_moments,
                                            next_decision_targets, node_tensors, read_all_node_values,
@@ -1343,6 +1343,19 @@ class BaseNashPGTrainer:
         self._prior_turn_rows: Optional[np.ndarray] = None
         self._gain_stats: Dict[str, List[float]] = {}
         self._shift_stats = [0, 0, 0.0]   # rows seen, rows shifted, sum of |shift| over them (P46)
+        # 2026-11-28 (owner: "when playing against exploiters, don't forget to add prior to critic"): every moment of a
+        # game against a member is the critic's against THAT member, not only its decisions. Per buffer step and env:
+        # the learner's seat in its game against a whole-game member (0: self-play / no member), that member's beta in
+        # that seat, and the turn -- read at the decision, before the step, so the afterstate and pre-deal rows the
+        # step files take the prior of the game they belong to (`_prior_rows_for`), with the sign of their side.
+        self._prior_step_seat: Optional[np.ndarray] = None
+        self._prior_step_beta: Optional[np.ndarray] = None
+        self._prior_step_turn: Optional[np.ndarray] = None
+        #: Per trained afterstate / pre-deal row (the update's _as_obs / _pd_obs order): its signed beta and the gain's
+        #: base (the turn line for a fixed gain or a learned one started at it, else 0).
+        self._as_prior: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
+        self._pd_prior: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
+        self._as_prior_stats = [0, 0]     # afterstate moments captured, those with a prior (this rollout)
         if self.gain_learned and not getattr(self.active_net, "prior_gain", False):
             raise ValueError("--critic-prior-gain learned needs a network built with the prior-gain head")
         self._compiled_methods: Dict[Tuple[int, str], Tuple[nn.Module, Callable[..., Any]]] = {}
@@ -1454,7 +1467,9 @@ class BaseNashPGTrainer:
             ("--aux-card-events (its own step on pooled rows)", self.aux_card_coef > 0.0),
             ("--aux-opp-legality (its own step on pooled rows)", self.aux_opp_legality > 0.0),
             ("--turn-credit-coef (its own step on pooled rows)", self.turn_credit is not None),
-            ("--critic-prior-window (a pool prior read across seats)", self.critic_prior),
+            ("--critic-prior-window without --update-learner-rows-only (the member's rows would reach the learner's "
+             "other network, shifted by the learner's seat's prior)",
+             self.critic_prior and not self.update_learner_rows_only),
         ) if on]
         if refused:
             raise ValueError("--side-independent-update trains the two side networks as independent models; not "
@@ -1633,7 +1648,8 @@ class BaseNashPGTrainer:
                 self._prior_rows[row] = shift
             return shift
         assert self.opponent_pool is not None
-        beta_np, wline_np = self.opponent_pool.prior_terms(np.asarray(decision_players), np.asarray(turns))
+        beta_np, wline_np = self.opponent_pool.prior_terms(np.asarray(decision_players), np.asarray(turns),
+                                                           learner_rows_only=self.update_learner_rows_only)
         beta = torch.from_numpy(beta_np).to(self.device)
         base = torch.from_numpy(wline_np if self.critic_prior_gain_init == "line"
                                 else np.zeros_like(wline_np)).to(self.device)
@@ -1712,7 +1728,87 @@ class BaseNashPGTrainer:
         """P46b: the pool's log-odds shift per env at the current decision (zeros without a pool)."""
         if self.opponent_pool is None:
             return np.zeros(self.num_envs, dtype=np.float32)
-        return self.opponent_pool.prior_shift(np.asarray(decision_players), np.asarray(turns))
+        return self.opponent_pool.prior_shift(np.asarray(decision_players), np.asarray(turns),
+                                              learner_rows_only=self.update_learner_rows_only)
+
+    def _record_step_prior(self, step: int, turns: Any) -> None:
+        """2026-11-28: file buffer step `step`'s per-env learner seat against a whole-game member, that member's beta
+        there and the turn (`_prior_step_*`), read before the step as the decision rows' shift is."""
+        assert self.opponent_pool is not None
+        shape = (self.buffer.buffer_size, self.num_envs)
+        if self._prior_step_seat is None or self._prior_step_seat.shape != shape:
+            self._prior_step_seat = np.zeros(shape, dtype=np.int8)
+            self._prior_step_beta = np.zeros(shape, dtype=np.float32)
+            self._prior_step_turn = np.ones(shape, dtype=np.int16)
+        assert self._prior_step_beta is not None and self._prior_step_turn is not None
+        seat, beta = self.opponent_pool.prior_seat_beta()
+        self._prior_step_seat[step] = seat
+        self._prior_step_beta[step] = beta
+        self._prior_step_turn[step] = np.asarray(turns, dtype=np.int16)
+
+    def _prior_rows_for(self, t: np.ndarray, e: np.ndarray, side: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """2026-11-28: per moment (buffer step t, env e, side +1 / -1 it is observed from) the signed beta of its game
+        -- + in the learner's seat, - in the member's (0 there under --update-learner-rows-only, as the decision
+        rows), 0 in self-play -- and the gain's base at the step's turn (the turn line for a fixed gain or a learned
+        one started at it, 0 for a learned one started at zero). The shift is base * beta (fixed) or (base + h(s)) *
+        beta (learned)."""
+        n = len(t)
+        if self._prior_step_seat is None or self._prior_step_beta is None or self._prior_step_turn is None or not n:
+            return np.zeros(n, dtype=np.float32), np.zeros(n, dtype=np.float32)
+        seat = self._prior_step_seat[t, e].astype(np.int64)
+        b = self._prior_step_beta[t, e]
+        sign = np.where((seat != 0) & (side == seat), 1.0,
+                        np.where((seat != 0) & (side == -seat) & (not self.update_learner_rows_only), -1.0, 0.0))
+        beta = (sign * b).astype(np.float32)
+        if self.gain_learned and self.critic_prior_gain_init == "zero":
+            base = np.zeros(n, dtype=np.float32)
+        else:
+            assert self.opponent_pool is not None
+            turns = self._prior_step_turn[t, e]
+            base = np.array([self.opponent_pool.prior_turn_w(int(x)) for x in turns], dtype=np.float32) \
+                if n else np.zeros(0, dtype=np.float32)
+        return beta, np.where(beta != 0, base, 0.0).astype(np.float32)
+
+    def _prior_on_rows(self, obs: torch.Tensor, v: torch.Tensor, beta: torch.Tensor,
+                       base: torch.Tensor) -> torch.Tensor:
+        """The win value `v` of rows `obs` with their game's prior: sigmoid(logit p + g beta) on the rows with a prior
+        (beta != 0), g = base (fixed) or base + h(s) (learned, read on those rows only -- with gradient when grad is on,
+        so the gain head trains on member-game rows alone); the other rows are returned untouched."""
+        has = beta != 0
+        if not bool(has.any()):
+            return v
+        g = base.to(v.dtype)
+        if self.gain_learned:
+            idx = torch.nonzero(has).squeeze(-1)
+            with self._amp():
+                h = self._gain_head(obs.index_select(0, idx))
+            g = g.index_add(0, idx, h.to(g.dtype))
+        return prior_apply(v, g * beta.to(v.dtype), has)
+
+    def _shift_node_values(self, obs: torch.Tensor, v: torch.Tensor, beta: np.ndarray, base: np.ndarray
+                           ) -> torch.Tensor:
+        """read_all_node_values's prior_fn: the rollout-time read of the afterstate moments and roll outcomes, shifted
+        by their game's prior (no gradient; the network in eval mode, as for the stored decision values)."""
+        b = torch.from_numpy(np.ascontiguousarray(beta, dtype=np.float32)).to(v.device)
+        if not bool((b != 0).any()):
+            return v
+        g = torch.from_numpy(np.ascontiguousarray(base, dtype=np.float32)).to(v.device)
+        _was = self.active_net.training
+        self.active_net.eval()
+        try:
+            with torch.no_grad():
+                if self.gain_learned:
+                    has = b != 0
+                    idx = torch.nonzero(has).squeeze(-1)
+                    h = torch.empty(int(idx.numel()), dtype=torch.float32, device=v.device)
+                    for lo in range(0, int(idx.numel()), 8192):
+                        sl = idx[lo:lo + 8192]
+                        h[lo:lo + int(sl.numel())] = self._gain_head(
+                            obs.index_select(0, sl.to(obs.device)).float()).float().to(v.device)
+                    g = g.index_add(0, idx, h)
+                return prior_apply(v.float(), g * b, b != 0)
+        finally:
+            self.active_net.train(_was)
 
     def _setup_mc_record(self, obs_t: torch.Tensor, masks_t: torch.Tensor, actions_t: torch.Tensor,
                          log_probs_t: torch.Tensor, v_win_t: torch.Tensor, learner_np: np.ndarray,
@@ -2217,6 +2313,7 @@ class BaseNashPGTrainer:
                     _turns_np = np.asarray(self.env.runner.get_turns())
                     _shift_t = self._prior_shift_rollout(obs_t, v_win_t, _dp, _turns_np, self.buffer.step)
                     v_win_t = prior_apply(v_win_t, _shift_t)
+                    self._record_step_prior(self.buffer.step, _turns_np)
 
                 # Multi-temperature exploration: Sample actions from temperature-scaled
                 # behavior distribution beta(a|s) = softmax(logits / tau) with stratified per-env
@@ -2447,6 +2544,13 @@ class BaseNashPGTrainer:
                         # P57: a die face that ends the game is worth what this step would pay that side (read now,
                         # before the next step moves the reward's per-game totals), not the bare result.
                         remap_terminal_faces(_asr, _face_fn)
+                    if self.critic_prior:
+                        # The game's prior on each moment, signed by its side, as the step's decision row has it.
+                        _asr.prior_beta, _asr.prior_base = self._prior_rows_for(
+                            np.full(len(_asr.envs), _asr.step, dtype=np.int64), np.asarray(_asr.envs, dtype=np.int64),
+                            np.asarray(_asr.sides, dtype=np.int64))
+                        self._as_prior_stats[0] += int(len(_asr.envs))
+                        self._as_prior_stats[1] += int(np.count_nonzero(_asr.prior_beta))
                     self._as_rows.append(_asr)
             if self._predeal_on:
                 _pf, _pus, _pussr = self.env.runner.get_predeal()
@@ -2634,9 +2738,15 @@ class BaseNashPGTrainer:
                 last_obs_t, last_v_win.squeeze(-1), _last_info["decision_players"], _last_info["turns"],
                 None)).unsqueeze(-1)
         _node = None
+        # 2026-11-28: under the critic prior every moment of a game against a member is read with its game's prior
+        # (each outcome of a roll before the average, a finished one counting its result), so the nodes, the rolls'
+        # averages and the last-moment bootstraps below are the same critic as the decision rows' stored values.
+        _node_prior = self._shift_node_values if self.critic_prior else None
+        if self.critic_prior and self.per_player_gae and not self.afterstate_advantage:
+            read_all_node_values(self._as_rows, lambda _o: _value_only(self.active_net, _o), prior_fn=_node_prior)
         if self.afterstate_advantage:
             # P56: the rows' values and the rolls' averages from the rollout-time network, read in a few large batches.
-            read_all_node_values(self._as_rows, lambda _o: _value_only(self.active_net, _o))
+            read_all_node_values(self._as_rows, lambda _o: _value_only(self.active_net, _o), prior_fn=_node_prior)
             # On the host: the per-player pass that takes them runs there.
             _u, _post, _ex, _nt = node_tensors(self._as_rows, self.buffer.buffer_size, self.num_envs,
                                                torch.device("cpu"))
@@ -2797,6 +2907,10 @@ class BaseNashPGTrainer:
             metrics["prior_shift_rows_frac"] = shifted / seen
             metrics["prior_shift_abs_mean"] = total / shifted if shifted else 0.0
             self._shift_stats = [0, 0, 0.0]
+        if self.critic_prior and self._as_prior_stats[0]:
+            # The afterstate moments that carry their game's prior (2026-11-28), beside the decision rows' share.
+            metrics["prior_afterstate_rows_frac"] = self._as_prior_stats[1] / self._as_prior_stats[0]
+            self._as_prior_stats = [0, 0]
         return metrics
 
     def train_step(self) -> Dict[str, float]:
@@ -3282,6 +3396,7 @@ class NashPGTrainer(BaseNashPGTrainer):
         falls outside the buffer, or is an opponent-pool snapshot's, is dropped."""
         rows, self._predeal_rows = self._predeal_rows, []
         self._pd_obs = self._pd_tgt = None
+        self._pd_prior = None
         if not rows:
             return
         players = self.buffer.players.cpu().numpy()
@@ -3301,11 +3416,18 @@ class NashPGTrainer(BaseNashPGTrainer):
             # give (a seat drawn per game). A self-play env's rows (seat 0) are all kept, as without the option.
             _seat = self._learner_seat_rows[t, e]
             keep = keep & learner_seat_rows(t, e, side, self._learner_seat_rows) & ((_seat == 0) | ~dones[t, e])
+        if self.critic_prior and self._prior_step_seat is not None:
+            # The critic prior (2026-11-28): a row filed at the step a game against a member ended belongs to the next
+            # game, whose opponent the step's record does not give; it is dropped, as --update-learner-rows-only does.
+            keep = keep & ((self._prior_step_seat[t, e] == 0) | ~dones[t, e])
         if keep.any():
             obs = torch.cat([torch.stack((pd.us, pd.ussr), dim=1).reshape(-1, pd.us.shape[1]) for pd in rows])
             idx = torch.from_numpy(np.flatnonzero(keep)).to(obs.device)
             self._pd_obs = obs.index_select(0, idx)
             self._pd_tgt = torch.from_numpy(target[keep]).to(self.device)
+            if self.critic_prior:
+                _b, _g = self._prior_rows_for(t[keep], e[keep], side[keep])
+                self._pd_prior = (torch.from_numpy(_b).to(self.device), torch.from_numpy(_g).to(self.device))
 
     def _value_loss(self, cur_v_win, cur_v_vp, b_ret_win, b_ret_vp, value_logits):
         """MSE on the two scalars, or cross-entropy on the distribution.
@@ -3532,9 +3654,10 @@ class NashPGTrainer(BaseNashPGTrainer):
         pd_loss_t, pd_batches = _z(), 0
         # The afterstate rows of this rollout with their targets (the pre-deal rule, one side each).
         self._as_obs = self._as_tgt = self._as_kind = None
+        self._as_prior = None
         if self._as_rows:
             _rows, self._as_rows = self._as_rows, []
-            self._as_obs, self._as_tgt, self._as_kind = build_afterstate_targets(
+            self._as_obs, self._as_tgt, self._as_kind, self._as_prior = build_afterstate_targets(
                 _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
                 self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
                 self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
@@ -3944,6 +4067,11 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _sel = _pd_chunks[_mb]
                     with self._amp():
                         _pd_v = _value_only(self.active_net, self._pd_obs.index_select(0, _sel)).squeeze(-1).float()
+                    if self._pd_prior is not None:
+                        # The critic prior on the prediction (the target is the return against the game's opponent).
+                        _pd_v = self._prior_on_rows(self._pd_obs.index_select(0, _sel), _pd_v,
+                                                    self._pd_prior[0].index_select(0, _sel),
+                                                    self._pd_prior[1].index_select(0, _sel))
                     if _sides is not None:
                         _pd_o = self._pd_obs.index_select(0, _sel)
                         _pd_se = (_pd_v.float() - self._pd_tgt.index_select(0, _sel)) ** 2
@@ -3958,6 +4086,11 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _sel = _as_chunks[_mb]
                     with self._amp():
                         _as_v = _value_only(self.active_net, self._as_obs.index_select(0, _sel)).squeeze(-1).float()
+                    if self._as_prior is not None:
+                        # The critic prior on the prediction (the target is the return against the game's opponent).
+                        _as_v = self._prior_on_rows(self._as_obs.index_select(0, _sel), _as_v,
+                                                    self._as_prior[0].index_select(0, _sel),
+                                                    self._as_prior[1].index_select(0, _sel))
                     _as_se = (_as_v - self._as_tgt.index_select(0, _sel)) ** 2
                     _as_l = (_as_se.mean() if _sides is None else
                              side_mean(_as_se, torch.ones_like(_as_se), self._side_rows(self._as_obs.index_select(0, _sel))))

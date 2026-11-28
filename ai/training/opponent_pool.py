@@ -663,25 +663,31 @@ class OpponentPool:
         w1, w10 = self.prior_turn_weight
         return w1 + (w10 - w1) * (t - 1) / 9.0
 
-    def prior_shift(self, decision_players: np.ndarray, turns: np.ndarray) -> np.ndarray:
+    def prior_shift(self, decision_players: np.ndarray, turns: np.ndarray,
+                    learner_rows_only: bool = False) -> np.ndarray:
         """Per env, the log-odds shift on the critic's win probability at the current decision: +w(turn) beta
         where the learner decides in a pool game with a whole-game member, -w(turn) beta where the member
-        decides (the critic reads from the decider's side), 0 in self-play and in games without a member."""
+        decides (the critic reads from the decider's side), 0 in self-play and in games without a member.
+        `learner_rows_only` (--update-learner-rows-only, 2026-11-28): 0 where the member decides too -- those rows are
+        out of every loss, and under --side-independent-update their value is the learner's OTHER network's, which
+        the learner's seat's statistics must not reach."""
         out = np.zeros(self.num_envs, dtype=np.float32)
         if not self.prior_window:
             return out
         dp = np.asarray(decision_players, dtype=np.int8)
         for i in np.flatnonzero(self.is_mixed & (self.env_member >= 0)):
             side = int(self.learner_side[i])
-            if dp[i] not in (side, -side):
+            if dp[i] not in ((side,) if learner_rows_only else (side, -side)):
                 continue
             b = self.prior_turn_w(int(turns[i])) * self.prior_beta(int(self.env_member[i]), side)
             out[i] = b if dp[i] == side else -b
         return out
 
-    def prior_terms(self, decision_players: np.ndarray, turns: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def prior_terms(self, decision_players: np.ndarray, turns: np.ndarray,
+                    learner_rows_only: bool = False) -> Tuple[np.ndarray, np.ndarray]:
         """Per env, beta signed by the decider (+ learner, - member, 0 in self-play and games without a member)
-        and the turn line w(turn): the two factors of `prior_shift`, for a gain the critic learns (P46, arms A/B)."""
+        and the turn line w(turn): the two factors of `prior_shift`, for a gain the critic learns (P46, arms A/B).
+        `learner_rows_only`: as `prior_shift`'s."""
         beta = np.zeros(self.num_envs, dtype=np.float32)
         wline = np.zeros(self.num_envs, dtype=np.float32)
         if not self.prior_window:
@@ -689,12 +695,47 @@ class OpponentPool:
         dp = np.asarray(decision_players, dtype=np.int8)
         for i in np.flatnonzero(self.is_mixed & (self.env_member >= 0)):
             side = int(self.learner_side[i])
-            if dp[i] not in (side, -side):
+            if dp[i] not in ((side,) if learner_rows_only else (side, -side)):
                 continue
             b = self.prior_beta(int(self.env_member[i]), side)
             beta[i] = b if dp[i] == side else -b
             wline[i] = self.prior_turn_w(int(turns[i]))
         return beta, wline
+
+    def prior_seat_beta(self) -> Tuple[np.ndarray, np.ndarray]:
+        """Per env, (the learner's seat in its game against a whole-game member, +1 / -1, else 0; that member's beta in
+        that seat, else 0): read at a decision, the prior of every moment of that game's step -- the afterstate and
+        pre-deal rows the step files (2026-11-28) take it with the sign of their side, as decision rows do."""
+        seat = np.zeros(self.num_envs, dtype=np.int8)
+        beta = np.zeros(self.num_envs, dtype=np.float32)
+        if not self.prior_window:
+            return seat, beta
+        idx = np.flatnonzero(self.is_mixed & (self.env_member >= 0))
+        if not idx.size:
+            return seat, beta
+        sides = self.learner_side[idx].astype(np.int8)
+        members = self.env_member[idx]
+        seat[idx] = sides
+        cache: Dict[tuple, float] = {}
+        for j, (m, s_) in enumerate(zip(members.tolist(), sides.tolist())):
+            key = (int(m), int(s_))
+            if key not in cache:
+                cache[key] = self.prior_beta(*key)
+            beta[idx[j]] = cache[key]
+        return seat, beta
+
+    def restore_prior(self, blob: Dict[str, Any]) -> bool:
+        """A fixed pool's critic-prior table from a saved pool record (`state_dict`), when that record holds exactly
+        these members (the same files in the same order, so the same ids): a resume keeps the running scores instead
+        of starting every member at 50% again. Returns whether it restored."""
+        if not self.prior_window or list(blob.get("paths", [])) != list(self.paths) or not any(self.paths):
+            return False
+        if [int(x) for x in blob.get("ids", [])] != [int(x) for x in self.ids]:
+            return False
+        keep = set(self.ids)
+        self.prior_rate = {(int(o), int(s_)): float(v) for o, s_, v in blob.get("prior_rate", []) if int(o) in keep}
+        self.prior_sp_us = float(blob.get("prior_sp_us", 0.5))
+        return True
 
     def prior_selfplay(self, victory_points: float) -> None:
         """Fold one self-play game's result into the running US score (draws count half)."""

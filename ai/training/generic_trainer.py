@@ -1526,6 +1526,37 @@ def check_side_only(side_only: Optional[str], model: nn.Module, opponent_lock_si
 SEAT_CODES: Dict[str, int] = {"us": 1, "ussr": -1}
 
 
+def check_critic_prior(opponent_per_game: bool, opponent_frac: float, afterstate_value_coef: float,
+                       predeal_value_coef: float, per_player_gae: bool, same_perspective_bootstrap: bool,
+                       value_selfplay_only: bool, value_learner_only: bool) -> None:
+    """--critic-prior-window's refusals (NashPGTrainer adds --side-independent-update's: it needs
+    --update-learner-rows-only)."""
+    # Audit T-5 (owner, 2026-11-22). The prior shifts the stored win values of pool games (and the value loss's
+    # current ones) by the opponent's prior; every mechanism below reads or trains the raw, unshifted critic
+    # against those shifted targets, or treats pool games another way. The afterstate and pre-deal critics are
+    # shifted alike since 2026-11-28 (owner: "when playing against exploiters, don't forget to add prior to
+    # critic"): their rows' values, the exact roll averages and the last-moment bootstraps at rollout time and
+    # their predictions in the value loss take their game's prior with the sign of their side -- on the
+    # per-player chain, the path built and tested for it (NashPGTrainer, `_prior_rows_for`).
+    if not opponent_per_game:
+        raise ValueError("--critic-prior-window needs --opponent-per-game: the prior is per opponent, so a game "
+                         "must have one")
+    if float(opponent_frac) <= 0.0:
+        raise ValueError("--critic-prior-window needs an opponent pool (--opponent-frac > 0): the prior is the pool "
+                         "opponent's, so without one it shifts nothing (and a learned gain has no pool to read)")
+    _cp_clash = [n for n, on in (
+        ("--afterstate-value-coef without --per-player-gae (the prior on its rows is built for the per-player "
+         "chain only)", float(afterstate_value_coef) > 0.0 and not per_player_gae),
+        ("--predeal-value-coef without --per-player-gae (the prior on its rows is built for the per-player "
+         "chain only)", float(predeal_value_coef) > 0.0 and not per_player_gae),
+        ("--same-perspective-bootstrap (its V(s_t+1, p_t) is never shifted)", bool(same_perspective_bootstrap)),
+        ("--value-selfplay-only (an alternative treatment of pool games)", bool(value_selfplay_only)),
+        ("--value-learner-only (an alternative treatment of pool games)", bool(value_learner_only)),
+    ) if on]
+    if _cp_clash:
+        raise ValueError(f"--critic-prior-window cannot be combined with {'; '.join(_cp_clash)}")
+
+
 def fixed_member_seats(opponent_checkpoints: Sequence[str], opponent_seat: Optional[str],
                        opponent_lock_side: Optional[str], opponent_frac: float, opponent_self_pool: bool,
                        league_dirs: Optional[Sequence[str]], seat_balance: bool,
@@ -2453,26 +2484,11 @@ def train_pipeline(
                              "from its own last afterstate moment, and a zero-sum reward's intermediate rewards after it "
                              "would be counted twice")
     if critic_prior_window > 0:
-        # Audit T-5 (owner, 2026-11-22). The prior shifts the stored win values of pool games (and the value loss's
-        # current ones) by the opponent's prior; every mechanism below reads or trains the raw, unshifted critic
-        # against those shifted targets, or treats pool games another way.
-        if not opponent_per_game:
-            raise ValueError("--critic-prior-window needs --opponent-per-game: the prior is per opponent, so a game "
-                             "must have one")
-        if float(opponent_frac) <= 0.0:
-            raise ValueError("--critic-prior-window needs an opponent pool (--opponent-frac > 0): the prior is the pool "
-                             "opponent's, so without one it shifts nothing (and a learned gain has no pool to read)")
-        _cp_clash = [n for n, on in (
-            ("--afterstate-value-coef (its rows are read and trained unshifted against shifted returns)",
-             float(afterstate_value_coef) > 0.0),
-            ("--predeal-value-coef (its rows are trained unshifted against shifted returns)",
-             float(predeal_value_coef) > 0.0),
-            ("--same-perspective-bootstrap (its V(s_t+1, p_t) is never shifted)", bool(same_perspective_bootstrap)),
-            ("--value-selfplay-only (an alternative treatment of pool games)", bool(value_selfplay_only)),
-            ("--value-learner-only (an alternative treatment of pool games)", bool(value_learner_only)),
-        ) if on]
-        if _cp_clash:
-            raise ValueError(f"--critic-prior-window cannot be combined with {'; '.join(_cp_clash)}")
+        check_critic_prior(opponent_per_game=bool(opponent_per_game), opponent_frac=float(opponent_frac),
+                           afterstate_value_coef=float(afterstate_value_coef),
+                           predeal_value_coef=float(predeal_value_coef), per_player_gae=bool(per_player_gae),
+                           same_perspective_bootstrap=bool(same_perspective_bootstrap),
+                           value_selfplay_only=bool(value_selfplay_only), value_learner_only=bool(value_learner_only))
     if ladder_config and ladder_config.get("head_center") and merged_influence:
         raise ValueError(
             "--ladder-head-center removes the common shift of the country logits, which is "
@@ -3644,6 +3660,17 @@ def train_pipeline(
                   f"{'E4.1' if merged_influence else 'macro' if macro_influence else 'E4'}, members "
                   f"{sum(_seed_merged)} E4.1 / {sum(_seed_macro)} macro / "
                   f"{len(_seed_merged) - sum(_seed_merged) - sum(_seed_macro)} E4", flush=True)
+        if opponent_checkpoints and not opponent_self_pool:
+            # The fixed members' files, recorded so a resume of this run finds the same members and keeps their
+            # critic-prior table (OpponentPool.restore_prior; 2026-11-28).
+            trainer.opponent_pool.paths = [os.path.abspath(q) for q in opponent_checkpoints]
+            if critic_prior_window > 0 and resume:
+                _pb = torch.load(resolve_resume(resume), map_location="cpu", weights_only=False).get("opponent_pool")
+                _restored = _pb is not None and trainer.opponent_pool.restore_prior(_pb)
+                _how_prior = ("restored from the resume state" if _restored else
+                              "not in the resume state for these members: every member starts at 50%")
+                print(f"[critic prior] the running scores per member and seat, and self-play's: {_how_prior}",
+                      flush=True)
         if opponent_self_pool and not opponent_checkpoints and _saved_pool:
             trainer.opponent_pool.load_state_dict(_saved_pool, _seed_steps, _seed_paths)
         elif _seed_groups is not None:

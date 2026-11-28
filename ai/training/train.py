@@ -1146,7 +1146,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--opponent-per-game", action="store_true", default=False,
                         help="P45 L6 (owner, 2026-11-14): an own-pool opponent is held for the whole game, drawn at the game's start, instead of one opponent per iteration for every mixed env (3-5 snapshots within one game).")
     parser.add_argument("--critic-prior-window", type=int, default=0,
-                        help="P46b (owner, 2026-11-14): > 0 shifts the critic's win probability in pool games by the pool's prior for that opponent and seat, beta = logit(the learner's running score against it) - logit(its self-play score in that seat), weighted by the turn (--critic-prior-turn-weight); the running scores average over this many games. Needs --opponent-per-game and an opponent pool (--opponent-frac > 0); refused with --afterstate-value-coef, --predeal-value-coef, --same-perspective-bootstrap, --value-selfplay-only and --value-learner-only, which read or train the unshifted critic against the shifted targets or treat pool games another way (audit T-5). 0 = off.")
+                        help="P46b (owner, 2026-11-14): > 0 shifts the critic's win probability in pool games by the pool's prior for that opponent and seat, beta = logit(the learner's running score against it) - logit(its self-play score in that seat), weighted by the turn (--critic-prior-turn-weight); the running scores average over this many games. Needs --opponent-per-game and an opponent pool (--opponent-frac > 0). With --afterstate-value-coef / --predeal-value-coef (under --per-player-gae; 2026-11-28) every moment of a member game takes the prior too: the afterstate rows' values, each roll outcome before the exact average and the last-moment bootstraps at rollout time, and the afterstate and pre-deal rows' predictions in the value loss. Under --side-independent-update it needs --update-learner-rows-only, and then the member's rows take no shift (the prior is the learner's seat's alone). The VP head takes no prior. Refused with --same-perspective-bootstrap, --value-selfplay-only and --value-learner-only, which read the unshifted critic against the shifted targets or treat pool games another way (audit T-5). 0 = off.")
     parser.add_argument("--critic-prior-turn-weight", type=float, nargs=2, default=[0.98, 0.46], metavar=("W1", "W10"),
                         help="P46b: the prior's weight at turn 1 and at turn 10, linear between (P46a's pooled fit: 0.98 -> 0.46; 1 1 is the plain log-odds shift).")
     parser.add_argument("--critic-prior-gain", choices=["fixed", "learned"], default="fixed",
@@ -1178,7 +1178,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "network's gradient is clipped to --max-grad-norm on its own. Needs --per-player-gae; "
                              "refuses the options that decide one quantity from both sides or step on pooled rows "
                              "(WoLF, --adv-norm-floor, --setup-entropy-floor, --setup-mc-credit, the aux heads, "
-                             "--turn-credit-coef, the critic prior). Default: on for a new --ladder-side-nets run; a "
+                             "--turn-credit-coef; the critic prior without --update-learner-rows-only). Default: on "
+                             "for a new --ladder-side-nets run; a "
                              "resume keeps what its state recorded (off for every state written before it).")
     parser.add_argument("--head-l2-init-coef", type=float, default=0.0,
                         help="P44 step 1's arm: add coef * sum ||theta - theta_0||^2 over the policy heads (base, "
