@@ -101,3 +101,35 @@ moments were stripped from that one state); a failed launch directory is marked 
 
 **What would overturn the reading.** One arm, one seat, one seed; the exploiters' scores are 1,000 deals each
 (± 1.6), so "the overall score did not fall" is a difference of 1.6 points that could be 0 to 4.
+
+## How the fresh exploiter's games split, and the US's opening (2026-11-28, the owner's two questions)
+
+*"Even 20% of Europe Control wins is too high"* and *"a side that pursues Europe Control should be easier to beat
+on other conditions, yet the exploiter loses little overall."* Each network's US against its own fresh exploiter,
+greedy, 1,000 games a matchup on the same deals, CPU; a session probe; `data/reports/opening_probe_r193.json`
+(untracked).
+
+| matchup | US score | USSR wins by Europe Control (median turn) | USSR wins of the other games | Europe battlegrounds, US - USSR, turn 4 / turn 6 | USSR influence into Europe, turns 1-3 (US) |
+|:---|---:|---:|---:|---:|---:|
+| control US vs its exploiter | 55.2% | 34.3% (turn 8) | 15.7% | -1.99 / -2.84 | 14.4 (9.5) |
+| ... the human opening (WG 4, Italy 3, Iran 2) forced on the US | 54.8% | 35.1% | 14.5% | -1.69 / -2.67 | 13.0 (9.9) |
+| arm US vs its exploiter | 53.3% | 22.8% (turn 9) | 30.1% | -0.84 / -1.36 | 7.6 (7.0) |
+| ... the human opening forced | 54.8% | 20.1% | 30.0% | -0.79 / -1.26 | 7.2 (8.3) |
+| ... WG 4, Italy 4, Iran 1 forced | 52.4% | 18.8% | 34.5% | -0.32 / -0.91 | 5.1 (6.6) |
+| arm vs itself | 48.9% | 1.0% | 50.2% | -0.29 / -0.29 | 5.2 (6.4) |
+| arm US with the human opening vs its own USSR | 48.7% | 1.2% | 50.2% | -0.29 / -0.35 | 5.3 (7.9) |
+
+* **The exploiter is much easier to beat when Europe does not fall:** it wins 16% of the other games against the
+  control and 30% against the arm, where the network's own USSR wins 50%. Its overall score holds because Europe
+  pays: 34 + 10 points against the control, 23 + 23 against the arm. The arm's US gave back in the rest of the
+  board what it gained in Europe.
+* **The opening is not the leak:** the standard human US opening changes the Europe Control rate by 1 to 3 points
+  and costs nothing against the network's own USSR.
+* **Europe is lost over the mid war, not at the end:** against the arm the exploiter spends no more in Europe than
+  the US in turns 1-3 (7.6 against 7.0 points, and as much in Asia and the Middle East as the network's own USSR),
+  is 0.84 battlegrounds ahead there at turn 4 and 1.36 at turn 6, and wins when Europe Scoring comes round, at a
+  median turn 9. The US's own setups, in order: West Germany +3, France +3, Italy +2, Iran +1 (35%); West Germany
+  +4, France +3, Italy +2 (20%); Italy +3, France +3, West Germany +2, Iran +1 (18%).
+* So the 20% is the count of battlegrounds drifting to a USSR that leans on Europe a little harder than the
+  network's own USSR does, with the US not holding what it has -- the channel of
+  [`E9_site_games_where_lost.md`](E9_site_games_where_lost.md), in one region.
