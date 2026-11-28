@@ -172,6 +172,6 @@
     "description": "SWA (weight average) of R185's 19,920-20,000M snapshots. A40: per-side networks (two LadderNets, one per seat) reading the 2026-11-26 observation bits uncapped_deficit, honest_context and relative_effects. Lineage T1 (E9-A39-R169-S45@1600M+R170) -> R180 at 12,700M -> R181 (R180 + those observation bits + the side-independent update) at 13,540M -> R185: R181 with the zero-avoiding term at 0.003 instead of 0.01. At 20,000M: 66.5% against J1's best, 61.8% against B6's soup, 55.8% against R181's best.",
     "old_names": [],
     "hf": null,
-    "report": null
+    "report": "research/log/per_checkpoint/E9-A39-R169-S45_1600M+R170_10420M+R180_12700M+A40-R181_13540M+R185_19920..20000M.md"
   }
 }
