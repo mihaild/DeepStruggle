@@ -1094,6 +1094,36 @@
      "last_play"
     ]
    }
+  },
+  "A43": {
+   "description": "A39 (per-side networks) reading the last_play observation block (bit 14, P59) on top of headline_reveal / opp_event_gated -- the from-scratch memory arm on S2's recipe (owner, 2026-11-29)",
+   "first": "E9-A43-R169-S45_20261129_184405",
+   "flags": {
+    "arch": "ladder",
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 16,
+    "ladder_entity_proj_dim": 256,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_head_center": true,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "per_entity_heads": 64,
+    "drop_static": true,
+    "obs_features": [
+     "headline_reveal",
+     "last_play"
+    ]
+   }
   }
  },
  "recipes": {
@@ -4687,7 +4717,8 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R198_20261129_104603": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R198",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199_20261129_104700": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A42_20261129_144209": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A42",
-  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+A42_20261129_150724": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+A42"
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+A42_20261129_150724": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+A42",
+  "E9-A43-R169-S45_20261129_184405": "E9-A43-R169-S45"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
