@@ -18,9 +18,9 @@ import torch
 
 import ts_engine as ts
 
-from ai.models.ladder_net import LadderNet, create_ladder_net
+from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
 from ai.training.feature_branch import swapped_columns
-from ai.training.generic_trainer import (OBS_FEATURE_BITS, add_rule_bits_to, load_resume_state,
+from ai.training.generic_trainer import (OBS_FEATURE_BITS, add_feature_bits, add_rule_bits_to, load_resume_state,
                                          save_resume_state)
 from ai.training.nash_pg import NashPGTrainer
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
@@ -200,3 +200,126 @@ def test_relative_effects_is_refused_for_a_network_reading_both_sides() -> None:
     plain = create_ladder_net("cpu", **{**CFG, "obs_features": E9})
     with pytest.raises(ValueError, match="both sides"):
         add_rule_bits_to(plain, R)
+
+
+# ----------------------------------------------------------------------------------- P59: last_play
+
+LP = int(ts.OBS_FEATURE_LAST_PLAY)
+A40 = E9 | U | H | R
+#: An A40-shaped network without region attention (the last_play branch widens the country head's own inputs only).
+CFG_LP: Dict[str, Any] = {**CFG, "region_attn_dim": 0}
+
+
+def _a40(features: int, seed: int = 0, **over: Any) -> LadderNet:
+    torch.manual_seed(seed)
+    return create_ladder_net("cpu", **{**CFG_LP, "side_nets": True, "obs_features": features, **over})
+
+
+def _played_views(n: int, seed: int = 5) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """`n` decision positions of random games, late enough that both sides have played: their observation under A40's
+    bits and under A40's with last_play, and their masks."""
+    rng = np.random.default_rng(seed)
+    runner = ts.VectorizedBatchRunner(n, 777 + seed)
+    for _ in range(60):
+        masks = np.asarray(runner.get_action_masks())
+        runner.step_flat_all([int(rng.choice(np.flatnonzero(m))) if m.any() else 0 for m in masks], True)
+    old, new = [], []
+    for i in range(n):
+        st = runner.get_state(i)
+        p = st.ctx().decision_player
+        old.append(np.asarray(ts.extract_observation_features(st, p, A40)))
+        new.append(np.asarray(ts.extract_observation_features(st, p, A40 | LP)))
+    return (torch.from_numpy(np.stack(old)).float(), torch.from_numpy(np.stack(new)).float(),
+            torch.from_numpy(np.asarray(runner.get_action_masks())))
+
+
+def _live(net: LadderNet) -> LadderNet:
+    """Every parameter nudged, so the zero-initialised heads read their inputs too."""
+    g = torch.Generator().manual_seed(1)
+    with torch.no_grad():
+        for p in net.parameters():
+            p.add_(torch.randn(p.shape, generator=g) * 0.05)
+    return net
+
+
+def test_last_play_is_the_engines_block() -> None:
+    assert OBS_FEATURE_BITS["last_play"] == LP == 1 << 14
+    assert ts.obs_size_for(A40 | LP) == ts.OBS_SIZE + 176
+    net = _a40(A40 | LP)
+    assert net.TOTAL_OBS_SIZE == ts.obs_size_for(A40 | LP) and net.row_features == 28
+    cfg = ladder_config_from_state_dict(net.state_dict())
+    assert cfg is not None and cfg["obs_features"] == A40 | LP
+    rebuilt = create_ladder_net("cpu", **cfg)
+    assert {k: v.shape for k, v in rebuilt.state_dict().items()} == {k: v.shape for k, v in net.state_dict().items()}
+
+
+def test_the_block_reaches_the_rows_and_the_global_group() -> None:
+    """With the block's inputs live, the per-country parts move a country's own row and the eight globals the global
+    group; zeroing the block gives the network's output on a block of zeros."""
+    for head_static in (True, False):
+        net = _live(_a40(A40 | LP, head_static=head_static)).eval()
+        _, new, masks = _played_views(32)
+        assert bool((new[:, -176:] != 0).any())
+        rows, _cards, glob = net._split_input(new)
+        at = net.LAST_PLAY_OFFSET
+        r = rows.view(-1, 84, 28)
+        assert torch.equal(r[:, :, :26].reshape(-1, 84 * 26), new[:, :84 * 26])
+        assert torch.equal(r[:, :, 26], new[:, at:at + 84]) and torch.equal(r[:, :, 27], new[:, at + 84:at + 168])
+        assert torch.equal(glob[:, -8:], new[:, at + 168:at + 176]) and glob.shape[1] == net.GLOBAL_SIZE
+        zeroed = new.clone()
+        zeroed[:, -176:] = 0
+        a, b = _outputs(net, new, masks), _outputs(net, zeroed, masks)
+        assert any(not torch.allclose(x, y) for x, y in zip(a, b))       # the block is read
+
+
+def test_last_play_branch_computes_what_the_network_did() -> None:
+    """An A40 network grown into last_play (its input projections widened by zero columns) gives, on the view with the
+    block, its outputs on the view without -- the block reaches nothing yet -- and so does a pool member grown live."""
+    for head_static in (True, False):
+        net = _live(_a40(A40, head_static=head_static)).eval()
+        old, new, masks = _played_views(48)
+        grown = add_feature_bits(copy.deepcopy(net), LP)
+        assert model_obs_features(grown) == A40 | LP and grown.TOTAL_OBS_SIZE == new.shape[1]
+        for x, y in zip(_outputs(net, old, masks), _outputs(grown, new, masks)):
+            assert torch.allclose(x, y, atol=1e-5, rtol=0), (x - y).abs().max()
+
+
+def test_last_play_on_resume_widens_the_network_reference_and_moments(tmp_path: Any) -> None:
+    t = _trainer(_a40(A40))
+    t.collect_rollouts()
+    t.train_step()
+    path = os.path.join(tmp_path, "resume_1000steps.pt")
+    save_resume_state(path, t.active_net, t, 3, 1000, 1.0, seed=45)
+    with pytest.raises(ValueError):                                     # the wider model refuses it without the flag
+        t_plain = _trainer(_a40(A40 | LP, seed=9))
+        load_resume_state(path, t_plain.active_net, t_plain, seed=45)
+    t2 = _trainer(_a40(A40 | LP, seed=9))
+    state = load_resume_state(path, t2.active_net, t2, seed=45, add_rules=LP)
+    assert state["total_env_steps"] == 1000
+    assert model_obs_features(t2.active_net) == A40 | LP
+    assert int(t2.active_net.state_dict()["ussr_net.obs_features"]) == A40 | LP
+    old, new, masks = _played_views(48, seed=6)
+    for a_net, b_net in ((t.active_net, t2.active_net), (t.reference_net, t2.reference_net)):
+        for x, y in zip(_outputs(a_net, old, masks), _outputs(b_net, new, masks)):
+            assert torch.allclose(x, y, atol=1e-5, rtol=0), (x - y).abs().max()
+    # Adam's moments: the old columns where they were, the block's at zero.
+    for k in ("lad_board.0.weight", "ussr_net.global_proj.0.weight", "pe_country.0.weight"):
+        pa = dict(t.active_net.named_parameters())[k]
+        pb = dict(t2.active_net.named_parameters())[k]
+        ma, mb = t.optimizer.state[pa], t2.optimizer.state[pb]
+        for m in ("exp_avg", "exp_avg_sq"):
+            assert mb[m].shape == pb.shape and mb[m].shape[1] > ma[m].shape[1]
+            assert float(mb[m].abs().sum()) == pytest.approx(float(ma[m].abs().sum()), rel=1e-6)
+    # And the branch trains on: one more step runs on the wider view.
+    t2.collect_rollouts()
+    t2.train_step()
+
+
+def test_last_play_is_refused_where_its_columns_have_no_place() -> None:
+    with pytest.raises(ValueError, match="grouped"):
+        create_ladder_net("cpu", **{**CFG_LP, "input_mode": "entity", "obs_features": LP})
+    with pytest.raises(ValueError, match="width"):
+        add_rule_bits_to(_a40(A40), LP)
+    with pytest.raises(ValueError, match="region attention"):
+        torch.manual_seed(0)
+        add_feature_bits(create_ladder_net("cpu", **{**CFG, "side_nets": True, "obs_features": A40}), LP)

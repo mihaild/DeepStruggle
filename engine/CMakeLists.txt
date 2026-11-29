@@ -73,6 +73,7 @@ set(TEST_SOURCES
     tests/test_macro_view.cpp
     tests/test_canonical_placement.cpp
     tests/test_observation_features.cpp
+    tests/test_last_play.cpp
 )
 
 add_executable(ts_tests ${TEST_SOURCES})

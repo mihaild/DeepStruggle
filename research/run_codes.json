@@ -1062,6 +1062,38 @@
      "relative_effects"
     ]
    }
+  },
+  "A42": {
+   "description": "A40 (per-side networks reading the 2026-11-26 observation bits) reading P59's last_play block (owner, 2026-11-29; 176 floats): the opponent's last completed card play -- the change of its Influence and of the decider's in each country / 4, joining each country's row in the board projection and the per-country head, and how the card was used, its Ops, whose Event it carries and whether it was this turn in the global group. An A40 state branched into it (--resume-add-features last_play) starts with the new input columns at zero, so it computes what it did at step 0",
+   "flags": {
+    "arch": "ladder",
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 16,
+    "ladder_entity_proj_dim": 256,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_head_center": true,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "per_entity_heads": 64,
+    "drop_static": true,
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects",
+     "last_play"
+    ]
+   }
   }
  },
  "recipes": {

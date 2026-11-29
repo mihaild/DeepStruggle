@@ -40,7 +40,8 @@ from ai.rewards.reward_calculator import ZeroSumTerminalReward, ShapedZeroSumRew
 from bindings.ts_env import (OBS_LAYOUT_NAME, TsVectorizedEnv, check_obs_width,
                              model_obs_features)
 from ai.training.active_search import ActiveSearch, gate_metrics
-from ai.training.feature_branch import RELATIVE_EFFECTS, branch_resume_blob_, permute_module_
+from ai.training.feature_branch import (LAST_PLAY, RELATIVE_EFFECTS, branch_resume_blob_, grow_last_play_blob_,
+                                        grow_last_play_module, permute_module_)
 from ai.training.searched_opponent import SearchedOpponent
 from ai.training.rollout_buffer import RolloutBuffer
 from ai.training.run_name import is_run_name
@@ -1783,7 +1784,9 @@ def add_rule_bits_to(net: nn.Module, bits: int) -> None:
     """Make `net` play the rule bits `bits` as well as its own (P43 --resume-add-rules), or read the zero-width
     observation bits of ADDABLE_OBS_FEATURES (--resume-add-features): its recorded feature set, which
     model_obs_features reads and the runner seats. Refuses a bit that has width -- that would change what the
-    network reads."""
+    network reads; last_play, which has, is added by rebuilding the network (`add_feature_bits`)."""
+    if bits & LAST_PLAY:
+        raise ValueError("last_play has width: a network is given it by add_feature_bits, which rebuilds it wider")
     if bits & ~addable_feature_bits():
         raise ValueError(f"only rule bits and {', '.join(ADDABLE_OBS_FEATURES)} can be added to a trained network, "
                          f"not {bits:#x}")
@@ -1797,6 +1800,17 @@ def add_rule_bits_to(net: nn.Module, bits: int) -> None:
         buf = getattr(m, "obs_features", None)
         if isinstance(buf, torch.Tensor):
             buf.fill_(new)
+
+
+def add_feature_bits(net: nn.Module, bits: int) -> nn.Module:
+    """`net` given the feature bits `bits` (--resume-add-rules / --resume-add-features): in place for the bits of no
+    width (`add_rule_bits_to`), and for last_play as a wider copy whose new input columns are zero, so it plays what it
+    did (feature_branch.grow_last_play_module). Returns the network to use."""
+    if bits & ~LAST_PLAY:
+        add_rule_bits_to(net, bits & ~LAST_PLAY)
+    if bits & LAST_PLAY:
+        return grow_last_play_module(net, bits)
+    return net
 
 
 def check_state_obs_features(model: nn.Module, state_dict: Mapping[str, Any], source: str) -> None:
@@ -1901,8 +1915,16 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
             _keys = branch_resume_blob_(blob)
             print(f"[resume add features] relative_effects: {', '.join(_keys) or 'no USSR network'} permuted "
                   f"(network, pi_ref, Adam moments): the same function wherever the information is the same", flush=True)
+        if add_rules & LAST_PLAY:
+            # P59: the block's 176 floats reach the network through new input columns -- each country row's two
+            # slots in the board projection and the per-country head, eight in the global projection -- which start
+            # at zero in the network, pi_ref, any average and the Adam moments: the same function at step 0.
+            _keys = grow_last_play_blob_(blob, model.state_dict())
+            print(f"[resume add features] last_play: {', '.join(_keys)} widened by zero columns (network, pi_ref, "
+                  f"Adam moments): the same function at step 0", flush=True)
         print(f"[resume add features] {', '.join(_obs_feature_names(add_rules))}: added to the network, pi_ref and "
-              f"the pool; the weights are unchanged{' but for the permutation above' if add_rules & RELATIVE_EFFECTS else ''}",
+              f"the pool; the weights are unchanged"
+              f"{' but for the permutation and widening above' if add_rules & (RELATIVE_EFFECTS | LAST_PLAY) else ''}",
               flush=True)
     check_state_obs_features(model, blob["model_state_dict"], f"the resume state {path}")
     if not fresh_optimizer:
@@ -2104,7 +2126,7 @@ OBS_FEATURE_BITS: Dict[str, int] = {"ops_budget": 1 << 1, "headline_reveal": 1 <
                                     "canonical_last": 1 << 5, "canonical_learned": 1 << 6,
                                     "placement_legal": 1 << 7, "placement_order": 1 << 8,
                                     "uncapped_deficit": 1 << 11, "honest_context": 1 << 12,
-                                    "relative_effects": 1 << 13}
+                                    "relative_effects": 1 << 13, "last_play": 1 << 14}
 #: A new network's set when `--obs-features` is not given: headline_reveal since E8 (owner, 2026-10-20),
 #: plus opp_event_gated since 2026-11-06 (E8.1), plus three view fixes since 2026-11-26 (owner): uncapped_deficit
 #: (board slots 24-25 without their cap of 10 points), honest_context (the decision-context slots 80-82, 86 and 87 say
@@ -2125,7 +2147,9 @@ VIEW_RULE_FEATURES: List[str] = ["canonical_first", "canonical_last", "canonical
 #: slots 24-25 uncapped with their own weights and stop the runaway stacking the cap caused); relative_effects moves
 #: effect bits between slots, and the branch permutes its USSR network's input columns to compute what it did
 #: (ai/training/feature_branch.py).
-ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects"]
+#: last_play (P59, owner 2026-11-29) has width: its 176 floats reach the network through new input columns, which a
+#: branch starts at zero (feature_branch.grow_last_play_*), so it too computes what it did at step 0.
+ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects", "last_play"]
 
 
 def _obs_feature_names(bits: int) -> List[str]:
@@ -2616,11 +2640,12 @@ def train_pipeline(
         if not resume:
             raise ValueError("--resume-add-rules is for a branch: it needs --resume")
         add_rule_bits |= OBS_FEATURE_BITS[_name]
-    # 2026-11-26: --resume-add-features names zero-width observation bits (ADDABLE_OBS_FEATURES) the branch reads and
-    # its resume state does not, on the same terms: in --obs-features too, the weights unchanged.
+    # 2026-11-26: --resume-add-features names observation bits (ADDABLE_OBS_FEATURES) the branch reads and its resume
+    # state does not, on the same terms: in --obs-features too, the weights unchanged (last_play, P59: widened by zero
+    # input columns).
     for _name in resume_add_features or []:
         if _name not in ADDABLE_OBS_FEATURES:
-            raise ValueError(f"--resume-add-features takes zero-width observation bits "
+            raise ValueError(f"--resume-add-features takes the observation bits a branch can add "
                              f"({', '.join(ADDABLE_OBS_FEATURES)}), not {_name!r}; rule bits go in --resume-add-rules")
         if not resume:
             raise ValueError("--resume-add-features is for a branch: it needs --resume")
@@ -3604,10 +3629,9 @@ def train_pipeline(
                 _seed_nets = load_pool(_seed_paths, dev)
                 if add_rule_bits:
                     # --resume-add-rules / --resume-add-features: the run's own past selves play the branch's rules
-                    # and read its view too, so the pool keeps the learner's exact feature set (no added bit has
-                    # width; the weights are untouched).
-                    for _n in _seed_nets:
-                        add_rule_bits_to(_n, add_rule_bits)
+                    # and read its view too, so the pool keeps the learner's exact feature set (the weights are
+                    # untouched, or for last_play widened by zero columns: each plays what it did).
+                    _seed_nets = [add_feature_bits(_n, add_rule_bits) for _n in _seed_nets]
                 # Each member keeps the action view it was trained in (P23): E4-era snapshots of
                 # a lineage continued as E4.1 go on being shown E4 masks.
                 _seed_merged = [checkpoint_merged_influence(p) for p in _seed_paths]

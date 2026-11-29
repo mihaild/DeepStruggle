@@ -439,13 +439,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "unchanged: the bits are added to the network, pi_ref and the restored pool. They must "
                              "also be in --obs-features.")
     parser.add_argument("--resume-add-features", nargs="+", default=None, metavar="FEATURE",
-                        help="With --resume: zero-width observation bits the branch reads that its resume state was "
-                             "not trained with (owner 2026-11-26: uncapped_deficit, honest_context, relative_effects). "
-                             "The bits are added to the network, pi_ref and the restored pool, which then read the new "
-                             "view; the weights are unchanged, except that relative_effects permutes the USSR "
-                             "network's global input columns (and their Adam moments) so it computes what it did -- "
-                             "for a --ladder-side-nets state or one side's network only. They must also be in "
-                             "--obs-features.")
+                        help="With --resume: observation bits the branch reads that its resume state was "
+                             "not trained with (owner 2026-11-26: uncapped_deficit, honest_context, relative_effects; "
+                             "2026-11-29: last_play). The bits are added to the network, pi_ref and the restored pool, "
+                             "which then read the new view; the weights are unchanged, except that relative_effects "
+                             "permutes the USSR network's global input columns (and their Adam moments) so it computes "
+                             "what it did -- for a --ladder-side-nets state or one side's network only -- and "
+                             "last_play widens the input projections by zero columns (and Adam moments), so the "
+                             "network computes what it did at step 0. They must also be in --obs-features.")
     parser.add_argument("--resume-grow-tokens", action="store_true", default=False,
                         help="With --resume: the model has --ladder-token-layers the state lacks. The token path "
                              "starts fresh and the fusion layer and per-entity heads read it through zero weights, "
@@ -1103,7 +1104,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "(86) the mask's CONFIRM_DONE, TIMING_OPS_FIRST (87) only while an ops-first opponent "
                              "Event is owed. relative_effects (no width, 2026-11-26): the effect bits (globals "
                              "12-56) in the observer's frame, mirrored pairs swapped for the USSR and the space-"
-                             "attempt slots the observer's own. The list replaces the default, headline_reveal "
+                             "attempt slots the observer's own. last_play (176 floats, P59, owner 2026-11-29; "
+                             "opt-in, not a default): the opponent's last completed card play -- the change of its "
+                             "Influence and of the decider's in each country / 4 (joining each country's row), how "
+                             "the card was used, its Ops, whose Event it carries and whether it was this turn (the "
+                             "global group). The list replaces the default, headline_reveal "
                              "opp_event_gated uncapped_deficit honest_context relative_effects (since 2026-11-26; an "
                              "earlier E9 / E8.1 run is headline_reveal opp_event_gated, an E8 run headline_reveal "
                              "alone): name them all to have them all, and give the flag with no names for none "

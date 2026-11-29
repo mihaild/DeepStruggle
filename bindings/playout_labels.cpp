@@ -18,7 +18,7 @@ namespace ts::labels {
 namespace {
 
 constexpr size_t A = FLAT_ACTION_SPACE_SIZE;
-static_assert(obs_features::extra_width(obs_features::ALL) <= 64, "fill_live_codes' row buffer");
+constexpr size_t ROW_MAX = OBS_SIZE_V23 + obs_features::extra_width(obs_features::ALL);   // a row of any feature set
 
 void drain_chance(GameState& s) noexcept {
     while (!Engine::is_terminal(s) && s.ctx().decision_player == Player::NONE &&
@@ -240,7 +240,7 @@ size_t PlayoutLabels::fill_live_codes(uint8_t* codes) {
     const int64_t n = static_cast<int64_t>(live_.size());
     const size_t width = obs_width_;
     for_rows(n, [&](int64_t j) {
-        float row[OBS_SIZE_V23 + 64];
+        float row[ROW_MAX];
         const Row& r = rows_[live_[j]];
         extract_observation_features(r.state, rollout::acting_player(r.state), cfg_.features, row);
         book_.encode(row, width, codes + j * width);
@@ -301,7 +301,7 @@ bool encode_observations(const GameState* states, size_t n, uint32_t features, O
                          uint8_t* codes) {
     const size_t width = OBS_SIZE_V23 + obs_features::extra_width(features);
     for_rows(static_cast<int64_t>(n), [&](int64_t j) {
-        float row[OBS_SIZE_V23 + 64];
+        float row[ROW_MAX];
         const GameState& s = states[j];
         extract_observation_features(s, rollout::acting_player(s), features, row);
         book.encode(row, width, codes + j * width);

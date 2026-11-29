@@ -113,7 +113,17 @@ OBS_FEATURE_WIDTHS: Dict[int, int] = {1 << 1: 3, 1 << 2: 0,   # OPS_BUDGET, HEAD
                                       1 << 10: 0,            # ALWAYS_ASK_DISCARD (a person's rule bit, no width)
                                       1 << 11: 0,            # UNCAPPED_DEFICIT (base slots 24-25 uncapped, no width)
                                       1 << 12: 0,            # HONEST_CONTEXT (base globals 80-82, 86, 87; no width)
-                                      1 << 13: 0}            # RELATIVE_EFFECTS (base globals 12-56; no width)
+                                      1 << 13: 0,            # RELATIVE_EFFECTS (base globals 12-56; no width)
+                                      1 << 14: 176}          # LAST_PLAY (P59: 84 + 84 per country, 8 global)
+
+#: P59 (owner, 2026-11-29): the LAST_PLAY block (ts.OBS_FEATURE_LAST_PLAY), the opponent's last completed card play.
+#: Its two per-country parts -- the change of the opponent's Influence and of the decider's, / 4 -- join each country's
+#: row (26 -> 28 slots) wherever the rows are read (the grouped board projection, the per-country head, the token
+#: path's country tokens); its eight global floats join the global group after the 100 base globals and any OPS_BUDGET.
+#: The observation keeps the engine's layout; `LadderNet._split_input` regroups it.
+LAST_PLAY_BIT = 1 << 14
+LAST_PLAY_COUNTRY = 2
+LAST_PLAY_GLOBAL = 8
 
 
 def _obs_extra(features: int) -> int:
@@ -121,6 +131,11 @@ def _obs_extra(features: int) -> int:
     if unknown:
         raise ValueError(f"unknown observation feature bits {unknown:#x}")
     return sum(w for bit, w in OBS_FEATURE_WIDTHS.items() if int(features) & bit)
+
+
+def _obs_global_extra(features: int) -> int:
+    """The appended floats the global group reads: every block's, less LAST_PLAY's per-country part (the rows')."""
+    return _obs_extra(features) - (84 * LAST_PLAY_COUNTRY if int(features) & LAST_PLAY_BIT else 0)
 
 
 AUX_OWN_COUNTRIES = 84
@@ -232,6 +247,8 @@ class LadderNet(ColdWarNetV2):
     # (`head_context`), so these are optional here where the base class always builds them.
     pe_trunk: nn.Linear | None          # type: ignore[assignment]
     pe_country: nn.Sequential | None    # type: ignore[assignment]
+    #: P59: where the LAST_PLAY block starts in the engine's observation (set only for a network that reads it).
+    LAST_PLAY_OFFSET: int
     pe_card: nn.Sequential | None       # type: ignore[assignment]
 
     def __init__(self, *,
@@ -367,8 +384,23 @@ class LadderNet(ColdWarNetV2):
                          # The view spec (owner, 2026-10-01): optional observation blocks are
                          # appended right after the 100 globals, so they widen the global slice
                          # that `global_proj` reads and nothing else moves.
-                         global_features=ColdWarNetV2.GLOBAL_SIZE + _obs_extra(obs_features),
+                         global_features=ColdWarNetV2.GLOBAL_SIZE + _obs_global_extra(obs_features),
                          **kwargs)
+        # P59: LAST_PLAY's per-country floats are not in the global group but in the observation, which keeps the
+        # engine's layout: the width a caller hands in is the engine's. Each country's row is 28 slots wide for every
+        # reader of the rows (`row_features`), the base's 26 then the opponent's change and the decider's.
+        self.last_play = bool(int(obs_features) & LAST_PLAY_BIT)
+        self.row_features = self.board_features + (LAST_PLAY_COUNTRY if self.last_play else 0)
+        if self.last_play:
+            if input_mode != "grouped":
+                raise ValueError("the last_play block joins each country's row in the grouped input; the "
+                                 f"{input_mode!r} input mode reads no rows it could join (refused rather than read "
+                                 "as something else)")
+            self.TOTAL_OBS_SIZE += 84 * LAST_PLAY_COUNTRY
+            self.HIST_OFFSET += 84 * LAST_PLAY_COUNTRY
+            #: Where the block starts in the engine's observation: after the 100 globals and any OPS_BUDGET block.
+            self.LAST_PLAY_OFFSET = (self.GLOBAL_OFFSET + ColdWarNetV2.GLOBAL_SIZE
+                                     + _obs_global_extra(int(obs_features) & ~LAST_PLAY_BIT))
 
         self.input_mode = str(input_mode)
         self.aggregation = str(aggregation)
@@ -421,7 +453,7 @@ class LadderNet(ColdWarNetV2):
         p = self.entity_proj_dim
         # The trunk reads raw slots in tokenless modes; identity, when present, goes to the
         # head alone. In `entity` mode it is concatenated before the shared encoder as usual.
-        board_in = self.board_features + (0 if tokenless else self.identity_dim)
+        board_in = self.row_features + (0 if tokenless else self.identity_dim)
         card_in = self.card_features + (0 if tokenless else self.identity_dim)
 
         if self.input_mode == "flat":
@@ -433,14 +465,14 @@ class LadderNet(ColdWarNetV2):
             fused_width = p
 
         elif self.input_mode == "grouped":
+            # Over the rows as `_split_input` hands them over: 84 x row_features, then the cards.
+            rows = 84 * self.row_features
             if self.drop_static:
-                keep = ~static_input_mask(self.board_features, self.card_features,
-                                          self.TOTAL_OBS_SIZE)
+                keep = ~static_input_mask(self.row_features, self.card_features, rows + self.CARD_SIZE)
             else:
-                keep = torch.ones(self.TOTAL_OBS_SIZE, dtype=torch.bool)
-            b_keep = torch.nonzero(keep[:self.BOARD_SIZE]).squeeze(-1)
-            c_keep = torch.nonzero(
-                keep[self.CARD_OFFSET:self.CARD_OFFSET + self.CARD_SIZE]).squeeze(-1)
+                keep = torch.ones(rows + self.CARD_SIZE, dtype=torch.bool)
+            b_keep = torch.nonzero(keep[:rows]).squeeze(-1)
+            c_keep = torch.nonzero(keep[rows:rows + self.CARD_SIZE]).squeeze(-1)
             self.register_buffer("board_keep_idx", b_keep, persistent=False)
             self.register_buffer("card_keep_idx", c_keep, persistent=False)
             if self.token_main:
@@ -535,7 +567,7 @@ class LadderNet(ColdWarNetV2):
         self.token_dim = int(token_dim) if self.token_layers else 0
         if self.token_layers:
             t = self.token_dim
-            self.tok_country_in = nn.Linear(self.board_features, t)
+            self.tok_country_in = nn.Linear(self.row_features, t)
             self.tok_card_in = nn.Linear(self.card_features, t)
             self.tok_global_in = nn.Linear(self.GLOBAL_SIZE, t)
             self.tok_country_id = nn.Parameter(torch.randn(84, t) * 0.02)
@@ -1054,7 +1086,7 @@ class LadderNet(ColdWarNetV2):
         # fusion. Off the GPU (CPU tournaments, ONNX export) it runs in fp32.
         with torch.autocast(device_type=board_raw.device.type, dtype=torch.bfloat16,
                             enabled=board_raw.is_cuda):
-            c = self.tok_country_in(board_raw.view(b, 84, self.board_features)) + self.tok_country_id
+            c = self.tok_country_in(board_raw.view(b, 84, self.row_features)) + self.tok_country_id
             k = self.tok_card_in(card_raw.view(b, 110, self.card_features)) + self.tok_card_id
             g = self.tok_global_in(glob).unsqueeze(1)
             if self.token_card_memory:
@@ -1288,6 +1320,21 @@ class LadderNet(ColdWarNetV2):
 
     # ----------------------------------------------------------------- encoder
 
+    def _split_input(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The engine's observation as the grouped readers take it: the country rows (B, 84 * row_features), the card
+        rows and the global group. Without LAST_PLAY these are plain slices; with it (P59) each country's row gains the
+        block's two changes in that country and the global group its eight floats."""
+        card_raw = obs[:, self.CARD_OFFSET:self.CARD_OFFSET + self.CARD_SIZE]
+        if not self.last_play:
+            return obs[:, :self.BOARD_SIZE], card_raw, obs[:, self.GLOBAL_OFFSET:self.GLOBAL_OFFSET + self.GLOBAL_SIZE]
+        b = obs.shape[0]
+        at = self.LAST_PLAY_OFFSET
+        n = 84 * LAST_PLAY_COUNTRY
+        per = obs[:, at:at + n].reshape(b, LAST_PLAY_COUNTRY, 84).transpose(1, 2)        # (B, 84, 2)
+        rows = torch.cat([obs[:, :self.BOARD_SIZE].reshape(b, 84, self.board_features), per], dim=-1)
+        glob = torch.cat([obs[:, self.GLOBAL_OFFSET:at], obs[:, at + n:at + n + LAST_PLAY_GLOBAL]], dim=-1)
+        return rows.reshape(b, 84 * self.row_features), card_raw, glob
+
     def _encode(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None,
                                                   tuple[torch.Tensor, ...] | None]:
         if obs.shape[-1] != self.TOTAL_OBS_SIZE:
@@ -1304,9 +1351,7 @@ class LadderNet(ColdWarNetV2):
                 torch.index_select(obs, 1, cast(torch.Tensor, self.keep_idx))))
 
         elif self.input_mode == "grouped":
-            board_raw = obs[:, :self.BOARD_SIZE]
-            card_raw = obs[:, self.CARD_OFFSET:self.CARD_OFFSET + self.CARD_SIZE]
-            glob = obs[:, self.GLOBAL_OFFSET:self.GLOBAL_OFFSET + self.GLOBAL_SIZE]
+            board_raw, card_raw, glob = self._split_input(obs)
             tok_country = tok_cards = None
             if self.token_main:
                 t_out = self._token_path(board_raw, card_raw, glob, b)
@@ -1329,7 +1374,7 @@ class LadderNet(ColdWarNetV2):
                 # The tokens are the raw slots themselves. `_policy_logits` concatenates
                 # (token, raw, trunk context); with raw tokens the first two would be the same
                 # vector, so an empty token slice is passed and the head is sized for it.
-                b_nodes = board_raw.view(b, 84, self.board_features)
+                b_nodes = board_raw.view(b, 84, self.row_features)
                 c_nodes = card_raw.view(b, 110, self.card_features)
                 if self.country_identity is not None and self.card_identity is not None:
                     tok_b = self.country_identity.weight.unsqueeze(0).expand(b, -1, -1)
@@ -1497,6 +1542,9 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
             in_width = 0
 
     drop_static = False
+    # P59: a LAST_PLAY network's country rows are 28 slots wide (row_features).
+    row_features = ColdWarNetV2.BOARD_FEATURES + (
+        LAST_PLAY_COUNTRY if "obs_features" in sd and int(sd["obs_features"]) & LAST_PLAY_BIT else 0)
     if input_mode in ("flat", "grouped"):
         mask = static_input_mask()
         static = int(mask.sum())
@@ -1504,7 +1552,7 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         # block goes through `global_proj`. Comparing a grouped width against the full-observation
         # total reported drop_static=False for a run that had it on.
         full = (int(mask.numel()) if input_mode == "flat"
-                else ColdWarNetV2.BOARD_SIZE + ColdWarNetV2.CARD_SIZE)
+                else 84 * row_features + ColdWarNetV2.CARD_SIZE)
         drop_static = (in_width == full - static) and (in_width != full)
 
     # The M2-family head axes, all recovered from the weights like everything else here.
@@ -1559,7 +1607,7 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         ctx_w = per_entity_heads if head_context else 0
         if has_country:
             raw_w = int(sd["pe_country.0.weight"].shape[1]) - tok_w - ctx_w
-            head_static = raw_w == ColdWarNetV2.BOARD_FEATURES
+            head_static = raw_w == row_features
         else:
             raw_w = int(sd["pe_card.0.weight"].shape[1]) - tok_w - ctx_w
             head_static = raw_w == ColdWarNetV2.CARD_FEATURES
