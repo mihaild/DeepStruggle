@@ -453,6 +453,31 @@ const char* card_location_name(CardLocation loc) {
 
 Value I(int v) { return Value(v); }
 
+// ---- P59: the last card plays ---------------------------------------------------------------------
+
+namespace {
+
+const char* play_use_name(PlayUse u) {
+    switch (u) {
+        case PlayUse::NONE: return "NONE";
+        case PlayUse::EVENT: return "EVENT";
+        case PlayUse::INFLUENCE: return "INFLUENCE";
+        case PlayUse::COUP: return "COUP";
+        case PlayUse::REALIGN: return "REALIGN";
+        case PlayUse::SPACE: return "SPACE";
+        case PlayUse::PENDING_OPS: return "PENDING_OPS";
+    }
+    return "NONE";
+}
+
+bool has_last_play(const GameState& s) {
+    return s.last_play[0].card != 0 || s.last_play[1].card != 0 || s.open_play.owner != Player::NONE ||
+           s.open_play.next_headline_card != 0;
+}
+
+}  // namespace
+
+
 }  // namespace
 
 // ---- the display state ----------------------------------------------------------------------
@@ -523,6 +548,29 @@ Value display_state(const GameState& state) {
         tracks.push(std::move(t));
     }
     d.set("event_tracks", std::move(tracks));
+
+    // P59: each side's last completed card play (GameState::last_play): its card, how it was used, its turn, and the
+    // countries whose Influence it changed, as [country, the player's own change, the other side's change].
+    Value plays = Value::object();
+    for (Player p : {Player::US, Player::USSR}) {
+        const LastPlayRecord& lp = state.last_play[seat_index(p)];
+        Value o = Value::object();
+        o.set("card_id", I(lp.card));
+        o.set("use", play_use_name(lp.use));
+        o.set("turn", I(lp.turn));
+        Value ch = Value::array();
+        for (int c = 0; c < 84; ++c) {
+            if (lp.own_delta[c] == 0 && lp.other_delta[c] == 0) continue;
+            Value row = Value::array();
+            row.push(I(c));
+            row.push(I(lp.own_delta[c]));
+            row.push(I(lp.other_delta[c]));
+            ch.push(std::move(row));
+        }
+        o.set("changes", std::move(ch));
+        plays.set(p == Player::US ? "US" : "USSR", std::move(o));
+    }
+    d.set("last_play", std::move(plays));
 
     // 3. Space turns used
     Value space_turns = Value::object();
@@ -816,6 +864,43 @@ Value save(const GameState& state) {
     }
     d.set("last_event_tracks", std::move(tracks));
 
+    // P59: the last card plays and the play in progress, only once there is one, so a save before any play is
+    // unchanged. A save without them loads with none (zeros).
+    if (has_last_play(state)) {
+        Value plays = Value::array();
+        for (const LastPlayRecord& lp : state.last_play) {
+            Value o = Value::object();
+            o.set("card", I(lp.card));
+            o.set("use", I(static_cast<int>(lp.use)));
+            o.set("turn", I(lp.turn));
+            Value own = Value::array(), other = Value::array();
+            for (int c = 0; c < 84; ++c) {
+                own.push(I(lp.own_delta[c]));
+                other.push(I(lp.other_delta[c]));
+            }
+            o.set("own_delta", std::move(own));
+            o.set("other_delta", std::move(other));
+            plays.push(std::move(o));
+        }
+        d.set("last_play", std::move(plays));
+        const OpenPlay& op = state.open_play;
+        Value o = Value::object();
+        o.set("owner", I(static_cast<int>(op.owner)));
+        o.set("card", I(op.card));
+        o.set("use", I(static_cast<int>(op.use)));
+        o.set("turn", I(op.turn));
+        o.set("next_headline_card", I(op.next_headline_card));
+        o.set("next_headline_owner", I(static_cast<int>(op.next_headline_owner)));
+        Value us = Value::array(), ussr = Value::array();
+        for (int c = 0; c < 84; ++c) {
+            us.push(I(op.start[c].us_influence));
+            ussr.push(I(op.start[c].ussr_influence));
+        }
+        o.set("us_start", std::move(us));
+        o.set("ussr_start", std::move(ussr));
+        d.set("open_play", std::move(o));
+    }
+
     // The decision state machine. Without it the restored state points at a different decision
     // than the saved one, and every legal action and every observation differs.
     Value frames = Value::array();
@@ -957,6 +1042,14 @@ bool check_ranges(const GameState& s, std::string* error) {
         if (static_cast<int>(c.op_mode) > static_cast<int>(OpMode::REALIGN)) return fail(at + ": op_mode out of range");
         if (static_cast<int>(c.pending_roll) > static_cast<int>(RollType::TURN_CLEANUP)) return fail(at + ": pending_roll out of range");
     }
+    for (const LastPlayRecord& lp : s.last_play) {
+        if (lp.card > 110 || static_cast<int>(lp.use) > static_cast<int>(PlayUse::SPACE)) return fail("last_play out of range");
+    }
+    if (!player_ok(s.open_play.owner) || !player_ok(s.open_play.next_headline_owner) || s.open_play.card > 110 ||
+        s.open_play.next_headline_card > 110 ||
+        static_cast<int>(s.open_play.use) > static_cast<int>(PlayUse::PENDING_OPS)) {
+        return fail("open_play out of range");
+    }
     for (size_t i = 0; i <= 110; ++i) {
         if (static_cast<int>(s.card_locations[i]) > static_cast<int>(CardLocation::HEADLINE_COMMITTED)) {
             return fail("card_locations[" + std::to_string(i) + "] out of range");
@@ -1056,6 +1149,72 @@ bool load_save(const Value& d, GameState& out, std::string* error) {
             e.card_id = get<uint8_t>(t, "card_id", 0);
             e.vp_delta = get<int8_t>(t, "vp_delta", 0);
             e.defcon_delta = get<int8_t>(t, "defcon_delta", 0);
+        }
+    }
+
+    // P59: absent in a save made before the last-play record, which then loads with none.
+    s.last_play = {};
+    s.open_play = OpenPlay{};
+    const Value* plays = nullptr;
+    if (!list_of(d, "last_play", &plays, error)) return false;
+    if (plays) {
+        if (plays->items().size() != 2) {
+            if (error) *error = "'last_play' must hold two records (US, USSR)";
+            return false;
+        }
+        for (size_t k = 0; k < 2; ++k) {
+            const Value& o = plays->items()[k];
+            if (!o.is_object()) {
+                if (error) *error = "'last_play' holds a non-object";
+                return false;
+            }
+            LastPlayRecord& lp = s.last_play[k];
+            lp.card = get<uint8_t>(o, "card", 0);
+            lp.use = static_cast<PlayUse>(get<uint8_t>(o, "use", 0));
+            lp.turn = get<uint8_t>(o, "turn", 0);
+            for (const auto& [key, arr] : {std::pair<const char*, int16_t*>{"own_delta", lp.own_delta.data()},
+                                           std::pair<const char*, int16_t*>{"other_delta", lp.other_delta.data()}}) {
+                const Value* l = nullptr;
+                if (!list_of(o, key, &l, error)) return false;
+                if (!l || l->items().size() != 84) {
+                    if (error) *error = std::string("'last_play' record needs 84 entries in ") + key;
+                    return false;
+                }
+                for (size_t c = 0; c < 84; ++c) {
+                    if (!element<int16_t>(l->items()[c], &arr[c])) {
+                        if (error) *error = std::string("bad element in last_play ") + key;
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    if (const Value* o = d.find("open_play")) {
+        if (!o->is_object()) {
+            if (error) *error = "'open_play' is not an object";
+            return false;
+        }
+        OpenPlay& op = s.open_play;
+        op.owner = static_cast<Player>(get<int>(*o, "owner", 0));
+        op.card = get<uint8_t>(*o, "card", 0);
+        op.use = static_cast<PlayUse>(get<uint8_t>(*o, "use", 0));
+        op.turn = get<uint8_t>(*o, "turn", 0);
+        op.next_headline_card = get<uint8_t>(*o, "next_headline_card", 0);
+        op.next_headline_owner = static_cast<Player>(get<int>(*o, "next_headline_owner", 0));
+        const Value* us = nullptr;
+        const Value* ussr = nullptr;
+        if (!list_of(*o, "us_start", &us, error)) return false;
+        if (!list_of(*o, "ussr_start", &ussr, error)) return false;
+        if (!us || !ussr || us->items().size() != 84 || ussr->items().size() != 84) {
+            if (error) *error = "'open_play' needs 84 entries in us_start and ussr_start";
+            return false;
+        }
+        for (size_t c = 0; c < 84; ++c) {
+            if (!element<uint8_t>(us->items()[c], &op.start[c].us_influence) ||
+                !element<uint8_t>(ussr->items()[c], &op.start[c].ussr_influence)) {
+                if (error) *error = "bad element in open_play's start board";
+                return false;
+            }
         }
     }
 

@@ -344,7 +344,12 @@ plays neither. Two observation bits of no width let a network see its run's orde
 the mask in the "I can place here" slot, made V1 worse) and `PLACEMENT_ORDER` (bit 8, that slot keeps access and
 marks only order-blocked countries 0.5). `OWN_EVENT_GATED` (bit 9) and `ALWAYS_ASK_DISCARD` (bit 10, 2026-11-11) are
 rule bits a person plays and no network does (no training name): no Event offered that would do nothing, and Blockade
-/ Latin American Debt Crisis always ask the US, Missile Envy its giver (`engine/AGENTS.md` §22). A seat plays the rule bits of the feature set it is observed in, a
+/ Latin American Debt Crisis always ask the US, Missile Envy its giver (`engine/AGENTS.md` §22). `LAST_PLAY` (bit 14,
+`last_play`, 176 floats, owner 2026-11-29, P59; opt-in, not a default) is the opponent's last completed card play: per
+country the change of its Influence and of the decider's / 4 (LadderNet joins them to each country's row), how the card
+was used, its Ops, whose Event, whether this turn; the engine keeps each side's record in the state (`engine/AGENTS.md`
+§25, no rule reads it: games and the digest unchanged), `--resume-add-features last_play` branches a trained state into
+it with zero new input columns, and A42 is A40 reading it. A seat plays the rule bits of the feature set it is observed in, a
 search both sides of its tree under its own network's, and a person in the web page every rule bit; an
 unseated side plays the rule from before every bit, so the unseated engine is E8's.
 Three observation bits of no width fix the base view (owner, 2026-11-26): `UNCAPPED_DEFICIT` (bit 11,

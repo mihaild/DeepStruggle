@@ -1,4 +1,5 @@
 #include "ts/state_machine.hpp"
+#include "ts/last_play.hpp"
 #include "ts/invariant.hpp"
 #include "ts/map_data.hpp"
 #include "ts/card_data.hpp"
@@ -250,6 +251,7 @@ thread_local bool StateMachine::paused_between_headlines = false;
 void StateMachine::advance_headline_step(GameState& state) noexcept {
     // Check if we need to resolve headline 2 or enter AR 1
     if (state.headline_stage == 1) {
+        last_play::close(state);   // the first headline is a completed play (P59)
         if (pause_between_headlines && state.current_phase != Phase::GAME_OVER) {
             paused_between_headlines = true;
             return;
@@ -258,8 +260,17 @@ void StateMachine::advance_headline_step(GameState& state) noexcept {
         state.headline_stage = 2;
         uint8_t h2_card = state.headline_second_card;
         Player h2_owner = state.headline_second_owner;
+        // The second headline's play, even when the first cancelled its card (Defectors): a play that did nothing.
+        const uint8_t h2_play = state.open_play.next_headline_card;
+        const Player h2_play_owner = state.open_play.next_headline_owner;
+        state.open_play.next_headline_card = 0;
+        state.open_play.next_headline_owner = Player::NONE;
+        if (h2_card == 0 && h2_play != 0 && state.current_phase != Phase::GAME_OVER) {
+            last_play::begin(state, h2_play_owner, h2_play, PlayUse::EVENT);   // closed at stage 3 below
+        }
 
         if (h2_card != 0 && state.current_phase != Phase::GAME_OVER) {
+            last_play::begin(state, h2_owner, h2_card, PlayUse::EVENT);   // the second headline's play (P59)
             bool ussr_cancelled = (state.headline_us_card == card_ids::DEFECTORS && h2_owner == Player::USSR);
             if (ussr_cancelled) {
                 state.card_locations[h2_card] = CardLocation::DISCARD_PILE;
@@ -297,6 +308,7 @@ void StateMachine::advance_headline_step(GameState& state) noexcept {
     }
 
     // Both headlines resolved -> Start Action Round 1
+    last_play::close(state);   // the second headline (P59)
     state.headline_stage = 3;
     // The headline cards are played; a card that comes back into a hand this turn (SALT, Missile
     // Envy, Grain Sales) is an ordinary card again, not one to skip (audit E-7, 2026-11-22).
@@ -649,6 +661,8 @@ void StateMachine::advance_after_action_round(GameState& state) noexcept {
         return;
     }
     state.defcon_dropped_to_2 = 0;
+    // The round is over, NORAD's placement included: its card play is complete (P59).
+    last_play::close(state);
 
     // Determine max ARs for this turn
     uint8_t max_ar = (state.turn <= 3) ? 6 : 7;
@@ -1143,6 +1157,9 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
         state.headline_first_owner = first_owner;
         state.headline_second_owner = second_owner;
         state.headline_stage = 1; // Stage 1: Resolving 1st headline
+        last_play::begin(state, first_owner, first_card, PlayUse::EVENT);   // the first headline's play (P59)
+        state.open_play.next_headline_card = second_card;
+        state.open_play.next_headline_owner = second_owner;
 
         // Both headlines are committed face down before either resolves, so neither is in a
         // hand while the other plays out. Leaving the second one there let every card that
@@ -1320,6 +1337,12 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
                     else advance_after_action_round(state);
                     return true;
                 }
+                // The round's card choice opens its card play (P59): a scoring card is its Event; any other card's use
+                // is noted at its play mode, and a trap's discard has none.
+                if (state.current_phase == Phase::ACTION_ROUND && state.ctx_stack_depth == 0 &&
+                    p == state.phasing_player && !last_play::is_open(state)) {
+                    last_play::begin(state, p, card, CardData::is_scoring_card(card) ? PlayUse::EVENT : PlayUse::NONE);
+                }
                 state.ctx().pending_op_card = card;
 
                 // Quagmire / Bear Trap handling. Action rounds only, as in the mask: a
@@ -1417,6 +1440,7 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
                 }
 
                 if (mode == Resolution::SPACE) {
+                    last_play::note_use(state, p, card, PlayUse::SPACE);
                     state.ctx().pending_roll = RollType::SPACE_RACE;
                     state.ctx().roll_target = card;
                     state.ctx().roll_actor = p;
@@ -1432,6 +1456,7 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
                         !CardHandlers::can_trigger_event(state, card, p)) {
                         return false; // Illegal event play
                     }
+                    last_play::note_use(state, p, card, PlayUse::EVENT);
                     const bool fired = CardHandlers::event_has_effect(state, card, p);
                     bool done = CardHandlers::trigger_event(state, card, p);
                     CardHandlers::relocate_played_card(state, card, fired, CardHandlers::Handover::Respect);
@@ -1451,6 +1476,7 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
                     // as a decision: it is still the only thing distinguishing "Ops before the
                     // event" from "Ops after it".
                     // Event-first is still a play for Operations, so it owes the same charges.
+                    last_play::note_use(state, p, card, PlayUse::PENDING_OPS);   // its Ops mode comes after the Event
                     if (!commit_card_to_ops(state, p, card)) return true;   // game ended
                     state.ctx().timing_branch = static_cast<uint8_t>(TimingBranch::EVENT_FIRST);
                     snapshot_op_influence(state, p);   // the board before the Event (ENG-8)
@@ -1476,6 +1502,9 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
                 }
 
                 if (is_ops) {
+                    last_play::note_use(state, p, card, mode == Resolution::OPS_INFLUENCE ? PlayUse::INFLUENCE
+                                                        : mode == Resolution::OPS_COUP    ? PlayUse::COUP
+                                                                                          : PlayUse::REALIGN);
                     if (!commit_card_to_ops(state, p, card)) return true;   // game ended
                     // Ops-first on an opponent's card; timing_branch records which, so the
                     // event fires after the Ops are spent (advance_after_ops reads it).
@@ -1520,6 +1549,14 @@ bool StateMachine::step_impl(GameState& state, const MicroAction& action, const 
                 if (op_mode != OpMode::INFLUENCE && op_mode != OpMode::COUP &&
                     op_mode != OpMode::REALIGN) {
                     return false;
+                }
+                // An opponent's card played event first: its Ops mode is the play's use (P59). Only its own card's
+                // staged Ops on the round's frame, never Ops an Event granted.
+                if (!state.ctx().event_granted_ops && state.open_play.use == PlayUse::PENDING_OPS) {
+                    last_play::note_use(state, p, state.ctx().pending_op_card,
+                                        op_mode == OpMode::INFLUENCE ? PlayUse::INFLUENCE
+                                        : op_mode == OpMode::COUP    ? PlayUse::COUP
+                                                                     : PlayUse::REALIGN);
                 }
                 return begin_op_mode(state, p, op_mode);
             }

@@ -102,6 +102,16 @@ are cited from elsewhere; keep them.
     80-82, 86, 87 as the state says; the effect bits in the observer's frame ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a). The runner and the
     wasm page observe each seat in its own model's set, so a model with it plays one without it; a training pool
     still refuses an opponent whose observation bits differ from the learner's (`OpponentPool`).
+    `OBS_FEATURE_LAST_PLAY` (bit 14, P59, owner 2026-11-29) is a block of 176 floats, the opponent's last completed
+    card play ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a, §25), with its offsets `OBS_LAST_PLAY_*` (inside the block)
+    and `OBS_LAST_PLAY_WIDTH`. `GameState.last_play_record(player)` reads a side's record (card, use as
+    `PLAY_USE_*`, turn, `own_delta` / `other_delta` over the 84 countries), `set_last_play_record(...)` writes one (for
+    a position not driven through its plays), `open_play_owner` names the play in progress. The save
+    (`to_save_json`) carries `last_play` / `open_play` once there is a play, and a save without them loads with none;
+    `to_dict()` carries `last_play.US/USSR` (card_id, use, turn, `changes` as `[country, own, other]`).
+    `VectorizedBatchRunner.get_opponent_targets_into(choices, hands)` writes, per env, whether its decision opens a
+    card play (`last_play::opens_card_play`) and the cards its decider's opponent holds -- P59's opponent heads' targets
+    (`ai/training/opponent_heads.py`), the true hand a training target only.
   - **For pages that mirror a game played elsewhere** (Twilight Struggle /ai, the analysis board): the wasm
     build also exports `ts_step_dice` (a click with both dice of an opposed roll forced), `ts_first_headline_json`
     (a copy of the game stopped between the two headlines), `ts_card_location` / `ts_set_card_location` and

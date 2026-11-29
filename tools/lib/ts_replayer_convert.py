@@ -26,7 +26,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import ts_engine as ts
@@ -288,6 +288,9 @@ class Conversion:
     invalid_board_resyncs: int = 0
     # Entries where a listed disagreement (_KNOWN_SCORE) replaced the engine's score.
     scores_forced: int = 0
+    # P59: countries where the card play an entry completed was made to end on the log's board -- a listed invalid play
+    # whose board the log puts back (_last_play_to_log). Zero wherever every entry's board checked.
+    last_play_corrections: int = 0
     # Entries where the log's own arithmetic is wrong (_LOG_MISCOUNTED) and the engine's score
     # stands. Every score the log states afterwards is compared against an offset number.
     log_miscounts: int = 0
@@ -830,6 +833,57 @@ def _reconcile_board(state: ts.GameState, countries: Dict) -> int:
         if int(cur.us_influence) != lus or int(cur.ussr_influence) != lussr:
             state.set_country(cid, lus, lussr)
             fixed += 1
+    return fixed
+
+
+_SIDES = (ts.Player.US, ts.Player.USSR)
+
+
+def _last_plays(state: ts.GameState) -> Dict[int, Dict[str, Any]]:
+    """Each side's last completed card play (P59, GameState::last_play), as the engine recorded it."""
+    return {int(p): dict(state.last_play_record(p)) for p in _SIDES}
+
+
+def _last_play_to_log(state: ts.GameState, countries: Dict, before: Dict[int, Dict[str, Any]]) -> int:
+    """The card play this entry completed, made to end on the log's board (P59).
+
+    The engine records each side's last completed play as the board's change across it, and the position each entry is
+    decided from is the log's: the entry starts on the log's previous board, and its play is checked against the log's
+    next one, so wherever the check passed the record is already the log's change across the play. The one place the
+    log's board is put back over a board the check did not pass is a listed invalid play (_INVALID_PLAYS), and there the
+    record must still be what the people saw: the correction the board takes is added to the play that just completed --
+    the entry's own, or a headline pair's second (the one that ended on that board). Returns how many countries were
+    corrected; done before `_reconcile_board` puts the board back.
+    """
+    after = _last_plays(state)
+    done = [p for p in _SIDES if after[int(p)] != before[int(p)]]
+    if not done:
+        return 0
+    owner = done[0]
+    if len(done) == 2:
+        first = state.headline_first_owner
+        owner = ts.Player.USSR if first == ts.Player.US else ts.Player.US
+    rec = after[int(owner)]
+    own, other = list(rec["own_delta"]), list(rec["other_delta"])
+    fixed = 0
+    for key, c in (countries or {}).items():
+        cid = country_id(key)
+        if cid is None:
+            continue
+        try:
+            lus, lussr = int(c["inflUS"]), int(c["inflUSSR"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        cur = state.get_country(cid)
+        dus, dussr = lus - int(cur.us_influence), lussr - int(cur.ussr_influence)
+        if dus == 0 and dussr == 0:
+            continue
+        mine, theirs = (dus, dussr) if owner == ts.Player.US else (dussr, dus)
+        own[cid] += mine
+        other[cid] += theirs
+        fixed += 1
+    if fixed:
+        state.set_last_play_record(owner, int(rec["card"]), int(rec["use"]), int(rec["turn"]), own, other)
     return fixed
 
 
@@ -3690,6 +3744,8 @@ def _convert_entries(state: ts.GameState, raws, hands, conv: Conversion,
         # _shuttle_japan_asia_miscount.
         shuttle_japan_asia = _shuttle_japan_asia_miscount(state, e)
         _CLEANUP_VP[0] = None
+        # P59: the plays completed so far, so that a play this entry completes can be made to end on the log's board.
+        plays_before = _last_plays(state)
         if prev_entry is not None:
             # Not on the first entry: that one carries the setup placements, and the engine's
             # own initialisation is the position they belong to.
@@ -3859,6 +3915,8 @@ def _convert_entries(state: ts.GameState, raws, hands, conv: Conversion,
         if e.score is not None and int(state.victory_points) != int(e.score):
             conv.vp_drift += 1
 
+        # P59: a play this entry completed ends on the log's board too, where the board is put back over the engine's.
+        conv.last_play_corrections += _last_play_to_log(state, raw.get("countries"), plays_before)
         conv.board_resyncs += _reconcile_board(state, raw.get("countries"))
         # Not the score, where this entry's own play carried the game past it. The Military
         # Operations comparison at a turn end is the one score change the log never narrates.

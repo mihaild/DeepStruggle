@@ -45,6 +45,16 @@ class EventTrackDict(TypedDict):
     defcon_delta: int
 
 
+class LastPlayDict(TypedDict):
+    """One side's last completed card play (P59, GameState::last_play): its card (0 before its first), how it was used
+    (EVENT, INFLUENCE, COUP, REALIGN, SPACE, or NONE for a trap's discard), the turn, and the countries whose Influence
+    it changed, each as [country id, the player's own change, the other side's change]."""
+    card_id: int
+    use: str
+    turn: int
+    changes: List[List[int]]
+
+
 class ChinaCardDict(TypedDict, total=False):
     """Serialization format for China card status."""
     holder: str
@@ -149,6 +159,8 @@ class GameStateDict(TypedDict, total=False):
     last_opp_die_roll: int
     die_roll: DieRollDict
     event_tracks: List[EventTrackDict]
+    # P59: each side's last completed card play, by side ("US", "USSR").
+    last_play: Dict[str, LastPlayDict]
     space_turns_used: Dict[str, int]
     china_card: ChinaCardDict
     flags: List[str]
@@ -188,6 +200,29 @@ class SaveEventTrackDict(TypedDict):
     card_id: int
     vp_delta: int
     defcon_delta: int
+
+
+class SaveLastPlayDict(TypedDict):
+    """One side's last completed card play in a save (`last_play`, US then USSR; P59): card, use (PlayUse's integer),
+    turn, and the change of the player's own and the other side's Influence in each of the 84 countries."""
+    card: int
+    use: int
+    turn: int
+    own_delta: List[int]
+    other_delta: List[int]
+
+
+class SaveOpenPlayDict(TypedDict):
+    """The card play in progress in a save (`open_play`; P59): its owner (0: none), card, use so far, turn, the second
+    headline committed with the first (recorded even when an Event cancels its card), and the board at its card choice."""
+    owner: int
+    card: int
+    use: int
+    turn: int
+    next_headline_card: int
+    next_headline_owner: int
+    us_start: List[int]
+    ussr_start: List[int]
 
 
 class SaveDecisionFrameDict(TypedDict, total=False):
@@ -253,6 +288,9 @@ class SaveStateDict(TypedDict, total=False):
     last_opp_die_roll: int
     last_roll: SaveRollDict
     last_event_tracks: List[SaveEventTrackDict]
+    # P59: the last card plays and the play in progress, once there is one (a save before any play has neither).
+    last_play: List[SaveLastPlayDict]
+    open_play: SaveOpenPlayDict
     ctx_stack: List[SaveDecisionFrameDict]
     ctx_stack_depth: int
     card_locations: List[int]

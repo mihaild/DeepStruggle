@@ -439,13 +439,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "unchanged: the bits are added to the network, pi_ref and the restored pool. They must "
                              "also be in --obs-features.")
     parser.add_argument("--resume-add-features", nargs="+", default=None, metavar="FEATURE",
-                        help="With --resume: zero-width observation bits the branch reads that its resume state was "
-                             "not trained with (owner 2026-11-26: uncapped_deficit, honest_context, relative_effects). "
-                             "The bits are added to the network, pi_ref and the restored pool, which then read the new "
-                             "view; the weights are unchanged, except that relative_effects permutes the USSR "
-                             "network's global input columns (and their Adam moments) so it computes what it did -- "
-                             "for a --ladder-side-nets state or one side's network only. They must also be in "
-                             "--obs-features.")
+                        help="With --resume: observation bits the branch reads that its resume state was "
+                             "not trained with (owner 2026-11-26: uncapped_deficit, honest_context, relative_effects; "
+                             "2026-11-29: last_play). The bits are added to the network, pi_ref and the restored pool, "
+                             "which then read the new view; the weights are unchanged, except that relative_effects "
+                             "permutes the USSR network's global input columns (and their Adam moments) so it computes "
+                             "what it did -- for a --ladder-side-nets state or one side's network only -- and "
+                             "last_play widens the input projections by zero columns (and Adam moments), so the "
+                             "network computes what it did at step 0. They must also be in --obs-features.")
     parser.add_argument("--resume-grow-tokens", action="store_true", default=False,
                         help="With --resume: the model has --ladder-token-layers the state lacks. The token path "
                              "starts fresh and the fusion layer and per-entity heads read it through zero weights, "
@@ -960,6 +961,22 @@ def build_parser() -> argparse.ArgumentParser:
                         help="P31 1d: the fraction of decisions sampled as positions to label.")
     parser.add_argument("--aux-opp-legality-min-batch", type=int, default=4096,
                         help="P31 1d: labelled positions needed before an update step.")
+    parser.add_argument("--aux-opp-card", type=float, default=0.0,
+                        help="P59 J2 (owner, 2026-11-29): weight of a training-only head predicting, at each card "
+                             "choice (a headline, or the round's card), the card the opponent plays at its next card "
+                             "choice -- cross-entropy over the 110 cards against the rollout's own record; rows whose "
+                             "opponent makes no card choice later in the game within the rollout are masked. Builds "
+                             "the head (opp_card_head.*; a --resume adds it fresh); the policy reads nothing new. In "
+                             "the update's loss, each side's mean under --side-independent-update. 0 is off.")
+    parser.add_argument("--aux-opp-hand", type=float, default=0.0,
+                        help="P59 J3: weight of a training-only head predicting, for every card the decider has not "
+                             "seen, whether the opponent holds it -- the true hand from the engine as the target only; "
+                             "a correction to the logit of hand size / pool size, logged as opp_hand_loss beside "
+                             "opp_hand_prior_loss (P33f: the prior 0.3914, the public probe 0.3780). Builds the head "
+                             "(opp_hand_head.*). 0 is off.")
+    parser.add_argument("--aux-opp-hand-frac", type=float, default=0.25,
+                        help="P59 J3: the share of the learner's decisions that carry the hand target (each costs the "
+                             "head a trunk pass in the update).")
     parser.add_argument("--mode-cf-coef", type=float, default=0.0,
                         help="P31 1c: weight of the counterfactual mode credit. At 1 in "
                              "--mode-cf-subsample of the learner's floor decisions (play mode and the "
@@ -1103,7 +1120,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "(86) the mask's CONFIRM_DONE, TIMING_OPS_FIRST (87) only while an ops-first opponent "
                              "Event is owed. relative_effects (no width, 2026-11-26): the effect bits (globals "
                              "12-56) in the observer's frame, mirrored pairs swapped for the USSR and the space-"
-                             "attempt slots the observer's own. The list replaces the default, headline_reveal "
+                             "attempt slots the observer's own. last_play (176 floats, P59, owner 2026-11-29; "
+                             "opt-in, not a default): the opponent's last completed card play -- the change of its "
+                             "Influence and of the decider's in each country / 4 (joining each country's row), how "
+                             "the card was used, its Ops, whose Event it carries and whether it was this turn (the "
+                             "global group). The list replaces the default, headline_reveal "
                              "opp_event_gated uncapped_deficit honest_context relative_effects (since 2026-11-26; an "
                              "earlier E9 / E8.1 run is headline_reveal opp_event_gated, an E8 run headline_reveal "
                              "alone): name them all to have them all, and give the flag with no names for none "
@@ -1773,6 +1794,9 @@ def main():
             aux_opp_legality=args.aux_opp_legality,
             aux_opp_legality_frac=args.aux_opp_legality_frac,
             aux_opp_legality_min_batch=args.aux_opp_legality_min_batch,
+            aux_opp_card=args.aux_opp_card,
+            aux_opp_hand=args.aux_opp_hand,
+            aux_opp_hand_frac=args.aux_opp_hand_frac,
             mode_cf_coef=args.mode_cf_coef,
             mode_cf_subsample=args.mode_cf_subsample,
             mode_cf_playouts=args.mode_cf_playouts,

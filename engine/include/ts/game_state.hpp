@@ -138,6 +138,47 @@ struct alignas(2) CountryState {
     }
 };
 
+// P59 (owner, 2026-11-29): how a card play used its card, for the LAST_PLAY observation block. An opponent's card
+// played for its Ops counts as its Ops, either order; PENDING_OPS is an opponent's card played event first whose Ops
+// mode is not chosen yet (internal: it never reaches a record, which reads it as EVENT if the Ops never came).
+enum class PlayUse : uint8_t {
+    NONE        = 0,   // a trap's discard, or a play still open
+    EVENT       = 1,   // the card's Event only (a headline, a scoring card, an own or neutral card as its Event)
+    INFLUENCE   = 2,
+    COUP        = 3,
+    REALIGN     = 4,
+    SPACE       = 5,
+    PENDING_OPS = 6,
+};
+
+// One side's last completed card play (P59): what it did to the board, country by country, and the card. A card play
+// is one side's action round from its card choice to the round's end -- every Event inside it and every answer the
+// other side was asked for included -- or its own headline. Written when the play completes (StateMachine's
+// last-play hooks); the open play's start board is GameState::open_play. Public information only. Read by no rule:
+// only the LAST_PLAY observation block and the display read it, so games are unchanged.
+struct LastPlayRecord {
+    std::array<int16_t, 84> own_delta;     // the player's own influence change in each country, signed
+    std::array<int16_t, 84> other_delta;   // the other side's influence change in each country, signed
+    uint8_t card;                          // 1..110; 0 before the side's first play
+    PlayUse use;
+    uint8_t turn;                          // the turn the play was made in
+    uint8_t reserved;
+};
+
+// The card play in progress (P59): its owner (NONE: none open), its card and use so far, and the board at its card
+// choice, from which the record's changes are taken when it completes.
+struct OpenPlay {
+    std::array<CountryState, 84> start;
+    Player  owner;
+    uint8_t card;
+    PlayUse use;
+    uint8_t turn;
+    // The second headline, committed with the first: its play is recorded even when an Event cancels its card
+    // (Defectors clears headline_second_card).
+    uint8_t next_headline_card;
+    Player  next_headline_owner;
+};
+
 // Single Frame of the Decision State Machine
 struct alignas(64) DecisionContext {
     Player       decision_player;       // Player making current micro-decision
@@ -467,6 +508,11 @@ struct alignas(64) GameState {
     ActionHistoryBuffer action_history;
     TurnAggregates      turn_aggregates;
 
+    // P59: each side's last completed card play, by seat_index(), and the play in progress. Read only by the
+    // LAST_PLAY observation block and the display; no rule reads either, so a game is the same with or without them.
+    std::array<LastPlayRecord, 2> last_play;
+    OpenPlay                      open_play;
+
     // -------------------------------------------------------------------------
     // 10. Deterministic PRNG State (SplitMix64)
     // -------------------------------------------------------------------------
@@ -682,6 +728,23 @@ namespace obs_features {
     // the US's attempts in the base, which a USSR observer sees and the USSR's own 45/46 never) are the observer's own
     // first and second attempt this turn. A US observer's view is unchanged.
     constexpr uint32_t RELATIVE_EFFECTS = 1u << 13;
+    // A block of 176 floats (owner, 2026-11-29, P59): the opponent's last completed card play (GameState::last_play,
+    // a record of the opponent's seat), from the perspective D with opponent O. 84: the change of O's Influence in each
+    // country during that play, / 4, signed, uncapped; 84: the change of D's Influence during it, the same way; 5: how
+    // the card was used, one-hot (Event only, Ops for Influence, coup, realignment, Space Race; an opponent's card played
+    // for Ops counts as its Ops); the card's printed Ops / 4; whose Event it carries, from D's side (+1 mine, -1 the
+    // opponent's, 0 neutral); 1 if the play was made this turn, else 0. All zero before O's first play. A play still
+    // in progress is not shown: the record holds the one before until it completes.
+    constexpr uint32_t LAST_PLAY = 1u << 14;
+    constexpr size_t LAST_PLAY_WIDTH = 176;
+    constexpr size_t LAST_PLAY_OPP_DELTA = 0;     // 84
+    constexpr size_t LAST_PLAY_MY_DELTA = 84;     // 84
+    constexpr size_t LAST_PLAY_USE = 168;         // 5: EVENT, INFLUENCE, COUP, REALIGN, SPACE (PlayUse 1..5)
+    constexpr size_t LAST_PLAY_OPS = 173;
+    constexpr size_t LAST_PLAY_WHOSE_EVENT = 174;
+    constexpr size_t LAST_PLAY_THIS_TURN = 175;
+    constexpr float LAST_PLAY_DELTA_SCALE = 4.0f;
+    constexpr float LAST_PLAY_OPS_SCALE = 4.0f;
     constexpr std::array<std::pair<uint8_t, uint8_t>, 5> RELATIVE_EFFECT_PAIRS{{
         {6, 18},    // CONTAINMENT_ACTIVE / BREZHNEV_DOCTRINE_ACTIVE: +1 Ops this turn
         {7, 8},     // PURGE_US_ACTIVE / PURGE_USSR_ACTIVE (Red Scare/Purge): -1 Ops this turn
@@ -703,12 +766,12 @@ namespace obs_features {
     constexpr uint32_t PERSON_RULES = OPP_EVENT_GATED | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD;
     constexpr uint32_t ALL         = OPS_BUDGET | HEADLINE_REVEAL | OPP_EVENT_GATED | CANONICAL | PLACEMENT_LEGAL |
                                      PLACEMENT_ORDER | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD | UNCAPPED_DEFICIT |
-                                     HONEST_CONTEXT | RELATIVE_EFFECTS;
+                                     HONEST_CONTEXT | RELATIVE_EFFECTS | LAST_PLAY;
 
     constexpr size_t OPS_BUDGET_WIDTH = 3;
 
     constexpr size_t extra_width(uint32_t features) noexcept {
-        return ((features & OPS_BUDGET) ? OPS_BUDGET_WIDTH : 0);
+        return ((features & OPS_BUDGET) ? OPS_BUDGET_WIDTH : 0) + ((features & LAST_PLAY) ? LAST_PLAY_WIDTH : 0);
     }
 }
 

@@ -26,6 +26,7 @@
 #include "ts/action_mask.hpp"
 #include "ts/canonical.hpp"
 #include "ts/state_machine.hpp"
+#include "ts/last_play.hpp"
 #include "ts/serialization.hpp"
 #include "ts/engine.hpp"
 #include "ts/invariant.hpp"
@@ -557,6 +558,53 @@ NB_MODULE(ts_engine, m) {
             return ts::seat_plays_rule(s, player, rule);
         }, nb::arg("player"), nb::arg("rule"),
            "Whether the seat `player` plays rule bit `rule` (the fix) rather than the rule before it.")
+        // P59: each side's last completed card play (GameState::last_play) and the play in progress.
+        .def("last_play_record", [](const ts::GameState& s, ts::Player player) {
+            if (player != ts::Player::US && player != ts::Player::USSR)
+                throw std::invalid_argument("last_play_record: a side is US or USSR");
+            const ts::LastPlayRecord& r = s.last_play[ts::seat_index(player)];
+            nb::dict d;
+            d["card"] = static_cast<int>(r.card);
+            d["use"] = static_cast<int>(r.use);
+            d["turn"] = static_cast<int>(r.turn);
+            nb::list own, other;
+            for (int c = 0; c < 84; ++c) {
+                own.append(static_cast<int>(r.own_delta[c]));
+                other.append(static_cast<int>(r.other_delta[c]));
+            }
+            d["own_delta"] = own;
+            d["other_delta"] = other;
+            return d;
+        }, nb::arg("player"),
+           "P59: `player`'s last completed card play: card (0 before its first), use (ts.PLAY_USE_*), turn, and the "
+           "change of its own (own_delta) and the other side's (other_delta) Influence in each of the 84 countries.")
+        .def("set_last_play_record", [](ts::GameState& s, ts::Player player, int card, int use, int turn,
+                                        const std::vector<int>& own_delta, const std::vector<int>& other_delta) {
+            if (player != ts::Player::US && player != ts::Player::USSR)
+                throw std::invalid_argument("set_last_play_record: a side is US or USSR");
+            if (card < 0 || card > 110) throw std::invalid_argument("set_last_play_record: card outside 0..110");
+            if (use < 0 || use > static_cast<int>(ts::PlayUse::SPACE))
+                throw std::invalid_argument("set_last_play_record: use outside 0..5");
+            if (turn < 0 || turn > 11) throw std::invalid_argument("set_last_play_record: turn outside 0..11");
+            if (own_delta.size() != 84 || other_delta.size() != 84)
+                throw std::invalid_argument("set_last_play_record: 84 changes per side");
+            ts::LastPlayRecord& r = s.last_play[ts::seat_index(player)];
+            for (int c = 0; c < 84; ++c) {
+                if (std::abs(own_delta[c]) > 255 || std::abs(other_delta[c]) > 255)
+                    throw std::invalid_argument("set_last_play_record: a change outside -255..255");
+                r.own_delta[c] = static_cast<int16_t>(own_delta[c]);
+                r.other_delta[c] = static_cast<int16_t>(other_delta[c]);
+            }
+            r.card = static_cast<uint8_t>(card);
+            r.use = static_cast<ts::PlayUse>(use);
+            r.turn = static_cast<uint8_t>(turn);
+            r.reserved = 0;
+        }, nb::arg("player"), nb::arg("card"), nb::arg("use"), nb::arg("turn"), nb::arg("own_delta"),
+           nb::arg("other_delta"),
+           "P59: write `player`'s last completed card play, for a position rebuilt from a record that is not driven "
+           "through the plays (the human-log converter). A driven game writes it itself.")
+        .def_prop_ro("open_play_owner", [](const ts::GameState& s) { return s.open_play.owner; },
+                     "P59: the side whose card play is in progress (NONE between plays).")
         .def("set_flag", &ts::GameState::set_flag)
         .def("clear_flag", &ts::GameState::clear_flag)
         // reference_internal: the context lives inside the state, so the state must outlive it.
@@ -1695,6 +1743,15 @@ NB_MODULE(ts_engine, m) {
     m.attr("OBS_FEATURE_UNCAPPED_DEFICIT") = static_cast<uint32_t>(ts::obs_features::UNCAPPED_DEFICIT);
     m.attr("OBS_FEATURE_HONEST_CONTEXT") = static_cast<uint32_t>(ts::obs_features::HONEST_CONTEXT);
     m.attr("OBS_FEATURE_RELATIVE_EFFECTS") = static_cast<uint32_t>(ts::obs_features::RELATIVE_EFFECTS);
+    m.attr("OBS_FEATURE_LAST_PLAY") = static_cast<uint32_t>(ts::obs_features::LAST_PLAY);
+    //: P59: the LAST_PLAY block's width and layout (ts::obs_features::LAST_PLAY_*), offsets inside the block.
+    m.attr("OBS_LAST_PLAY_WIDTH") = static_cast<int>(ts::obs_features::LAST_PLAY_WIDTH);
+    m.attr("OBS_LAST_PLAY_OPP_DELTA") = static_cast<int>(ts::obs_features::LAST_PLAY_OPP_DELTA);
+    m.attr("OBS_LAST_PLAY_MY_DELTA") = static_cast<int>(ts::obs_features::LAST_PLAY_MY_DELTA);
+    m.attr("OBS_LAST_PLAY_USE") = static_cast<int>(ts::obs_features::LAST_PLAY_USE);
+    m.attr("OBS_LAST_PLAY_OPS") = static_cast<int>(ts::obs_features::LAST_PLAY_OPS);
+    m.attr("OBS_LAST_PLAY_WHOSE_EVENT") = static_cast<int>(ts::obs_features::LAST_PLAY_WHOSE_EVENT);
+    m.attr("OBS_LAST_PLAY_THIS_TURN") = static_cast<int>(ts::obs_features::LAST_PLAY_THIS_TURN);
     {
         // RELATIVE_EFFECTS' mirrored effect bits, (the US's, the USSR's): global slot 12 + bit. A branch into the bit
         // swaps the USSR network's input columns of each pair (ai.training.generic_trainer).
@@ -1706,6 +1763,12 @@ NB_MODULE(ts_engine, m) {
         m.attr("OBS_GLOBAL_EFFECT_BITS") = static_cast<int>(ts::obs_features::GLOBAL_EFFECT_BITS);
     }
     m.attr("OBS_FEATURES_RULES") = static_cast<uint32_t>(ts::obs_features::RULES);
+    m.attr("PLAY_USE_NONE") = static_cast<int>(ts::PlayUse::NONE);
+    m.attr("PLAY_USE_EVENT") = static_cast<int>(ts::PlayUse::EVENT);
+    m.attr("PLAY_USE_INFLUENCE") = static_cast<int>(ts::PlayUse::INFLUENCE);
+    m.attr("PLAY_USE_COUP") = static_cast<int>(ts::PlayUse::COUP);
+    m.attr("PLAY_USE_REALIGN") = static_cast<int>(ts::PlayUse::REALIGN);
+    m.attr("PLAY_USE_SPACE") = static_cast<int>(ts::PlayUse::SPACE);
     m.attr("OBS_FEATURES_PERSON_RULES") = static_cast<uint32_t>(ts::obs_features::PERSON_RULES);
     m.attr("OBS_FEATURES_ALL") = static_cast<uint32_t>(ts::obs_features::ALL);
 
@@ -2914,6 +2977,31 @@ NB_MODULE(ts_engine, m) {
              "(decision players, turns, victory points, terminals, terminal utilities) per env as numpy arrays in "
              "one call: get_decision_players / get_turns / get_victory_points / get_terminals / "
              "get_terminal_utilities without five Python lists.")
+        .def("get_opponent_targets_into", [](const VectorizedBatchRunner& self,
+                                             nb::ndarray<uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> choices,
+                                             nb::ndarray<uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> hands) {
+                 // P59's opponent heads (--aux-opp-card / --aux-opp-hand): per env, whether its decision opens a card
+                 // play (last_play::opens_card_play), and the cards the decider's opponent holds -- the true hand, a
+                 // training target only.
+                 const size_t n = self.num_envs;
+                 if (choices.shape(0) != n || hands.shape(0) != n || hands.shape(1) != 110)
+                     throw std::invalid_argument("get_opponent_targets_into: choices (num_envs,), hands (num_envs, 110)");
+                 uint8_t* ch = choices.data();
+                 uint8_t* hd = hands.data();
+                 nb::gil_scoped_release release;
+                 for (size_t i = 0; i < n; ++i) {
+                     const ts::GameState& g = self.st(i);
+                     const ts::Player p = g.ctx().decision_player != ts::Player::NONE ? g.ctx().decision_player
+                                                                                       : g.phasing_player;
+                     const ts::Player opp = ts::get_opponent(p);
+                     ch[i] = (!ts::Engine::is_terminal(g) && ts::last_play::opens_card_play(g)) ? 1 : 0;
+                     for (size_t c = 1; c <= 110; ++c)
+                         hd[i * 110 + (c - 1)] = (opp != ts::Player::NONE && ts::in_hand_of(g.card_locations[c], opp)) ? 1 : 0;
+                 }
+             }, nb::arg("choices"), nb::arg("hands"),
+             "P59: per env, write into `choices` (uint8, num_envs) whether the decision opens a card play (a headline "
+             "choice, or the phasing side's card choice on the round's own frame), and into `hands` (uint8, num_envs x "
+             "110) the cards the decider's opponent holds -- the true hand, a training target only.")
         .def("priority_wanted", &VectorizedBatchRunner::priority_wanted,
              "P43 V3: per env, whether its decision opens a CANONICAL_LEARNED run whose order has not been given.")
         .def("set_run_priority", &VectorizedBatchRunner::set_run_priority, nb::arg("env_index"), nb::arg("ranks"),

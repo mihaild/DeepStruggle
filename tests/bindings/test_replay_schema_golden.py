@@ -51,6 +51,7 @@ REPLAY_TYPES = (
     "LegalActionsDict",
     "DieRollDict",
     "EventTrackDict",
+    "LastPlayDict",
     "HandsDict",
     "HandCardDict",
     "ChinaCardDict",

@@ -601,6 +601,20 @@ class GameState:
         Whether the seat `player` plays rule bit `rule` (the fix) rather than the rule before it.
         """
 
+    def last_play_record(self, player: Player) -> dict:
+        """
+        P59: `player`'s last completed card play: card (0 before its first), use (ts.PLAY_USE_*), turn, and the change of its own (own_delta) and the other side's (other_delta) Influence in each of the 84 countries.
+        """
+
+    def set_last_play_record(self, player: Player, card: int, use: int, turn: int, own_delta: Sequence[int], other_delta: Sequence[int]) -> None:
+        """
+        P59: write `player`'s last completed card play, for a position rebuilt from a record that is not driven through the plays (the human-log converter). A driven game writes it itself.
+        """
+
+    @property
+    def open_play_owner(self) -> Player:
+        """P59: the side whose card play is in progress (NONE between plays)."""
+
     def set_flag(self, arg: int, /) -> None: ...
 
     def clear_flag(self, arg: int, /) -> None: ...
@@ -1246,6 +1260,22 @@ OBS_FEATURE_HONEST_CONTEXT: int = 4096
 
 OBS_FEATURE_RELATIVE_EFFECTS: int = 8192
 
+OBS_FEATURE_LAST_PLAY: int = 16384
+
+OBS_LAST_PLAY_WIDTH: int = 176
+
+OBS_LAST_PLAY_OPP_DELTA: int = 0
+
+OBS_LAST_PLAY_MY_DELTA: int = 84
+
+OBS_LAST_PLAY_USE: int = 168
+
+OBS_LAST_PLAY_OPS: int = 173
+
+OBS_LAST_PLAY_WHOSE_EVENT: int = 174
+
+OBS_LAST_PLAY_THIS_TURN: int = 175
+
 OBS_RELATIVE_EFFECT_PAIRS: list = [(6, 18), (7, 8), (11, 12), (14, 15), (22, 23)]
 
 OBS_RELATIVE_ATTEMPT_BITS: tuple = (43, 44)
@@ -1254,9 +1284,21 @@ OBS_GLOBAL_EFFECT_BITS: int = 12
 
 OBS_FEATURES_RULES: int = 1656
 
+PLAY_USE_NONE: int = 0
+
+PLAY_USE_EVENT: int = 1
+
+PLAY_USE_INFLUENCE: int = 2
+
+PLAY_USE_COUP: int = 3
+
+PLAY_USE_REALIGN: int = 4
+
+PLAY_USE_SPACE: int = 5
+
 OBS_FEATURES_PERSON_RULES: int = 1544
 
-OBS_FEATURES_ALL: int = 16382
+OBS_FEATURES_ALL: int = 32766
 
 OBS_FLAG_STAGED_CARDS: int = 1
 
@@ -1513,6 +1555,11 @@ class VectorizedBatchRunner:
     def get_env_scalars(self) -> tuple:
         """
         (decision players, turns, victory points, terminals, terminal utilities) per env as numpy arrays in one call: get_decision_players / get_turns / get_victory_points / get_terminals / get_terminal_utilities without five Python lists.
+        """
+
+    def get_opponent_targets_into(self, choices: Annotated[NDArray[numpy.uint8], dict(shape=(None,), order='C', device='cpu')], hands: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')]) -> None:
+        """
+        P59: per env, write into `choices` (uint8, num_envs) whether the decision opens a card play (a headline choice, or the phasing side's card choice on the round's own frame), and into `hands` (uint8, num_envs x 110) the cards the decider's opponent holds -- the true hand, a training target only.
         """
 
     def priority_wanted(self) -> list[bool]:

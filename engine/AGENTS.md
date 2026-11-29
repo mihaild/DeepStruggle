@@ -49,6 +49,7 @@ engine/
 │   ├── invariant.hpp           // invariant_failed(): abort naming what broke
 │   ├── action_mask.hpp         // per-decision masks and the flat mask (220 slots; the _212 names are historical)
 │   ├── state_machine.hpp       // turn / action-round lifecycle, headline resolution
+│   ├── last_play.hpp           // each side's last completed card play: open / note / close (§25)
 │   ├── observation.hpp         // observation extractor (ObservationBufferV23, the one layout)
 │   ├── serialization.hpp       // binary snapshot and JSON serialization
 │   ├── engine.hpp              // ts::Engine public interface
@@ -267,6 +268,7 @@ and is mirrored in `ai/models/ladder_net.OBS_FEATURE_WIDTHS` (a test compares th
 | 1<<11 | `UNCAPPED_DEFICIT` | 0 | **no block: edits base board slots 24 and 25** (owner, 2026-11-26): the influence each side lacks to control the country, / 5 (`influence_deficit`), written without the base's cap of 2.0 (`BOARD_DEFICIT_CAP`, 10 points). Under the cap a margin past 10 froze the slot while slot 0 (my influence / 10) kept rising, and every network's placement probability climbed back to ~1 at 40-80 influence (runaway stacking). Clear, the base bit for bit (`ObservationFeatures.*` in `tests/test_observation_features.cpp`). In the default `--obs-features` of every new run since 2026-11-26; a trained state is branched into it with `--resume-add-features uncapped_deficit` |
 | 1<<12 | `HONEST_CONTEXT` | 0 | **no block: edits base globals 80-82, 86, 87** (owner, 2026-11-26). OP_MODE (80-82) is the op mode's one-hot only in a frame spending Ops (`pending_op_card` set, no `resolving_card`, at a POINT_NODE or a coup/realignment die), 0 before the mode is chosen (SELECT_CARD, SELECT_PLAY_MODE, SELECT_OP_MODE) and in an Event's own placements; TIMING_OPS_FIRST (87) is 1 only there and only while `fire_owed_event`'s test holds (ops first on an opponent's card, not suppressed; the spender is the decider, or the roller at a die) -- the base reads `DecisionContext`'s default 0 as "ops first" on every fresh frame; ALLOW_EARLY_STOP (86) is the flat mask's CONFIRM_DONE (the base keeps a compatibility 1 in every influence Ops play). The engine's `DecisionContext` is unchanged. Tests: `ObservationFeatures.HonestContextSaysWhatTheStateSays` tracks every choice of 60 random games and checks the three at every decision type |
 | 1<<13 | `RELATIVE_EFFECTS` | 0 | **no block: edits base globals 12-56** (owner, 2026-11-26): the effect bits in the observer's frame. The mirrored pairs `RELATIVE_EFFECT_PAIRS` (US's bit, USSR's): Containment / Brezhnev (6, 18), Red Scare/Purge (7, 8), CMC (11, 12), Quagmire / Bear Trap (14, 15), Death Squads (22, 23) read mine in the US's slot, so a USSR observer's are swapped; slots 12+43 / 12+44 read the observer's own first / second space attempt (the base shows the US's, and the USSR's 45/46 never). A US observer's view is unchanged. `--resume-add-features relative_effects` permutes an A39 state's USSR network's global input columns to match (`ai/training/feature_branch.py`) |
+| 1<<14 | `LAST_PLAY` | 176 | **the opponent's last completed card play** (owner, 2026-11-29, P59; opt-in, not a default): for the perspective D with opponent O, read from `GameState::last_play[seat_index(O)]` (section 25): 84 floats, the change of O's Influence in each country during that play / 4, signed, uncapped; 84, the change of D's Influence during it, the same way; 5, how the card was used, one-hot (`PlayUse` EVENT, INFLUENCE, COUP, REALIGN, SPACE; an opponent's card played for Ops counts as its Ops mode, either order); the card's printed Ops / 4; whose Event it carries from D's side (+1 D's, -1 O's, 0 neutral); 1 if the play was made this turn. All zero before O's first play; a play in progress is not shown (the record holds the one before). Offsets `LAST_PLAY_*`. LadderNet joins the per-country parts to each country's row (26 -> 28 slots) and the 8 to the global group (`ai/models/ladder_net.py`, `_split_input`); `--resume-add-features last_play` widens a trained state by zero columns. Tests: `LastPlay.*` (`tests/test_last_play.cpp`) |
 | 1<<2 | `HEADLINE_REVEAL` | 0 | **no block: edits the base's card rows** (owner, 2026-10-20). While the side holding Man in Earth Orbit alone chooses its headline, the opponent's -- chosen first and revealed (`SpaceRace::revealed_headline`) -- shows as `KNOWN_OPPONENT_HAND` with `ACTIVE_CARD` = `ACTIVE_NEXT`, as the second headline does while the first resolves; the base layout leaves it hidden. The one bit that changes base slots, so a model reads it only if trained with it and every other model's view is unchanged. A new network reads it by default since E8 (`tools/train.py --obs-features`) |
 
 **The extractor computes each country's control once** (2026-10-06) and reads it everywhere —
@@ -799,3 +801,41 @@ the whole human corpus, the observation golden (regenerated for E-16), the WebAs
   suicide, DEFCON 1 (own decision / opponent's -- unchanged), `held scoring card` (`HELD_SCORING_LOSS`, a new
   reason), Europe Control, `wargames` (`effect_bits::WARGAMES_END`, bit 51, set by Wargames' end), `final scoring`
   (turn > 10, whatever the score -- it clamps to +/-20 and was called "20 VP"), else `20 VP`.
+
+## 25. Each side's last card play -- a record for the observation (P59, owner 2026-11-29)
+
+`GameState` carries, per side, its **last completed card play** (`last_play[seat_index(p)]`, a `LastPlayRecord`) and
+the play in progress (`open_play`, an `OpenPlay`). It exists for the `LAST_PLAY` observation block (section 6a) and
+lives in the state so the observation stays a function of the state: a copy, a determinized world, a search leaf, a
+save and the page all carry it. **No rule reads it**: the behaviour digest is unchanged (E9's, `leaderboard/epochs.json`,
+no `also_accepts` entry), and every observation without bit 14 is bit for bit what it was.
+
+* **A card play** is one side's action round from its card choice to the round's end -- every Event inside it, the
+  other side's answers it asked for, NORAD's placement at its end -- or that side's own headline. A Cuban Missile
+  Crisis payoff offered at the head of a round comes before the card choice and is in no play; a pass and an empty
+  hand's skipped round are no play (the record keeps the play before).
+* **The record** (`include/ts/last_play.hpp`): `own_delta[84]` / `other_delta[84]`, the change of the player's own and
+  the other side's Influence in each country across the play (`int16_t`, exact: a removal of a stack of 200 fits),
+  the card, its `PlayUse` and the turn. Written when the play completes; zero before a side's first play.
+* **The hooks** (`src/state_machine.cpp`): `last_play::begin` at the round's card choice (`SELECT_CARD` on the base
+  frame by the phasing side, no play open) and at each headline's resolution (the first when both are committed, the
+  second at `headline_stage` 2 -- recorded even when Defectors cancelled its card, as a play that did nothing, through
+  `OpenPlay::next_headline_card`); `last_play::note_use` at the play mode (EVENT for an own or neutral card, SPACE, the
+  Ops mode; an opponent's card played event first is `PENDING_OPS` until its `SELECT_OP_MODE` on the base frame names
+  the mode -- read as EVENT if its Ops were declined); `last_play::close` where `advance_after_action_round` ends the
+  round (after NORAD) and where each headline ends. A scoring card is EVENT, a trap's discard NONE. A play the game
+  ends inside never completes.
+* **Size**: `last_play` 680 bytes, `open_play` 174 (its start board is a copy of `countries`); the state went from
+  1,664 to 2,496 bytes, 1,600 under the 4 KB limit.
+* **Saves** (`bindings/state_json.cpp`): `last_play` (two records) and `open_play`, written once there is a play, so
+  a save before any play is unchanged; a save without them loads with none. The display state names each side's play
+  (`last_play.US/USSR`: card, use, turn, and `changes` as `[country, own, other]`).
+* **The human-log converter** drives every entry from the log's previous board and checks it against the next, so a
+  completed play's record is the log's change across its entry; where a listed invalid play's board is put back from
+  the log, the record is put back with it (`tools/lib/ts_replayer_convert._last_play_to_log`).
+* Tests: `LastPlay.*` in `tests/test_last_play.cpp` (every action round's record against the board's change across
+  it, headline pairs against the headline's change, Comecon / Truman Doctrine headlines one by one, Five Year Plan's
+  Event inside an Event, an opponent's card event first taking its Ops mode, a Space Race play that changes nothing,
+  the block against the record, the observation unchanged without the bit), `tests/bindings/test_last_play.py`
+  (copies, saves, the runner), `tests/replayer/test_replay_last_play.py`.
+

@@ -32,6 +32,7 @@ from ai.models.ladder_net import LadderNet
 from ai.models.hyperspherical import register_sphere_projection
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
+from ai.training.opponent_heads import OpponentTargets, opponent_head_losses
 from ai.training.afterstate_critic import KIND_NAMES as AFTERSTATE_KINDS
 from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
 from ai.training.afterstate_critic import build_targets_with_prior as build_afterstate_targets
@@ -568,6 +569,9 @@ class BaseNashPGTrainer:
         aux_opp_legality: float = 0.0,
         aux_opp_legality_frac: float = 0.1,
         aux_opp_legality_min_batch: int = 4096,
+        aux_opp_card: float = 0.0,       # P59 J2: CE on the opponent's next card play, at this weight (0 = off)
+        aux_opp_hand: float = 0.0,       # P59 J3: BCE on the opponent's hidden hand, at this weight (0 = off)
+        aux_opp_hand_frac: float = 0.25,  # P59 J3: the share of decisions that carry the hand target
         mode_cf_coef: float = 0.0,
         mode_cf_subsample: int = 16,
         mode_cf_playouts: int = 1,
@@ -1186,6 +1190,18 @@ class BaseNashPGTrainer:
             raise ValueError("--aux-opp-legality needs a network built with the opponent-legality head")
         if not 0.0 < self.aux_opp_legality_frac <= 1.0:
             raise ValueError("--aux-opp-legality-frac must be in (0, 1]")
+        # P59's second arm (ai/training/opponent_heads.py): the opponent's next card play (J2) and its hidden hand (J3),
+        # training-only heads whose losses join the update's, per side under --side-independent-update.
+        self.aux_opp_card = float(aux_opp_card)
+        self.aux_opp_hand = float(aux_opp_hand)
+        if self.aux_opp_card > 0.0 and not getattr(self.active_net, "opp_card_aux", False):
+            raise ValueError("--aux-opp-card needs a network built with the opponent's-next-card head")
+        if self.aux_opp_hand > 0.0 and not getattr(self.active_net, "opp_hand_aux", False):
+            raise ValueError("--aux-opp-hand needs a network built with the opponent's-hand head")
+        self._opp_targets: Optional[OpponentTargets] = (
+            OpponentTargets(self.buffer_size, self.num_envs, self.aux_opp_card > 0.0, self.aux_opp_hand > 0.0,
+                            float(aux_opp_hand_frac), seed=int(np.random.randint(1, 1 << 30)))
+            if (self.aux_opp_card > 0.0 or self.aux_opp_hand > 0.0) else None)
         #: Per env, per side (0 = US, 1 = USSR): sampled positions waiting for the other side's next
         #: decision, as (observation fp16, that position's own can_opp flags).
         self._ol_pending: List[List[List[Tuple[torch.Tensor, torch.Tensor]]]] = [
@@ -1921,6 +1937,27 @@ class BaseNashPGTrainer:
         if len(self._ol_ready) > self._OL_READY_CAP:
             del self._ol_ready[:len(self._ol_ready) - self._OL_READY_CAP]
 
+    def _opp_head_metrics(self, sums: Dict[str, torch.Tensor]) -> Dict[str, float]:
+        """P59 J2 / J3, over the update's minibatches (every epoch): the next-card head's cross-entropy and top-1 accuracy
+        per target row; the hand head's log loss per hidden-pool card beside the prior's on the same rows (P33f: the prior
+        0.3914, the public probe 0.3780 -- opponent_heads.PRIOR_REFERENCE / PUBLIC_PROBE_REFERENCE); and the rollout's
+        card choices and the rows they gave a target."""
+        v = {k: float(t) for k, t in sums.items()}
+        out: Dict[str, float] = {}
+        tg = self._opp_targets
+        if tg is not None:
+            out["opp_card_choices"] = float(tg.choices_seen)
+            out["opp_card_targets"] = float(tg.targets_set)
+        if self.aux_opp_card > 0.0 and v.get("card_n", 0.0) > 0:
+            out["opp_card_loss"] = v["card_ce"] / v["card_n"]
+            out["opp_card_acc"] = v["card_hits"] / v["card_n"]
+            out["opp_card_rows"] = v["card_n"]
+        if self.aux_opp_hand > 0.0 and v.get("hand_entries", 0.0) > 0:
+            out["opp_hand_loss"] = v["hand_bce"] / v["hand_entries"]
+            out["opp_hand_prior_loss"] = v["hand_prior_bce"] / v["hand_entries"]
+            out["opp_hand_rows"] = v["hand_rows"]
+        return out
+
     def _opp_legal_game_over(self, envs: np.ndarray) -> None:
         """P31 1d: a game ended; its pending positions were never answered and get no label."""
         for e in np.asarray(envs, dtype=np.int64):
@@ -2264,6 +2301,8 @@ class BaseNashPGTrainer:
             self._selfplay_mask &= ~self.searched_opp.is_searched
         self._apply_views()
         self.buffer.reset()
+        if self._opp_targets is not None:
+            self._opp_targets.reset()
         if self.active_search is not None:
             if self.active_search.maybe_refresh(self.active_net, int(self.total_env_steps)):
                 print(f"[active search] the searched snapshot refreshed from the learner at "
@@ -2522,6 +2561,8 @@ class BaseNashPGTrainer:
                 self._card_aux_record(obs_t, np.asarray(_dp))
             if self.aux_opp_legality > 0.0:
                 self._opp_legal_record(obs_t, np.asarray(_dp))
+            if self._opp_targets is not None:
+                self._opp_targets.record(self.buffer.step, self.env.runner, np.asarray(_dp), actions_np)
             # A2 (--block-lambda same-side): each env's RNG state at this decision, read before the
             # step. A change by the next decision means a chance node came between them.
             _rngs_np: Optional[np.ndarray] = None
@@ -2621,6 +2662,8 @@ class BaseNashPGTrainer:
                 self.opening_seeder.draw(np.flatnonzero(self._dones_np > 0.5))
             if self.aux_opp_legality > 0.0:
                 self._opp_legal_game_over(np.flatnonzero(self._dones_np > 0.5))
+            if self._opp_targets is not None:
+                self._opp_targets.game_over(np.flatnonzero(self._dones_np > 0.5))
 
             # V(s_{t+1}, p_t): the resulting state seen by the player who just moved, rather than
             # by whoever moves next. The default bootstrap negates the next step's value, which
@@ -3722,6 +3765,9 @@ class NashPGTrainer(BaseNashPGTrainer):
         as_n_kind = torch.zeros(len(AFTERSTATE_KINDS), device=self.device)
         sg_added = self._ingest_searched_games()
         sg_loss_t, sg_batches = _z(), 0
+        # P59's opponent heads: each buffer row's targets, and the sums their logs are read from.
+        _opp_t = self._opp_targets.tensors(self.device) if self._opp_targets is not None else None
+        _opp_sums: Dict[str, torch.Tensor] = {}
         _pd_rows = 0 if self._pd_tgt is None else int(self._pd_tgt.shape[0])
 
         for _ in range(self.num_epochs):
@@ -4150,6 +4196,18 @@ class NashPGTrainer(BaseNashPGTrainer):
                     as_se_kind.index_add_(0, _k, _as_se.detach())
                     as_n_kind.index_add_(0, _k, torch.ones_like(_as_se))
                 _mb += 1
+                if _opp_t is not None:
+                    # P59 J2 / J3: one trunk pass on the learner's rows that carry a target, each side's mean.
+                    _net = cast(LadderNet, self.active_net)
+                    with self._amp():
+                        _lc, _lh, _st = opponent_head_losses(
+                            _net.forward_opponent_heads, b_obs, b_learner, _opp_t[0].index_select(0, b_idx),
+                            None if _opp_t[1] is None else _opp_t[1].index_select(0, b_idx),
+                            _opp_t[2].index_select(0, b_idx), self._side_rows, side_mean,
+                            self.aux_opp_card > 0.0, self.aux_opp_hand > 0.0)
+                    loss = loss + self.aux_opp_card * _lc + self.aux_opp_hand * _lh
+                    for _k, _v in _st.items():
+                        _opp_sums[_k] = _opp_sums.get(_k, _z()) + _v.double()
                 if self._sg_size and self._sg_obs is not None and self._sg_tgt is not None:
                     _si = torch.randint(self._sg_size, (self.searched_value_batch,))
                     with self._amp():   # the update's precision, as the other value passes (audit M-7)
@@ -4287,6 +4345,7 @@ class NashPGTrainer(BaseNashPGTrainer):
             **({"searched_value_loss": float(sg_loss_t) / max(1, sg_batches), "searched_rows": self._sg_size,
                 "searched_rows_added": sg_added, "searched_games": 0 if self._sg is None else self._sg.games}
                if self.searched_games_workers > 0 else {}),
+            **(self._opp_head_metrics(_opp_sums) if self._opp_targets is not None else {}),
             "kl_div": kl_accum / max(1, num_updates),
             # 3l: per-seat approximate KL from the rollout policy (mean over minibatches), and
             # the share of minibatches in which the seat's policy terms were stopped.

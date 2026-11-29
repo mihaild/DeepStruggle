@@ -527,6 +527,29 @@ size_t extract_observation_features(const GameState& state, Player perspective, 
         out[at + 2] = ops_modifier(state, get_opponent(perspective));
         at += obs_features::OPS_BUDGET_WIDTH;
     }
+    if (features & obs_features::LAST_PLAY) {
+        // P59: the opponent's last completed card play, seen from the perspective.
+        namespace of = obs_features;
+        float* b = out + at;
+        std::fill(b, b + of::LAST_PLAY_WIDTH, 0.0f);
+        const Player opp = get_opponent(perspective);
+        const LastPlayRecord& r = state.last_play[seat_index(opp)];
+        if (r.card != 0) {
+            for (size_t i = 0; i < 84; ++i) {
+                b[of::LAST_PLAY_OPP_DELTA + i] = static_cast<float>(r.own_delta[i]) / of::LAST_PLAY_DELTA_SCALE;
+                b[of::LAST_PLAY_MY_DELTA + i] = static_cast<float>(r.other_delta[i]) / of::LAST_PLAY_DELTA_SCALE;
+            }
+            const uint8_t use = static_cast<uint8_t>(r.use);
+            if (use >= static_cast<uint8_t>(PlayUse::EVENT) && use <= static_cast<uint8_t>(PlayUse::SPACE)) {
+                b[of::LAST_PLAY_USE + use - 1] = 1.0f;
+            }
+            const CardInfo& c = CardData::get_card(r.card);
+            b[of::LAST_PLAY_OPS] = static_cast<float>(c.ops) / of::LAST_PLAY_OPS_SCALE;
+            b[of::LAST_PLAY_WHOSE_EVENT] = c.side == perspective ? 1.0f : (c.side == opp ? -1.0f : 0.0f);
+            b[of::LAST_PLAY_THIS_TURN] = r.turn == state.turn ? 1.0f : 0.0f;
+        }
+        at += of::LAST_PLAY_WIDTH;
+    }
     if (features & obs_features::PLACEMENT_LEGAL) {
         const auto& ctx = state.ctx();
         if (ctx.decision_type == DecisionType::POINT_NODE && ctx.decision_player == perspective &&
