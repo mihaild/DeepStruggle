@@ -17,7 +17,7 @@ from ai.models.coldwar_net import ColdWarNet, create_coldwar_net
 from ai.models.coldwar_net_v2 import (ColdWarNetV2, check_checkpoint_layout,
                                      create_coldwar_net_mlp, create_coldwar_net_v2,
                                      static_input_mask)
-from ai.models.ladder_net import create_ladder_net, ladder_config_from_state_dict
+from ai.models.ladder_net import LAST_PLAY_COUNTRY, LAST_PLAY_GLOBAL, LadderNet, create_ladder_net, ladder_config_from_state_dict
 from ai.search.batched_mcts import BatchedMCTSAgent, BatchedMCTSConfig
 from ai.search.critic_argmax import CriticArgmaxAgent
 from ai.search.heuristic_mcts import HeuristicMCTSConfig, make_heuristic_mcts_agent
@@ -601,6 +601,49 @@ def _e4_network(agent: NeuralAgent, spec: str) -> NeuralAgent:
     return agent
 
 
+#: `zero:<block>:<spec>` (P59): the observation blocks an evaluation can zero, by name -> (feature bit, width).
+ZEROABLE_BLOCKS: Dict[str, Tuple[int, int]] = {
+    "last_play": (int(ts.OBS_FEATURE_LAST_PLAY), 84 * LAST_PLAY_COUNTRY + LAST_PLAY_GLOBAL),
+}
+
+
+def zero_obs_block(agent: NeuralAgent, block: str) -> NeuralAgent:
+    """`agent` with the observation block `block` zeroed before every forward of its network (evaluation only).
+
+    The agent keeps declaring the block's feature bit, so the harness builds the observation it trained on -- the
+    same width, every other slot in place -- and only the block's floats read 0. The zeroing is done inside the
+    network's `_encode` -- the one entry through which every head (`forward`, `sample_action`, the value, the
+    risk) reads the observation -- on the network and on its USSR twin under --ladder-side-nets (A40/A42), so a row
+    routed to either side's network reads the zeros. Measures how much a network uses the block: an A42 network
+    whose block columns are still zero plays identically. Refused on a network that does not read the block."""
+    if block not in ZEROABLE_BLOCKS:
+        raise ValueError(f"zero:{block}: unknown block; one of {sorted(ZEROABLE_BLOCKS)}")
+    bit, width = ZEROABLE_BLOCKS[block]
+    model = agent.model
+    if not isinstance(model, LadderNet) or not model.last_play or not (agent.obs_features & bit):
+        raise ValueError(f"zero:{block}: {agent.name} does not read the {block} block "
+                         f"(obs_features {agent.obs_features:#x}); there is nothing to zero")
+    # The block is the last width-bearing one appended after the base and every earlier block (OPS_BUDGET): its
+    # engine offset is the width of the set without it. Checked against where the network itself reads it.
+    at = int(ts.obs_size_for(agent.obs_features & ~bit))
+    total = int(ts.obs_size_for(agent.obs_features))
+    if at != model.LAST_PLAY_OFFSET or at + width != total or total != model.TOTAL_OBS_SIZE:
+        raise ValueError(f"zero:{block}: the engine puts the block at {at} (+{width}), the network reads it at "
+                         f"{model.LAST_PLAY_OFFSET} of {model.TOTAL_OBS_SIZE}; refusing to zero the wrong floats")
+    nets = [model] + ([model.ussr_net] if isinstance(model.ussr_net, LadderNet) else [])
+    for net in nets:
+        encode = net._encode
+
+        def zeroed(obs: torch.Tensor, _encode: Any = encode) -> Any:
+            obs = obs.clone()
+            obs[:, at:at + width] = 0
+            return _encode(obs)
+
+        setattr(net, "_encode", zeroed)
+    agent.name = f"{agent.name}-zero_{block}"
+    return agent
+
+
 def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAgent:
     """Factory function loading agents from string specifier (random, heuristic, or checkpoint path)."""
     s = spec.strip()
@@ -618,6 +661,15 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
         setattr(agent, "temperature", float(t_str))
         setattr(agent, "name", f"{agent.name}@T{float(t_str):g}")
         return agent
+    if s.lower().startswith("zero:"):
+        # zero:<block>:<rest-of-spec> -- P59: a network reading an observation block (last_play) played with that
+        # block's floats set to 0 before its forward, the width and every other slot as trained (zero_obs_block):
+        # an evaluation of how much the network uses the block.
+        _, block, rest = s.split(":", 2)
+        agent = load_agent(rest, device=device)
+        if not isinstance(agent, NeuralAgent):
+            raise ValueError(f"zero:{block}: needs a network played directly, not {rest!r}")
+        return zero_obs_block(agent, block)
     if s.lower().startswith("script:"):
         # script:<name>:<rest-of-spec> -- a named scripted rule (tools/lib/batch_tournament.SCRIPTS)
         # played on top of the agent: it forces the moves it covers and leaves the rest alone.

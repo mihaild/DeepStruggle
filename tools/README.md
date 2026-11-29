@@ -425,6 +425,16 @@ them). At exit it prints `[rule] <name>: N decisions restricted ... the greedy m
 mean T=1 mass outside m` -- how often, and by how much, the rule overrode the network. Refused on a bot or a searcher,
 which read the state rather than the mask.
 
+**With an observation block zeroed (P59).** `zero:last_play:<spec>` plays a network that reads the `last_play` block
+(obs_features bit 14, A42) with the block's 176 floats set to 0 before its forward: evaluation only, to measure how
+much the network uses the block, e.g. `--models "zero:last_play:<a42.pt>" "<a42.pt>"`. The agent still declares bit
+14, so the observation keeps the width and every other slot as trained; the zeroing is inside the network's
+`_encode`, which every head reads through, on both sides' networks of a per-side (A40/A42) network
+(`tools/lib/player_agent.zero_obs_block`; the offset is the engine's, `ts.obs_size_for` of the set without the
+block, checked against where the network reads it). The name gains `-zero_last_play`. An A42 network branched from
+A40 (block columns still zero) plays identically; refused on a network that does not read the block, a bot or a
+searcher. It composes with the other prefixes (`temp:0:zero:last_play:<ckpt>`).
+
 ### A. Packing
 
 Pairings are packed into one engine batch (`--pack-pairs`, default 25), one forward per agent per
