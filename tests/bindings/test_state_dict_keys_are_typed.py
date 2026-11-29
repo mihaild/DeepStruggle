@@ -30,6 +30,7 @@ DISPLAY: Dict[Tuple[str, ...], Any] = {
     (): rt.GameStateDict,
     ("die_roll",): rt.DieRollDict,
     ("event_tracks", "[]"): rt.EventTrackDict,
+    ("last_play", "*"): rt.LastPlayDict,
     ("china_card",): rt.ChinaCardDict,
     ("countries", "*"): rt.CountryStateDict,
     ("hands",): rt.HandsDict,
@@ -40,12 +41,15 @@ DISPLAY: Dict[Tuple[str, ...], Any] = {
 }
 #: Maps keyed by data (a side, a country name, a card id), not by field names.
 DISPLAY_MAPS: Set[Tuple[str, ...]] = {("mil_ops",), ("space",), ("space_turns_used",), ("countries",), ("card_locations",),
+                ("last_play",),
                 ("legal_actions", "valid_action_labels")}
 SAVE: Dict[Tuple[str, ...], Any] = {
     (): rt.SaveStateDict,
     ("last_roll",): rt.SaveRollDict,
     ("last_event_tracks", "[]"): rt.SaveEventTrackDict,
     ("ctx_stack", "[]"): rt.SaveDecisionFrameDict,
+    ("last_play", "[]"): rt.SaveLastPlayDict,
+    ("open_play",): rt.SaveOpenPlayDict,
 }
 #: The keys of DISPLAY_MAPS' maps that are literal in the source (the two sides).
 SIDE_KEYS = {"US", "USSR"}

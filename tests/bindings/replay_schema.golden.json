@@ -96,6 +96,7 @@
     "is_terminal": "bool",
     "last_die_roll": "int",
     "last_opp_die_roll": "int",
+    "last_play": "dict[str, LastPlayDict]",
     "legal_actions": "LegalActionsDict",
     "mil_ops": "dict[str, int]",
     "observation_b64": "str",
@@ -121,6 +122,12 @@
     "USSR": "list[int]",
     "USSR_cards": "list[HandCardDict]",
     "US_cards": "list[HandCardDict]"
+  },
+  "LastPlayDict": {
+    "card_id": "int",
+    "changes": "list[list[int]]",
+    "turn": "int",
+    "use": "str"
   },
   "LegalActionsDict": {
     "allow_early_stop": "bool",
