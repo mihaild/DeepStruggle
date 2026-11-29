@@ -11,6 +11,17 @@ namespace ts::last_play {
 
 inline bool is_open(const GameState& s) noexcept { return s.open_play.owner != Player::NONE; }
 
+// Whether the pending decision is a card choice that opens a card play: a headline choice, or the phasing side's card
+// choice on the round's own frame with no play open. (A card chosen inside an Event -- a discard, Grain Sales' play,
+// Missile Envy's gift -- is not one.) Read by P59's opponent heads to find each side's card plays in a rollout.
+inline bool opens_card_play(const GameState& s) noexcept {
+    const DecisionContext& c = s.ctx();
+    if (c.decision_type != DecisionType::SELECT_CARD || c.resolving_card != 0 || s.ctx_stack_depth != 0) return false;
+    if (s.current_phase == Phase::HEADLINE) return s.headline_stage == 0;
+    if (s.current_phase == Phase::ACTION_ROUND) return c.decision_player == s.phasing_player && !is_open(s);
+    return false;
+}
+
 // Open `owner`'s play of `card` on the board as it stands (the board at its card choice).
 inline void begin(GameState& s, Player owner, uint8_t card, PlayUse use) noexcept {
     s.open_play.start = s.countries;

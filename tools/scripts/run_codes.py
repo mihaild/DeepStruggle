@@ -56,7 +56,7 @@ MAP_MD = os.path.join(_ROOT, "research", "run_name_map.md")
 CODES_MD = os.path.join(_ROOT, "research", "architectures_and_recipes.md")
 
 #: The network: its shape, what it reads and its policy heads. An auxiliary head trained only as a
-#: target (aux_card_events, aux_opp_legality) is recipe: the policy never reads it.
+#: target (aux_card_events, aux_opp_legality, P59's aux_opp_card / aux_opp_hand) is recipe: the policy never reads it.
 ARCH_FLAGS = frozenset({
     "arch", "identity_dim", "drop_static", "categorical_value", "obs_features", "self_transform",
     "graph_layers", "per_entity_heads", "attn_readout",
@@ -120,6 +120,7 @@ _GATED: Tuple[Tuple[str, Any, Tuple[str, ...]], ...] = (
                                "turn_credit_nested_share", "turn_credit_narrow_share", "turn_credit_cap",
                                "turn_credit_steps", "turn_credit_batch", "turn_credit_buffer")),
     ("aux_opp_legality", 0.0, ("aux_opp_legality_frac", "aux_opp_legality_min_batch")),
+    ("aux_opp_hand", 0.0, ("aux_opp_hand_frac",)),
     ("league_dirs", None, ("league_frac", "league_pool_size")),
     ("opponent_pfsp", False, ("opponent_pfsp_weighting", "opponent_pfsp_uniform_mix")),
     ("aux_ownership", 0.0, ()),

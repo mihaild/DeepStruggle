@@ -88,7 +88,9 @@ def test_every_completed_play_is_the_logs_change_across_its_entry(corpus: Replay
         conv, rows = _ar_plays(corpus, replay_id)
         assert conv.failure is None
         for e, r, before, after in rows:
-            assert _differences(r, _log_change(_side(e), before, after)) == {}, (replay_id, e.turn, e.phase)
+            p = _side(e)
+            assert p is not None
+            assert _differences(r, _log_change(p, before, after)) == {}, (replay_id, e.turn, e.phase)
             plays += 1
     assert plays > 400
 

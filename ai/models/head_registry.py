@@ -73,10 +73,10 @@ ENTITY_HEADS: Tuple[str, ...] = tuple(h.name for h in HEADS if h.entity)
 READOUTS: Tuple[str, ...] = tuple(f"{h.name}.{h.readout}" for h in HEADS if h.readout is not None)
 
 #: The training-only heads that read the trunk: the DEFCON-risk head, P29's ownership and VP-margin heads, P30's
-#: card-event head, P31's opponent-legality head and P46c's prior gain. Neither policy nor value heads, but heads all the
+#: card-event head, P31's opponent-legality head, P46c's prior gain and P59's opponent heads (the next card, the hand). Neither policy nor value heads, but heads all the
 #: same: --ladder-side-heads gives each a USSR copy.
 AUX_HEADS: Tuple[str, ...] = ("defcon_risk_head", "aux_own_head", "aux_vp_head", "card_aux_head", "opp_legal_head",
-                              "prior_gain_head")
+                              "prior_gain_head", "opp_card_head", "opp_hand_head")
 
 #: Every module --ladder-side-heads copies per side, in the order the copies are registered.
 SIDE_HEAD_MODULES: Tuple[str, ...] = tuple(h.name for h in HEADS) + (HEAD_NORMS,) + AUX_HEADS

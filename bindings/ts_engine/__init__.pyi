@@ -1557,6 +1557,11 @@ class VectorizedBatchRunner:
         (decision players, turns, victory points, terminals, terminal utilities) per env as numpy arrays in one call: get_decision_players / get_turns / get_victory_points / get_terminals / get_terminal_utilities without five Python lists.
         """
 
+    def get_opponent_targets_into(self, choices: Annotated[NDArray[numpy.uint8], dict(shape=(None,), order='C', device='cpu')], hands: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')]) -> None:
+        """
+        P59: per env, write into `choices` (uint8, num_envs) whether the decision opens a card play (a headline choice, or the phasing side's card choice on the round's own frame), and into `hands` (uint8, num_envs x 110) the cards the decider's opponent holds -- the true hand, a training target only.
+        """
+
     def priority_wanted(self) -> list[bool]:
         """
         P43 V3: per env, whether its decision opens a CANONICAL_LEARNED run whose order has not been given.

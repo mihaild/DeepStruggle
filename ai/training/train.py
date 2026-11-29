@@ -961,6 +961,22 @@ def build_parser() -> argparse.ArgumentParser:
                         help="P31 1d: the fraction of decisions sampled as positions to label.")
     parser.add_argument("--aux-opp-legality-min-batch", type=int, default=4096,
                         help="P31 1d: labelled positions needed before an update step.")
+    parser.add_argument("--aux-opp-card", type=float, default=0.0,
+                        help="P59 J2 (owner, 2026-11-29): weight of a training-only head predicting, at each card "
+                             "choice (a headline, or the round's card), the card the opponent plays at its next card "
+                             "choice -- cross-entropy over the 110 cards against the rollout's own record; rows whose "
+                             "opponent makes no card choice later in the game within the rollout are masked. Builds "
+                             "the head (opp_card_head.*; a --resume adds it fresh); the policy reads nothing new. In "
+                             "the update's loss, each side's mean under --side-independent-update. 0 is off.")
+    parser.add_argument("--aux-opp-hand", type=float, default=0.0,
+                        help="P59 J3: weight of a training-only head predicting, for every card the decider has not "
+                             "seen, whether the opponent holds it -- the true hand from the engine as the target only; "
+                             "a correction to the logit of hand size / pool size, logged as opp_hand_loss beside "
+                             "opp_hand_prior_loss (P33f: the prior 0.3914, the public probe 0.3780). Builds the head "
+                             "(opp_hand_head.*). 0 is off.")
+    parser.add_argument("--aux-opp-hand-frac", type=float, default=0.25,
+                        help="P59 J3: the share of the learner's decisions that carry the hand target (each costs the "
+                             "head a trunk pass in the update).")
     parser.add_argument("--mode-cf-coef", type=float, default=0.0,
                         help="P31 1c: weight of the counterfactual mode credit. At 1 in "
                              "--mode-cf-subsample of the learner's floor decisions (play mode and the "
@@ -1778,6 +1794,9 @@ def main():
             aux_opp_legality=args.aux_opp_legality,
             aux_opp_legality_frac=args.aux_opp_legality_frac,
             aux_opp_legality_min_batch=args.aux_opp_legality_min_batch,
+            aux_opp_card=args.aux_opp_card,
+            aux_opp_hand=args.aux_opp_hand,
+            aux_opp_hand_frac=args.aux_opp_hand_frac,
             mode_cf_coef=args.mode_cf_coef,
             mode_cf_subsample=args.mode_cf_subsample,
             mode_cf_playouts=args.mode_cf_playouts,

@@ -303,6 +303,8 @@ class LadderNet(ColdWarNetV2):
                  region_attn_heads: int = 4,
                  side_heads: bool = False,
                  side_nets: bool = False,
+                 opp_card_aux: bool = False,
+                 opp_hand_aux: bool = False,
                  **kwargs: Any) -> None:
         if input_mode not in INPUT_MODES:
             raise ValueError(f"input_mode must be one of {INPUT_MODES}; got {input_mode!r}")
@@ -820,6 +822,24 @@ class LadderNet(ColdWarNetV2):
             assert isinstance(_last, nn.Linear)
             nn.init.zeros_(_last.weight)
             nn.init.zeros_(_last.bias)
+        # P59's second arm (owner, 2026-11-29; P41's J2 and J3): two training-only heads about the opponent, read off the
+        # trunk and used by their losses only -- forward() never reads them, so the policy and the value are unchanged.
+        #   --aux-opp-card (J2): at a card choice, the card the opponent plays at its next card choice (110 logits).
+        #   --aux-opp-hand (J3): for every card the decider has not seen, whether the opponent holds it -- a correction
+        #     to the logit of hand size / pool size (P33f's prior), so the last layer starts at zero and the head at the
+        #     prior. The true hand is a training target only.
+        # Registered last (before the side copies), so a state written without them resumes into them
+        # (generic_trainer._ADDABLE); recovered from the weights (`opp_card_head.*`, `opp_hand_head.*`).
+        self.opp_card_aux = bool(opp_card_aux)
+        self.opp_hand_aux = bool(opp_hand_aux)
+        for _name, _on in (("opp_card_head", self.opp_card_aux), ("opp_hand_head", self.opp_hand_aux)):
+            if _on:
+                _head = nn.Sequential(nn.Linear(hidden_dim, 256), nn.GELU(), nn.Linear(256, 110))
+                _out = _head[2]
+                assert isinstance(_out, nn.Linear)
+                nn.init.zeros_(_out.weight)
+                nn.init.zeros_(_out.bias)
+                setattr(self, _name, _head)
 
         # Per-side parameters (owner, 2026-11-23; research/log/E9_base_regression.md sections 7-8: the two sides share
         # their region preferences through the shared weights, mostly pe_country, and barely read I_AM_US). Each row is
@@ -1013,6 +1033,19 @@ class LadderNet(ColdWarNetV2):
         if not self.opp_legal_aux:
             raise RuntimeError("this network was built without the opponent-legality head (--aux-opp-legality)")
         return self._routed(obs, None, lambda n, o, _m: n._trunk_heads(o, ("opp_legal_head", (84, 2)))[0])
+
+    def forward_opponent_heads(self, obs: torch.Tensor) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        """P59's second arm: (the opponent's next card, (B, 110) logits -- --aux-opp-card; the hidden-hand correction,
+        (B, 110) logits added to the prior's -- --aux-opp-hand), from one trunk pass, each row from its own side's
+        network; None for a head the network was built without."""
+        names = [(n, (110,)) for n, on in (("opp_card_head", self.opp_card_aux), ("opp_hand_head", self.opp_hand_aux))
+                 if on]
+        if not names:
+            raise RuntimeError("this network was built without the opponent heads (--aux-opp-card / --aux-opp-hand)")
+        outs = iter(self._routed(obs, None, lambda n, o, _m: n._trunk_heads(o, *names)))
+        card = next(outs) if self.opp_card_aux else None
+        hand = next(outs) if self.opp_hand_aux else None
+        return card, hand
 
     def forward_prior_gain(self, obs: torch.Tensor) -> torch.Tensor:
         """P46c: the learned part of the prior's gain, (B, 1), read off the trunk."""
@@ -1215,6 +1248,8 @@ class LadderNet(ColdWarNetV2):
             **({"macro_influence": True} if self.macro_influence else {}),
             **({"side_heads": True} if self.side_heads else {}),
             **({"side_nets": True} if self.ussr_net is not None else {}),
+            **({"opp_card_aux": True} if self.opp_card_aux else {}),
+            **({"opp_hand_aux": True} if self.opp_hand_aux else {}),
         )
 
 
@@ -1664,6 +1699,8 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         # read above is the US copy's (the plain names), which has the same shape as the USSR one.
         **({"side_heads": True} if any(k.startswith(SIDE_HEADS_COPY + ".") for k in sd) else {}),
         **({"side_nets": True} if any(k.startswith(SIDE_NET_COPY + ".") for k in sd) else {}),
+        **({"opp_card_aux": True} if any(k.startswith("opp_card_head.") for k in sd) else {}),
+        **({"opp_hand_aux": True} if any(k.startswith("opp_hand_head.") for k in sd) else {}),
     )
 
 def create_ladder_net(device: torch.device | str, **config: Any) -> LadderNet:

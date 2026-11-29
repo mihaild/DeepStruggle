@@ -1698,6 +1698,8 @@ def save_resume_state(path: str, model: nn.Module, trainer: Any, iteration: int,
 #: trunk and is used only by its own loss, so forward() -- policy and value -- is unchanged by adding it.
 _ADDABLE: Tuple[str, ...] = ("card_aux_head.", "aux_own_head.", "aux_vp_head.",
                                  "opp_legal_head.",
+                                 # P59's opponent heads (the next card, the hand): training-only, zero last layers
+                                 "opp_card_head.", "opp_hand_head.",
                                  # zero-initialised, so the policy starts exactly as the saved one
                                  "branch_head_net.", "play_mode_head_net.",
                                  # Cell A's region attention: a zero output projection, registered last
@@ -2359,6 +2361,9 @@ def train_pipeline(
     aux_opp_legality: float = 0.0,
     aux_opp_legality_frac: float = 0.1,
     aux_opp_legality_min_batch: int = 4096,
+    aux_opp_card: float = 0.0,
+    aux_opp_hand: float = 0.0,
+    aux_opp_hand_frac: float = 0.25,
     mode_cf_coef: float = 0.0,
     mode_cf_subsample: int = 16,
     mode_cf_playouts: int = 1,
@@ -2698,6 +2703,8 @@ def train_pipeline(
                           or aux_vp_coef > 0.0) else {}),
                           **({"card_aux": True} if aux_card_coef > 0.0 else {}),
                           **({"opp_legal_aux": True} if aux_opp_legality > 0.0 else {}),
+                          **({"opp_card_aux": True} if aux_opp_card > 0.0 else {}),
+                          **({"opp_hand_aux": True} if aux_opp_hand > 0.0 else {}),
                           **({"prior_gain": True} if critic_prior_gain == "learned" else {}),
                           **({"obs_features": int(obs_features)} if obs_features else {})} if ladder_config else None),
         # Each defaults to `seed`; recorded resolved so a run says which streams it actually used.
@@ -2889,6 +2896,9 @@ def train_pipeline(
         "aux_opp_legality": float(aux_opp_legality),
         "aux_opp_legality_frac": float(aux_opp_legality_frac),
         "aux_opp_legality_min_batch": int(aux_opp_legality_min_batch),
+        "aux_opp_card": float(aux_opp_card),
+        "aux_opp_hand": float(aux_opp_hand),
+        "aux_opp_hand_frac": float(aux_opp_hand_frac),
         "mode_cf_coef": float(mode_cf_coef),
         "mode_cf_subsample": int(mode_cf_subsample),
         "mode_cf_playouts": int(mode_cf_playouts),
@@ -3028,6 +3038,8 @@ def train_pipeline(
         model = create_ladder_net(dev, categorical_value=categorical_value,
                                   **{**ladder_config, "aux_heads": _aux, "card_aux": aux_card_coef > 0.0,
                                      "opp_legal_aux": aux_opp_legality > 0.0,
+                                     **({"opp_card_aux": True} if aux_opp_card > 0.0 else {}),
+                                     **({"opp_hand_aux": True} if aux_opp_hand > 0.0 else {}),
                                      "prior_gain": critic_prior_gain == "learned",
                                      "obs_features": int(obs_features)})
         if token_chunk:
@@ -3375,6 +3387,9 @@ def train_pipeline(
         aux_opp_legality=aux_opp_legality,
         aux_opp_legality_frac=aux_opp_legality_frac,
         aux_opp_legality_min_batch=aux_opp_legality_min_batch,
+        aux_opp_card=aux_opp_card,
+        aux_opp_hand=aux_opp_hand,
+        aux_opp_hand_frac=aux_opp_hand_frac,
         mode_cf_coef=mode_cf_coef,
         mode_cf_subsample=mode_cf_subsample,
         mode_cf_playouts=mode_cf_playouts,
@@ -4292,6 +4307,9 @@ def train_pipeline(
                     "forced_openings_moves", "seed_forced_subs", "seed_forced_chernobyl", "seed_forced_cmc_combo",
                     "opp_legal_n", "opp_legal_ready", "opp_legal_pending", "opp_legal_loss",
                     "opp_legal_acc", "opp_legal_copy_acc", "opp_legal_changed_frac",
+                    # P59: the opponent heads (J2 / J3)
+                    "opp_card_choices", "opp_card_targets", "opp_card_loss", "opp_card_acc", "opp_card_rows",
+                    "opp_hand_loss", "opp_hand_prior_loss", "opp_hand_rows",
                     "mode_cf_n", "mode_cf_options", "mode_cf_spread", "mode_cf_taken_beaten_frac",
                     "mode_cf_plies", "mode_cf_seconds", "mode_cf_loss",
                     "tc_queue", "tc_priced", "tc_nested_found", "tc_nested_priced", "tc_narrow",
