@@ -34,6 +34,21 @@ placements a game changed; contested breaks restored with the next card 48% -> 5
 A stronger form, priced before it is used: the play mode forced to influence when the card's Ops cover the repair
 (-1.1 / 0.0 on entry), and the card choice restricted to a card that covers it.
 
+**The three strengths priced on entry (2026-11-29).** R185 at 18,320-18,400M, greedy, 2,000 games a matchup on the
+same deals, the other seat unmodified (base: US 49.5%); `data/reports/repair_rule_entry_r185_18400.json`
+(untracked). One standard error is 1.1.
+
+| the rule on one seat | US: change | contested breaks restored | USSR: change | restored |
+|:---|---:|---:|---:|---:|
+| none | | 47% | | 42% |
+| placement only | +0.6 | 56% | -1.6 | 50% |
+| ... and the mode forced to influence when the card covers the repair | -1.0 | 57% | -2.3 | 51% |
+| ... and the card choice restricted to one that covers it | -6.4 | 64% | -7.3 | 58% |
+
+The card-level form is not a clean rule: it makes the US lose 12.6% of games on a held scoring card, because it
+takes the card slot a scoring card needed. **Step A uses the placement-only rule**: free on entry, and it brings
+the restore rate to within reach of people's (62% on the site) by itself.
+
 ## Step A: the test (two runs)
 
 | | |
