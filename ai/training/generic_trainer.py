@@ -65,6 +65,7 @@ from tools.lib.openings import (FORCED_OPENINGS_US, FORCED_OPENINGS_USSR, HUMAN_
                                 play_scripted_setup)
 from tools.lib.player_agent import load_checkpoint_into
 from tools.lib.side_nets import side_only_of
+from tools.lib.learner_rules import RuleTracker
 from tools.tournament import run_massive_tournament
 from ai.eval.blunders import measure_blunders_batched
 from ai.eval.decisive_probe import measure_decisive_batched
@@ -2254,6 +2255,7 @@ def train_pipeline(
     takes_win_bonus: float = 0.2,
     takes_loss_weight: float = 0.2,
     takes_cap: float = 2.0,
+    learner_rule: Optional[str] = None,
     searched_games_workers: int = 0,
     searched_games_envs: int = 32,
     searched_value_coef: float = 0.0,
@@ -2732,6 +2734,7 @@ def train_pipeline(
         "takes_win_bonus": float(takes_win_bonus),
         "takes_loss_weight": float(takes_loss_weight),
         "takes_cap": float(takes_cap),
+        "learner_rule": learner_rule,
         "searched_games_workers": int(searched_games_workers),
         "searched_games_envs": int(searched_games_envs),
         "searched_value_coef": float(searched_value_coef),
@@ -3404,6 +3407,23 @@ def train_pipeline(
         device=dev,
     )
     trainer.restart_pool = restart_pool
+    if learner_rule:
+        # P58 (owner, 2026-11-29): a rule imposed on the learner as a restriction of its mask (tools/lib/learner_rules.py).
+        # Nothing may force the learner's moves around it: a forced move outside the restricted mask would be stored
+        # with a log-prob the restricted policy never gives.
+        _lr = [n for n, on in (("--force-applicable-events", bool(force_applicable_events)),
+                               ("--seed-scenarios", bool(seed_scenarios)),
+                               ("--active-search-spec", bool(active_search_spec))) if on]
+        if _lr:
+            raise ValueError(f"--learner-rule {learner_rule} does not combine with {', '.join(_lr)}: they force the "
+                             f"learner's moves around the restricted mask")
+        trainer.learner_rule = RuleTracker(int(num_envs), str(learner_rule))
+        print(f"[learner rule] {learner_rule}: at the learner's Ops influence placements of its own action round, a "
+              f"battleground it held at the start of the opponent's last action round, now contested and back within "
+              f"the points left (<= 3), is where the points go (the cheapest; the policy chooses among equals)"
+              + ("; and Ops for influence / a card whose Ops cover it, at its play-mode and card choices"
+                 if learner_rule == "repair_strong" else "")
+              + " -- a mask restriction on every row the learner decides", flush=True)
     if active_search_spec:
         # P36's gated active search: the search CE weight is its own, so no queued searcher may be on.
         if search_ce_coef > 0.0 or search_value_beta > 0.0 or search_rollout_horizon > 0:
@@ -4218,7 +4238,7 @@ def train_pipeline(
             if (_ok.startswith("opp_") or _ok.startswith("prior_") or _ok.startswith("restart/")
                     or _ok.startswith("afterstate") or _ok.startswith("setup_random")
                     or _ok.startswith("region/") or _ok.startswith("takes/")
-                    or _ok.startswith("side_rewards/")) \
+                    or _ok.startswith("side_rewards/") or _ok.startswith("rule/")) \
                     and isinstance(_ov, (int, float)):
                 step_metrics[_ok] = float(_ov)
         # Per-seat learning signal, by name pattern for the same reason: the buffer computed

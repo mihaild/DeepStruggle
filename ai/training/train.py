@@ -17,6 +17,7 @@ from ai.training.policy_fit import PolicyFitConfig, run_policy_fit
 from ai.training.q_fit import QFitConfig, run_q_fit
 from ai.training.value_fit import ValueFitConfig, parse_arch, run_value_fit
 from tools.lib.data_root import data_path
+from tools.lib.learner_rules import RULES
 from tools.lib.openings import FORCED_OPENINGS_US, FORCED_OPENINGS_USSR
 from tools.lib.player_agent import load_agent
 from tools.lib.batch_tournament import BatchMatchRunner
@@ -1336,6 +1337,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--takes-loss-weight", type=float, default=0.2,
                         help="--target-takes: a lost game pays -1 + this x x, a draw this x x (the worst win must still pay more than the best loss).")
     parser.add_argument("--takes-cap", type=float, default=2.0)
+    parser.add_argument("--learner-rule", default=None, choices=list(RULES),
+                        help="P58 (owner, 2026-11-29; tools/lib/learner_rules.py): a rule imposed on every row the learner decides, as a restriction of its legal mask (the sampled move, the stored log-prob and mask and the update all see the restricted distribution). repair: at an Ops influence placement of its own action round, if a battleground it controlled at the start of the opponent's last action round is now contested and the points left (<= 3) can control it again, only those battlegrounds of the lowest cost are legal. repair_strong: also Ops for influence at its play-mode choice when the card's Ops cover such a repair, and only cards whose Ops cover the cheapest one at its action round's card choice. Off by default (bit-identical).")
     parser.add_argument("--setup-random-frac", type=float, default=0.0,
                         help="P49b arm S (owner, 2026-11-18): the share of games, drawn per game, whose LEARNER-seat setup placements are a uniform legal choice made by the environment (learner 0 on those rows: no policy gradient, the critic trained on the rest of the game). The opponent sets up itself. Unlike --setup-explore-frac, which forces both sides and trains on the forced placements. 0 = off.")
     parser.add_argument("--afterstate-frac", type=float, default=0.25,
@@ -1660,6 +1663,7 @@ def main():
             takes_win_bonus=args.takes_win_bonus,
             takes_loss_weight=args.takes_loss_weight,
             takes_cap=args.takes_cap,
+            learner_rule=args.learner_rule,
             searched_games_workers=args.searched_games_workers,
             searched_games_envs=args.searched_games_envs,
             searched_value_coef=args.searched_value_coef,

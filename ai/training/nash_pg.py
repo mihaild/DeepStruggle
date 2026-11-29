@@ -42,6 +42,7 @@ from ai.training.afterstate_critic import (last_moment_values, last_moment_vp_va
 from ai.training.restart_pool import critic_judge
 from ai.rewards.region_reward import RegionTargetedReward
 from ai.rewards.take_reward import TakeTargetedReward
+from tools.lib.learner_rules import RuleTracker
 from tools.lib.openings import FORCED_OPENINGS_US, FORCED_OPENINGS_USSR, NODE_OFFSET as _NODE, OPENINGS
 
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
@@ -1017,6 +1018,9 @@ class BaseNashPGTrainer:
         # Step with the event legal and applicable, play the event with probability
         # force_event_frac, trained as the policy's own (show_and_decide.ApplicableEventForcer).
         self.event_forcer: Optional[ApplicableEventForcer] = None
+        #: P58 (--learner-rule): a rule imposed on the learner's rows as a restriction of their mask
+        #: (tools/lib/learner_rules.py), set by the pipeline after construction; None = off, nothing changes.
+        self.learner_rule: Optional[RuleTracker] = None
         if force_event_credit not in ("own", "environment"):
             raise ValueError("--force-event-credit must be own or environment")
         #: "own": the forced event is the learner's play (learner 1, log pi); "environment": as P31 1b,
@@ -2298,9 +2302,6 @@ class BaseNashPGTrainer:
             # *post*-step observation and mask against the pre-step action. It hid during setup,
             # where consecutive masks are identical, and only showed on the step where the side
             # to move changed.
-            obs_t = torch.from_numpy(self._obs_np).to(self.device, torch.float32, copy=True)
-            masks_t = torch.from_numpy(self._masks_np).to(self.device, copy=True)
-
             # Who is to move in each environment, needed before acting so the batch can be
             # split between the learner and a frozen opponent.
             _dp = np.asarray(self.env.runner.get_decision_players(), dtype=np.int8)
@@ -2310,6 +2311,14 @@ class BaseNashPGTrainer:
                 learner_np = np.ones(self.num_envs, dtype=bool)
             if self.searched_opp is not None:
                 learner_np = self.searched_opp.learner_acts(_dp, learner_np)
+            if self.learner_rule is not None:
+                # P58: the rule restricts the mask of the learner's rows before anything reads it, so the sampled
+                # move, the stored log-prob, the stored mask and the update all see the restricted distribution.
+                self._masks_np, _ = self.learner_rule.restrict(self._obs_np, self._masks_np, _dp,
+                                                               np.asarray(learner_np, dtype=bool),
+                                                               self.env.runner.get_state)
+            obs_t = torch.from_numpy(self._obs_np).to(self.device, torch.float32, copy=True)
+            masks_t = torch.from_numpy(self._masks_np).to(self.device, copy=True)
             learner_t = torch.from_numpy(learner_np).to(self.device)
             _hold: Optional[np.ndarray] = None
 
@@ -2594,6 +2603,8 @@ class BaseNashPGTrainer:
                         torch.from_numpy(np.array(np.asarray(_pus)[_pe, :_w])).to(self.device),
                         torch.from_numpy(np.array(np.asarray(_pussr)[_pe, :_w])).to(self.device)))
 
+            if self.learner_rule is not None:
+                self.learner_rule.reset(np.flatnonzero(self._dones_np > 0.5))
             if self.setup_explore_frac > 0.0:
                 self._ep_decisions += 1
                 self._ep_decisions[self._dones_np > 0.5] = 0
@@ -3257,6 +3268,14 @@ class BaseNashPGTrainer:
             combined["floor_draw_frac"] = _fs[1] / max(_fs[0], 1.0)
         if self.mode_cf is not None:
             combined.update(self._cf_stats)
+        if self.learner_rule is not None:
+            # P58: the learner's rows the rule restricted this iteration, per game finished in it (any game).
+            _rc = self.learner_rule.take_counts()
+            _lg = max(1, len(rollout_metrics.get("opponent_episodes", [])) + len(rollout_metrics.get("completed_episodes", [])))
+            combined["rule/rows_per_game"] = _rc["rows"] / _lg
+            combined["rule/reduced_per_game"] = _rc["reduced"] / _lg
+            for _k in ("point", "mode", "card"):
+                combined[f"rule/{_k}_rows"] = float(_rc[_k])
         if self.event_forcer is not None:
             for _name in self.event_forcer.forced:
                 combined[f"force_applicable_{_name}"] = float(self.event_forcer.applicable[_name])

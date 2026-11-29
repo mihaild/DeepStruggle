@@ -27,6 +27,7 @@ from bindings.ts_env import (CANONICAL_LEARNED, check_obs_width, give_state_prio
                              model_obs_features, observe)
 from tools.lib.action_view import checkpoint_macro_influence, checkpoint_merged_influence
 from tools.lib.checkpoint_id import checkpoint_label
+from tools.lib.learner_rules import RULES
 from tools.lib.openings import OPENINGS
 from tools.lib.player_spec import Gumbel, Search
 from tools.lib.side_nets import refuse_side_only
@@ -624,6 +625,29 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
         agent = load_agent(rest, device=device)
         setattr(agent, "script", script_name)
         setattr(agent, "name", f"{agent.name}+{script_name}")
+        return agent
+    if s.lower().startswith("rule:"):
+        # rule:<name>:<rest-of-spec> -- P58: the agent plays under a rule imposed as a restriction of its legal mask
+        # (tools/lib/learner_rules.py: repair, repair_strong); read by the batch runner with
+        # getattr(agent, "learner_rule", None). The counts land in `rule_stats` and are printed at exit.
+        _, rule_name, rest = s.split(":", 2)
+        if rule_name not in RULES:
+            raise ValueError(f"rule:{rule_name}: unknown rule; one of {RULES}")
+        agent = load_agent(rest, device=device)
+        if not isinstance(agent, (NeuralAgent, BatchActor)):
+            # The restriction reaches an agent through the mask it chooses from; a bot or a searcher reads the state.
+            raise ValueError(f"rule:{rule_name}: needs a network that chooses from the legal mask, not {rest!r}")
+        setattr(agent, "learner_rule", rule_name)
+        rstats: Dict[str, float] = {}
+        setattr(agent, "rule_stats", rstats)
+        rname = f"{agent.name}+{rule_name}"
+        setattr(agent, "name", rname)
+        atexit.register(lambda: print(
+            f"[rule] {rname}: {int(rstats.get('rows', 0))} decisions restricted ({int(rstats.get('reduced', 0))} with "
+            f"fewer choices; point {int(rstats.get('point', 0))}, mode {int(rstats.get('mode', 0))}, card "
+            f"{int(rstats.get('card', 0))}); the greedy move outside the restricted set in "
+            f"{int(rstats.get('greedy_changed', 0))}, mean T=1 mass outside "
+            f"{rstats.get('mass_outside', 0.0) / max(1.0, rstats.get('rows', 0)):.3f}", flush=True))
         return agent
     if s.lower().startswith("priced:"):
         # priced:<worlds>:<z>:<rest-of-spec> -- a network whose greedy move is replaced, at every small

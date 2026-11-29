@@ -17,6 +17,7 @@ from tools.lib.game_step import IllegalActionError
 from tools.lib.leaderboard import _Binomial, _newton
 from tools.lib.openings import ScriptedSetupOverride
 from tools.lib.scripted_rules import SCRIPTS
+from tools.lib.learner_rules import RuleTracker
 from bindings.ts_env import CANONICAL_LEARNED, agent_view, give_run_priorities, refuse_learned_order
 from tools.lib.player_agent import BatchActor, BatchSelector, NeuralAgent, PlayerAgent, resolve_device
 from ai.game_length import ply as game_ply
@@ -270,6 +271,46 @@ def _choose_actions(
         apply_script(str(script), indices, masks, runner, actions)
     if getattr(agent, "pricing", None) is not None:
         apply_pricing(agent, indices, runner, actions, dev)
+
+
+def rule_trackers(agents: Sequence[Any], num_envs: int) -> List[Optional[RuleTracker]]:
+    """Per agent, a tracker of the rule it plays under (`rule:<name>:` agents, tools/lib/learner_rules.py), or None."""
+    out: List[Optional[RuleTracker]] = []
+    for ag in agents:
+        rule = getattr(ag, "learner_rule", None)
+        out.append(RuleTracker(num_envs, str(rule)) if rule else None)
+    return out
+
+
+def apply_rules(jobs: Sequence[Tuple[Any, Optional[RuleTracker], npt.NDArray[np.bool_]]], obs: npt.NDArray[Any],
+                masks: npt.NDArray[Any], d_players: npt.NDArray[Any], active: npt.NDArray[np.bool_],
+                runner: "ts.VectorizedBatchRunner", dev: torch.device) -> npt.NDArray[Any]:
+    """P58: each (agent, tracker, rows) -- the rows (bool per env) the agent decides this step -- with the agent's
+    rule restricting those rows' masks. Every tracker sees every step (its play tracking needs each env's every
+    decision). Returns the masks to choose from (the same array when no row is restricted). The agent's
+    `rule_stats` counts the restricted rows and, for a network, how often its greedy move under the full mask fell
+    outside the restricted set and the probability mass (T=1) it put outside it."""
+    out = masks
+    for agent, tracker, rows in jobs:
+        if tracker is None:
+            continue
+        new, fired = tracker.restrict(obs, out, d_players, rows, runner.get_state, active)
+        if fired.size:
+            stats = getattr(agent, "rule_stats")
+            for k, v in tracker.take_counts().items():
+                stats[k] = stats.get(k, 0) + v
+            if isinstance(agent, NeuralAgent):
+                sel = torch.from_numpy(np.asarray(obs)[fired][:, :agent.obs_size]).float().to(dev)
+                full = torch.from_numpy(np.asarray(out)[fired]).to(dev)
+                keep = torch.from_numpy(np.asarray(new)[fired]).to(dev).bool()
+                with torch.no_grad():
+                    logits, _, _ = agent.model(sel, full)
+                p = torch.softmax(logits.float(), dim=-1)
+                stats["greedy_changed"] = stats.get("greedy_changed", 0) + int(
+                    (~keep.gather(1, logits.argmax(dim=-1, keepdim=True))).sum().item())
+                stats["mass_outside"] = stats.get("mass_outside", 0.0) + float((p * (~keep)).sum().item())
+        out = new
+    return out
 
 
 #: Threads that run searchers' decisions side by side (_choose_all). Created on first use.
@@ -765,6 +806,7 @@ class BatchMatchRunner:
                                         [int(x) for x in np.where(a_ussr, fa, fb)])
             active = np.ones(cur_games, dtype=bool)
             steps = 0
+            trackers = rule_trackers([agent_a, agent_b], cur_games)
             observers = _observers([agent_a, agent_b])
             _refuse_foreign_views([(agent_a, agent_b)])
             for ob in observers:
@@ -860,6 +902,9 @@ class BatchMatchRunner:
                     step_jobs.append((agent_a, np.where(is_a_turn)[0], temp_a, greedy_a))
                 if np.any(is_b_turn):
                     step_jobs.append((agent_b, np.where(is_b_turn)[0], temp_b, greedy_b))
+                if trackers[0] is not None or trackers[1] is not None:
+                    masks = apply_rules([(agent_a, trackers[0], is_a_turn), (agent_b, trackers[1], is_b_turn)],
+                                        obs, masks, d_players, active, runner, dev)
                 _choose_all(step_jobs, obs, masks, d_players, runner, dev, actions)
 
                 if setup_override is not None:
@@ -1029,6 +1074,7 @@ class BatchMatchRunner:
             ob.new_games(auto_advance)
         openings = [getattr(ag, "forced_opening", None) for ag in agents]
         setup_override = ScriptedSetupOverride(n) if any(openings) else None
+        trackers = rule_trackers(agents, n)
         active = np.ones(n, dtype=bool)
         utils = np.zeros(n, dtype=np.float32)
         vps = np.zeros(n, dtype=np.int32)
@@ -1066,6 +1112,9 @@ class BatchMatchRunner:
 
             actor = np.where(d_players == -1, ussr_agent, us_agent)
             actions = np.zeros(n, dtype=np.int32)
+            if any(t is not None for t in trackers):
+                masks = apply_rules([(ag, trackers[x], active & (actor == x)) for x, ag in enumerate(agents)],
+                                    obs, masks, d_players, active, runner, dev)
             # Neural agents: the step's observations go to the device ONCE and are split there;
             # every agent's actions land in one device tensor, read back with one sync per step.
             # (Row-by-row CPU gathers and a copy + sync per agent were most of the loop's time.)
