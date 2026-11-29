@@ -4179,6 +4179,64 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R198": {
+   "description": "",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R198_20261129_104603",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "learner_rule": "repair",
+    "opponent_frac": 1.0,
+    "opponent_checkpoints": [
+     "<parent snapshot at the branch point>"
+    ],
+    "opponent_lock_side": "us",
+    "adv_norm_learner_only": true,
+    "opponent_temperature": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "update_learner_rows_only": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
+  },
+  "R199": {
+   "description": "",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199_20261129_104700",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "learner_rule": "repair",
+    "opponent_frac": 1.0,
+    "opponent_checkpoints": [
+     "<parent snapshot at the branch point>"
+    ],
+    "opponent_lock_side": "ussr",
+    "adv_norm_learner_only": true,
+    "opponent_temperature": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "update_learner_rows_only": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -4593,7 +4651,9 @@
   "E8.1-A8-R132-S45@12610M+E9-R196_20261129_023548": "E8.1-A8-R132-S45@12610M+E9-R196",
   "E8-A8-R102-S44@4000M+E9-R197_20261129_041752": "E8-A8-R102-S44@4000M+E9-R197",
   "E8-A8-R102-S44@4000M+E9-R196_20261129_060413": "E8-A8-R102-S44@4000M+E9-R196",
-  "E8.1-A8-R132-S45@3980M+E9-R197_20261129_074210": "E8.1-A8-R132-S45@3980M+E9-R197"
+  "E8.1-A8-R132-S45@3980M+E9-R197_20261129_074210": "E8.1-A8-R132-S45@3980M+E9-R197",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R198_20261129_104603": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R198",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199_20261129_104700": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
