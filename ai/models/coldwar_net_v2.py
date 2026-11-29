@@ -1057,6 +1057,10 @@ def check_checkpoint_layout(state_dict: dict) -> None:
     and v2.2 all predate the starred-card fix, so they were trained against a different game and
     are not comparable to anything measured now.
     """
+    # P59: a network reading the LAST_PLAY block (obs_features bit 14, ai.models.ladder_net.LAST_PLAY_BIT) reads each
+    # country's row 28 slots wide, the block's two per-country floats after the base's 26, and 8 more globals.
+    last_play = "obs_features" in state_dict and bool(int(state_dict["obs_features"]) & (1 << 14))
+    row = ColdWarNetV2.BOARD_FEATURES + (2 if last_play else 0)
     # An MLP-trunk checkpoint has no per-card block to read the layout off. It has something
     # better: the first dense layer takes the whole observation, so its input width *is* the
     # layout, with nothing to infer.
@@ -1095,7 +1099,7 @@ def check_checkpoint_layout(state_dict: dict) -> None:
         return
     if "tok_main.heads_buf" in state_dict:                   # P41 J5: tokens as the main path, no grouped projections
         widths = tuple(int(state_dict[f"tok_{k}_in.weight"].shape[1]) for k in ("country", "card", "global"))
-        layout = (ColdWarNetV2.BOARD_FEATURES, ColdWarNetV2.CARD_FEATURES, ColdWarNetV2.GLOBAL_SIZE)
+        layout = (row, ColdWarNetV2.CARD_FEATURES, ColdWarNetV2.GLOBAL_SIZE + (8 if last_play else 0))
         if widths != layout:
             raise ValueError(f"this token checkpoint reads {widths} floats per country, card and global block; "
                              f"layout v2.3 is {layout}.")
@@ -1104,7 +1108,7 @@ def check_checkpoint_layout(state_dict: dict) -> None:
     lad_c = state_dict.get("lad_card.0.weight")
     if lad_b is not None and lad_c is not None:              # input_mode="grouped"
         width = int(lad_b.shape[1]) + int(lad_c.shape[1])
-        full = ColdWarNetV2.BOARD_SIZE + ColdWarNetV2.CARD_SIZE
+        full = 84 * row + ColdWarNetV2.CARD_SIZE
         narrowed = full - int(static_input_mask().sum())
         if width not in (full, narrowed):
             raise ValueError(

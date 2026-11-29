@@ -25,6 +25,7 @@ from ai.training.generic_trainer import (OBS_FEATURE_BITS, add_feature_bits, add
 from ai.training.nash_pg import NashPGTrainer
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
 from tests.training.test_side_split import CFG
+from tools.export_onnx import export
 from tools.lib.side_nets import combine, extract
 
 E9 = int(ts.OBS_FEATURE_HEADLINE_REVEAL) | int(ts.OBS_FEATURE_OPP_EVENT_GATED)
@@ -323,3 +324,12 @@ def test_last_play_is_refused_where_its_columns_have_no_place() -> None:
     with pytest.raises(ValueError, match="region attention"):
         torch.manual_seed(0)
         add_feature_bits(create_ladder_net("cpu", **{**CFG, "side_nets": True, "obs_features": A40}), LP)
+
+
+def test_a_last_play_network_exports_for_the_page(tmp_path: Any) -> None:
+    """The browser workbench's file of an A42-shaped network: export() checks it against torch on real positions, the
+    regrouped rows and global group included."""
+    net = _live(_a40(A40 | LP, head_static=False)).eval()
+    torch.save(net.state_dict(), str(tmp_path / "net.pt"))
+    meta = export(str(tmp_path / "net.pt"), str(tmp_path / "net.onnx"), positions=16)
+    assert int(meta["ts.obs_features"]) == A40 | LP and int(meta["ts.obs_size"]) == ts.OBS_SIZE + 176
