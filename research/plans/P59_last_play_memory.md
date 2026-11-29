@@ -4,6 +4,17 @@
 the opponent's last card play did, country by country; and, as a second arm that changes no observation, the two
 training-only heads about the opponent that P41 queued and never ran.
 
+> **Built as specified, nothing run (2026-11-29, the running session; branch `p59-last-play`, to be merged after
+> P58's reads).** `A42` = A40 + `last_play` (bit 14, 176 floats, opt-in); `--resume-add-features last_play` widens
+> with zero columns (the same function to ~1e-6). `GameState` 1,664 -> 2,496 bytes (1,600 under the limit): the
+> two records in int16, never clipped, and a board snapshot at the card choice -- more storage than the ~350 bytes
+> estimated here, no change of shape. Games identical (the E9 behaviour digest unchanged); observations without
+> the bit unchanged float for float. Cost, measured on the CPU only while the GPU was busy: rollout forward x1.13,
+> update x1.08, +88K parameters (+3%), the batch runner 1-5% slower. The converter fills the record (checked
+> against the next board; the whole-corpus test passes). The heads: `--aux-opp-card`, `--aux-opp-hand`, per side,
+> learner rows. Edge cases as built: a headline cancelled by Defectors is a play that changed nothing; a trap
+> discard records no use; a Cuban Missile Crisis payoff at the head of a round is outside the play.
+
 ## Why
 
 * Every system the project measures itself against gives its policy the game so far or a model of the opponent
