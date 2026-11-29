@@ -109,6 +109,9 @@ are cited from elsewhere; keep them.
     a position not driven through its plays), `open_play_owner` names the play in progress. The save
     (`to_save_json`) carries `last_play` / `open_play` once there is a play, and a save without them loads with none;
     `to_dict()` carries `last_play.US/USSR` (card_id, use, turn, `changes` as `[country, own, other]`).
+    `VectorizedBatchRunner.get_opponent_targets_into(choices, hands)` writes, per env, whether its decision opens a
+    card play (`last_play::opens_card_play`) and the cards its decider's opponent holds -- P59's opponent heads' targets
+    (`ai/training/opponent_heads.py`), the true hand a training target only.
   - **For pages that mirror a game played elsewhere** (Twilight Struggle /ai, the analysis board): the wasm
     build also exports `ts_step_dice` (a click with both dice of an opposed roll forced), `ts_first_headline_json`
     (a copy of the game stopped between the two headlines), `ts_card_location` / `ts_set_card_location` and
