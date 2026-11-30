@@ -349,7 +349,10 @@ rule bits a person plays and no network does (no training name): no Event offere
 country the change of its Influence and of the decider's / 4 (LadderNet joins them to each country's row), how the card
 was used, its Ops, whose Event, whether this turn; the engine keeps each side's record in the state (`engine/AGENTS.md`
 §25, no rule reads it: games and the digest unchanged), `--resume-add-features last_play` branches a trained state into
-it with zero new input columns, and A42 is A40 reading it. A seat plays the rule bits of the feature set it is observed in, a
+it with zero new input columns, and A42 is A40 reading it. `OWN_KNOWN` (bit 15, `own_known`, no width, owner
+2026-11-30, P60 form A; opt-in, not a default) sets card slot 2 (KNOWN_OPPONENT_HAND) also on my own cards whose holder is
+public (a hand card the opponent knows, the China card I hold, my revealed headline), so such a row carries MY_HAND and
+KNOWN_OPPONENT_HAND together (`engine/AGENTS.md` §26). A seat plays the rule bits of the feature set it is observed in, a
 search both sides of its tree under its own network's, and a person in the web page every rule bit; an
 unseated side plays the rule from before every bit, so the unseated engine is E8's.
 Three observation bits of no width fix the base view (owner, 2026-11-26): `UNCAPPED_DEFICIT` (bit 11,
