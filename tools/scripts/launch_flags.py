@@ -190,6 +190,8 @@ _BEFORE_RECORDED = {
     "side_independent_update": lambda meta: False,
     # 2026-11-30: every run before --win-value-loss fitted the win head by its squared error
     "win_value_loss": lambda meta: "mse",
+    # 2026-11-30: every run before --adv-filter-scope took the advantage filter's threshold over both seats' rows
+    "adv_filter_scope": lambda meta: "pooled",
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,

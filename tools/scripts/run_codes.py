@@ -127,6 +127,7 @@ _GATED: Tuple[Tuple[str, Any, Tuple[str, ...]], ...] = (
     ("ladder_logit_cap", 0.0, ("ladder_logit_cap_grad", "ladder_logit_cap_leak",
                                      "ladder_logit_cap_leak_up")),
     ("logit_gap_coef", 0.0, ("logit_gap",)),
+    ("adv_filter_quantile", 0.0, ("adv_filter_scope",)),
 )
 #: A second switch that keeps a gate open: the searcher also runs for its values alone (P32 T2).
 _GATE_ALSO: Dict[str, Tuple[str, Any]] = {"search_ce_coef": ("search_value_beta", 0.0)}

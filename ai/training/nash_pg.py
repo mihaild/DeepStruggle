@@ -621,6 +621,7 @@ class BaseNashPGTrainer:
         side_independent_update: bool = False,  # 2026-11-26: A39's two networks updated as two independent models
         critic_prior: bool = False,  # P46b: the win head shifted by the pool's prior for the game's opponent
         win_value_loss: str = "mse",  # 2026-11-30: 'bce' fits the win head by cross-entropy on sigmoid(2x)
+        adv_filter_scope: str = "pooled",  # 2026-11-30: --adv-filter-quantile's threshold over both seats or per seat
         critic_prior_gain: str = "fixed",  # P46: 'fixed' (the turn line) or 'learned' (a critic-only gain g(s))
         critic_prior_gain_init: str = "line",  # P46: a learned gain starts at the turn line or at zero
         setup_block_lambda: bool = False,
@@ -1424,6 +1425,13 @@ class BaseNashPGTrainer:
         self.win_bce = self.win_value_loss == "bce"
         if self.win_bce:
             check_win_head_logits(self.active_net)
+        #: --adv-filter-scope (2026-11-30): over which rows --adv-filter-quantile's threshold is taken. "pooled" (every
+        #: run before, bit for bit): the learner's kept rows of both seats together; "side": each seat's own (b_players
+        #: 1 / -1), so one seat's |A| scale never sets the other's cut. Under --side-independent-update the threshold is
+        #: each side's own whatever this says (that update's rule since 2026-11-26). Nothing while the quantile is 0.
+        if adv_filter_scope not in ADV_FILTER_SCOPES:
+            raise ValueError(f"--adv-filter-scope must be one of {ADV_FILTER_SCOPES}, got {adv_filter_scope!r}")
+        self.adv_filter_scope = str(adv_filter_scope)
         #: Under side_independent_update: (the US network's parameters, the USSR network's), for per-side clipping.
         self._side_params: Optional[Tuple[List[nn.Parameter], List[nn.Parameter]]] = None
         if self.side_independent_update:
@@ -3421,6 +3429,8 @@ def prior_apply(v_win: torch.Tensor, shift: torch.Tensor, active: Optional[torch
 #: --win-value-loss (2026-11-30): how the win head is fitted to its targets -- the squared error of tanh(x) ("mse", every
 #: run before), or the cross-entropy of p(win) = sigmoid(2x) ("bce").
 WIN_VALUE_LOSSES: Tuple[str, ...] = ("mse", "bce")
+#: --adv-filter-scope: the advantage filter's threshold over both seats' learner rows, or each seat's own.
+ADV_FILTER_SCOPES: Tuple[str, ...] = ("pooled", "side")
 
 
 def prior_apply_logit(z: torch.Tensor, shift: torch.Tensor, active: Optional[torch.Tensor] = None) -> torch.Tensor:
@@ -3776,6 +3786,13 @@ class NashPGTrainer(BaseNashPGTrainer):
         seat_clip_t = {1: _z(), -1: _z()}
         seat_klref_t = {1: _z(), -1: _z()}
         seat_ent_t = {1: _z(), -1: _z()}
+        # --adv-filter-quantile: per seat, the sums over minibatches of the share of its eligible learner rows the filter
+        # kept and of the kept rows' mean |A|, and the minibatches with any eligible row of that seat.
+        _filt_on = self.adv_filter_quantile > 0.0
+        filt_frac_t = {1: _z(), -1: _z()}
+        filt_abs_t = {1: _z(), -1: _z()}
+        filt_n_t = {1: _z(), -1: _z()}
+        filt_abs_n_t = {1: _z(), -1: _z()}
 
         # pi_ref's log-probabilities over the whole buffer, once. pi_ref is frozen for the whole
         # update (it is refreshed after train_step, in train_iteration) and always in eval mode,
@@ -3996,11 +4013,16 @@ class NashPGTrainer(BaseNashPGTrainer):
                     # Setup placements take their credit from the game result instead
                     # (_setup_mc_update); the lambda-return reaching them is the critic's.
                     keep = keep & (b_obs[:, setup_phase_slot()] >= (0.5 / 6.0))
-                if self.adv_filter_quantile > 0.0 and surrogate.numel() > 1 and _sides is not None:
-                    # Each side's threshold from its own kept rows only.
+                _keep_pre = keep
+                if self.adv_filter_quantile > 0.0 and surrogate.numel() > 1 and (
+                        _sides is not None or self.adv_filter_scope == "side"):
+                    # Each side's threshold from its own kept rows only: the rows its network reads under
+                    # --side-independent-update (which _check_side_rows holds to the acting seat), else the acting seat.
+                    _seat_rows = ([_f > 0.5 for _f in _sides] if _sides is not None
+                                  else [b_players == 1, b_players == -1])
                     _kept = torch.zeros_like(keep)
-                    for _f in _sides:
-                        _ks = keep & (_f > 0.5)
+                    for _sr in _seat_rows:
+                        _ks = keep & _sr
                         own_adv = b_adv.abs()[_ks]
                         if own_adv.numel() > 1:
                             thresh = torch.quantile(own_adv.float(), self.adv_filter_quantile)
@@ -4020,6 +4042,18 @@ class NashPGTrainer(BaseNashPGTrainer):
                         # exactly these states, and the filter would drop the ones whose
                         # outcome-advantage is small -- which late in a run is most of them.
                         keep = keep & ((b_adv.abs() >= thresh) | (b_has_search > 0.5))
+                if _filt_on:
+                    with torch.no_grad():
+                        _absa = b_adv.detach().abs().double()
+                        for _code in (1, -1):
+                            _in = _keep_pre & (b_players == _code)
+                            _n_in = _in.double().sum()
+                            _kp = (keep & (b_players == _code)).double()
+                            _n_kp = _kp.sum()
+                            filt_frac_t[_code] += _n_kp / _n_in.clamp(min=1.0)
+                            filt_n_t[_code] += (_n_in > 0).double()
+                            filt_abs_t[_code] += (_absa * _kp).sum() / _n_kp.clamp(min=1.0)
+                            filt_abs_n_t[_code] += (_n_kp > 0).double()
                 # Mean over the kept samples as sum / count, which needs no host round trip; with
                 # nothing kept it is 0, as before.
                 _keep_f = keep.to(surrogate.dtype)
@@ -4400,6 +4434,17 @@ class NashPGTrainer(BaseNashPGTrainer):
             lse_sum_t, lse_absmax_t, z_loss_t]).tolist()
         kl_term_accum = float(self.eta) * kl_accum
         seat_out: Dict[str, float] = {}
+        filt_out: Dict[str, float] = {}
+        if _filt_on:
+            _fv = torch.stack([t for _c in (1, -1) for t in (filt_frac_t[_c], filt_n_t[_c], filt_abs_t[_c],
+                                                              filt_abs_n_t[_c])]).tolist()
+            for _k, _tag in enumerate(("us", "ussr")):
+                _fs, _fn, _as_sum, _as_n = _fv[4 * _k:4 * _k + 4]
+                # Means over the minibatches holding any of the seat's learner rows (any kept row, for |A|).
+                if _fn > 0:
+                    filt_out[f"adv_filter_kept_frac_{_tag}"] = _fs / _fn
+                if _as_n > 0:
+                    filt_out[f"adv_filter_kept_absadv_{_tag}"] = _as_sum / _as_n
         if _seat_diag:
             _vals = torch.stack([t for _c in (1, -1) for t in (seat_rows_t[_c], seat_clip_t[_c], seat_klref_t[_c],
                                                                 seat_ent_t[_c])]).tolist()
@@ -4506,6 +4551,8 @@ class NashPGTrainer(BaseNashPGTrainer):
             "logratio_max": logratio_max_accum if num_updates else 0.0,
             "old_logprob_min": old_lp_min_accum if num_updates else 0.0,
             "ratio_negadv_max": ratio_negadv_max_accum,
+            # --adv-filter-quantile > 0: each seat's share of its learner rows the filter kept, and their mean |A|.
+            **filt_out,
         }
         if _seat_diag:
             out.update(seat_out)

@@ -113,6 +113,10 @@ TB_TAGS: Dict[str, str] = {
     # With an opponent only: the learner's own rows in each seat (nash_pg.train_step, RolloutBuffer.diagnostics).
     "clip_frac_us": "internal/clip_frac_us",
     "clip_frac_ussr": "internal/clip_frac_ussr",
+    "adv_filter_kept_frac_us": "internal/adv_filter_kept_frac_us",
+    "adv_filter_kept_frac_ussr": "internal/adv_filter_kept_frac_ussr",
+    "adv_filter_kept_absadv_us": "internal/adv_filter_kept_absadv_us",
+    "adv_filter_kept_absadv_ussr": "internal/adv_filter_kept_absadv_ussr",
     "kl_div_us": "internal/kl_div_us",
     "kl_div_ussr": "internal/kl_div_ussr",
     "explained_variance_us": "internal/explained_variance_us",
@@ -2413,6 +2417,7 @@ def train_pipeline(
     update_learner_rows_only: bool = False,
     side_independent_update: Optional[bool] = None,
     win_value_loss: str = "mse",
+    adv_filter_scope: str = "pooled",
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2956,6 +2961,8 @@ def train_pipeline(
         **({"side_independent_update": True} if side_independent_update else {}),
         # 2026-11-30: the win head's loss ("mse" every run before; "bce" its cross-entropy on sigmoid(2x)).
         "win_value_loss": str(win_value_loss),
+        # 2026-11-30: --adv-filter-quantile's threshold over both seats ("pooled", every run before) or each seat's own.
+        "adv_filter_scope": str(adv_filter_scope),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3439,6 +3446,7 @@ def train_pipeline(
         update_learner_rows_only=update_learner_rows_only,
         side_independent_update=bool(side_independent_update),
         win_value_loss=win_value_loss,
+        adv_filter_scope=adv_filter_scope,
         critic_prior=critic_prior_window > 0,
         critic_prior_gain=critic_prior_gain,
         critic_prior_gain_init=critic_prior_gain_init,
@@ -4292,6 +4300,9 @@ def train_pipeline(
                     "adv_n_us", "adv_n_ussr", "entropy_us", "entropy_ussr",
                     # with an opponent: the learner's rows in each seat (2026-11-26)
                     "clip_frac_us", "clip_frac_ussr", "kl_div_us", "kl_div_ussr",
+                    # --adv-filter-quantile > 0: each seat's share of learner rows kept, and their mean |A| (2026-11-30)
+                    "adv_filter_kept_frac_us", "adv_filter_kept_frac_ussr",
+                    "adv_filter_kept_absadv_us", "adv_filter_kept_absadv_ussr",
                     "explained_variance_us", "explained_variance_ussr",
                     # each seat's learner rows alone, before and after normalisation (2026-11-26, R175)
                     *(f"adv_learner_{_q}_{_t}" for _q in ("mean", "std", "n", "mean_norm", "std_norm")

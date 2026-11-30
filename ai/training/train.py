@@ -746,6 +746,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "every sample. 0 disables it. Reported at 2.5x wall-clock in\n"
                              "Ataraxos. It changes the effective batch size, so screen it as its\n"
                              "own factor rather than folding it in with --categorical-value.")
+    parser.add_argument("--adv-filter-scope", choices=["pooled", "side"], default="pooled",
+                        help="2026-11-30: over which rows --adv-filter-quantile's threshold is taken. 'pooled' (the "
+                             "default, every run before): the learner's rows of both seats together, so with two side "
+                             "networks one seat can keep 30%% of its rows and the other 70%%. 'side': each seat's own "
+                             "learner rows (acting seat US / USSR), each keeping its rows with |A| >= its own quantile "
+                             "(searched decisions exempt, as pooled). Under --side-independent-update the threshold is "
+                             "each side's own whichever scope is given. Does nothing while the quantile is 0. Logs "
+                             "adv_filter_kept_frac_{us,ussr} and adv_filter_kept_absadv_{us,ussr} whenever the "
+                             "quantile is > 0.")
     # Retired 2026-11-22 (owner): it only changed the DEFCON-risk head's label, trained in no run (--defcon-coef 0). The
     # DEFCON-1 ending stays split by reason (own decision / opponent's provocation) from the engine's own flag.
     parser.add_argument("--window-provoked-defcon", action="store_true", default=False,
@@ -1870,6 +1879,7 @@ def main():
             update_learner_rows_only=args.update_learner_rows_only,
             side_independent_update=args.side_independent_update,
             win_value_loss=args.win_value_loss,
+            adv_filter_scope=args.adv_filter_scope,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),
