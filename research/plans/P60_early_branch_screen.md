@@ -16,9 +16,13 @@ under 2 points against B6's soup from 8,000M to 10,400M and saturated at its rat
 it gained 10 (30.6% to 40.6%); 30% faster is about 3 points over the leg, and the advantage filter's claimed
 2.5x would be unmistakable.
 
-**What is being looked for** is not a better level at 4,000M but a steeper line that stays steeper: a change
-that makes each step or each unit of compute worth more. Early leads have vanished before (the head-norm arm,
-the token transformer), so the read is the lead at two points and its direction, and a winner is run on.
+**What is being looked for is a higher ceiling** (owner, 2026-11-30), and a higher ceiling need not come with a
+steeper early line; whether the two go together is not known. So the early branch is one of two instruments and
+it can only say yes: a change that leads here learns faster, and a change that is level here may still end
+higher. The other instrument is the late branch: at 19,200M the line's level is its recipe's ceiling, so a change
+that raises the ceiling shows there as a branch climbing above its control (the learning-rate cut did, within
+400M). Each change is read on both before it is dropped. Early leads have vanished before (the head-norm arm, the
+token transformer), so the early read is the lead at two points and its direction.
 
 ## The form
 
@@ -28,6 +32,8 @@ the token transformer), so the read is the lead at two points and its direction,
   no side-independent update.
 * **Leg:** 1,600M, to 4,000M. **Control:** T1 itself, which exists (SWAs at 3,200M, 4,000M, 4,800M, 5,600M ...).
 * A new R code each; one arm per GPU slot.
+* **Everything per side** (owner): the two networks share nothing but the games they play against each other, so
+  any filter, threshold or normalisation an arm adds is taken per seat (`--adv-filter-scope side` in E1).
 
 ## The arms
 
@@ -43,7 +49,7 @@ the token transformer), so the read is the lead at two points and its direction,
   it wins, the two are split afterwards.
 * **E3 and E4 after**, and only if the late branches leave the question open: R200 (entropy off at 19,200M) is
   read -- no level shift, the policy sharper; R202 (slow reference) is running.
-* **E5 needs the owner's word** (it costs twice a leg: 3,200M). Two reads: at 4,000M against T1's 4,000M
+* **E5 is approved (owner, 2026-11-30)** and takes the first pair with E1 (it is the longest leg: 3,200M). Two reads: at 4,000M against T1's 4,000M
   (matched games played -- half the updates, each on twice the data) and at 5,600M against T1's 4,000M (matched
   updates -- twice the games). The diagnostic says a minibatch's PPO gradient is mostly noise (its repeating
   part about half of it for the US, about none for the USSR), which predicts a clear lead at matched updates. If
@@ -60,9 +66,26 @@ At 3,200M and at 4,000M, the SWA of the last 80M, greedy:
 3. Training metrics over the leg beside T1's: entropy, per-update KL, clip fraction, explained variance, the
    sampled endings, seat balance; E1 also the share of rows kept; E2 the three critic losses and AUC.
 
-**The bars.** A change counts when it is at 53% or over against T1 at 4,000M **and** its lead at 4,000M is not
-smaller than at 3,200M. A lead that shrinks is recorded as a head start, not a gain. A change that counts is run
-on to 4,800M against T1's 4,800M before it enters any recipe.
+**The bars.** A change leads when it is at 53% or over against T1 at 4,000M **and** its lead at 4,000M is not
+smaller than at 3,200M; a lead that shrinks is recorded as a head start. A change that leads is run on to 4,800M
+against T1's 4,800M. **A change that is level here is not rejected**: it goes to its late branch.
+
+## The late branches (the ceiling)
+
+Branches of R185 at 19,200M against R185's own continuation, read head to head at matched updates; 53% or over is
+a raised ceiling.
+
+| late branch | change | state |
+|:---|:---|:---|
+| R200 | entropy bonus off | read: 51.2% ± 0.8, no change of level in 800M; the sampled policy sharper |
+| R201 | extra critics by share of rows | running |
+| R202 | slow reference | running |
+| L1 | the advantage filter, per side | proposed, after E1's read |
+| L5 | twice the data per update (`--num-envs 1024 --batch-size 32768`), 1,600M (the control's 800M of updates) | proposed; needs the owner's word |
+
+L5 is the direct question about the ceiling and compute: if the line at 20 billion steps is held down by the
+noise of its updates, twice the data per update lifts it as the rate cut did, and four times lifts it again --
+strength bought with hardware. If L5 is level, the ceiling is not a matter of noise.
 
 ## What follows
 
