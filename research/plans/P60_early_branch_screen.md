@@ -100,6 +100,9 @@ and the head norms are 16 and 40 times a fresh network's. So L5 is read with two
   trunk trained -- and compare the loss after a fixed number of steps; beside it the share of units that never
   fire on a rollout and the effective rank of the trunk's output. A late network that fits as fast as the early
   one is plastic, and a level L5 then means what it says.
+  **Run (2026-11-30): plastic.** R185 at 20,000M fits as fast as T1 at 2,400M, about 1% of units dead, no loss
+  of rank; the trunk's weights are 13-60 times a fresh network's and growing
+  ([`../log/E9_plasticity_probe.md`](../log/E9_plasticity_probe.md)). A level L5 reads as the ceiling.
 * **A mid-line twin if L5 is level and the probe says the late network is stiff:** the same change on T1 at
   9,600M, where the line was at its ceiling for lr 3e-4 and is known to have been able to move (the rate cut at
   10,420M is the positive control, and R180's curve the comparison).
