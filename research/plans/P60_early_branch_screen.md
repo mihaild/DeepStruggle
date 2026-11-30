@@ -1,0 +1,76 @@
+# P60: recipe changes screened where the line still climbs (owner, 2026-11-30)
+
+**What this is.** The recipe changes of the checked audit
+([`../log/E9_training_audit_checked.md`](../log/E9_training_audit_checked.md)), each run as a branch of the main
+line at 2,400M, where the line gains about five points per 800M, instead of at 20,000M, where it gains under one.
+Plus one arm of a different kind: the same recipe on twice the data per update, which asks whether more compute
+buys anything at all.
+
+## Why early
+
+A branch of R185 at 19,200M can show a change that moves the level at once (the learning-rate cut did, +4-5
+points in 400M). It cannot show a change in how fast the network learns: R185 gains about 0.7 of a point per
+800M there, so learning 30% faster is 0.2 of a point, and the three unrelated branches read so far landed at
+50.5-51.6% against it. Four of the five changes are of the second kind. 10,000M is no better: the line gained
+under 2 points against B6's soup from 8,000M to 10,400M and saturated at its rate there. From 2,000M to 4,000M
+it gained 10 (30.6% to 40.6%); 30% faster is about 3 points over the leg, and the advantage filter's claimed
+2.5x would be unmistakable.
+
+**What is being looked for** is not a better level at 4,000M but a steeper line that stays steeper: a change
+that makes each step or each unit of compute worth more. Early leads have vanished before (the head-norm arm,
+the token transformer), so the read is the lead at two points and its direction, and a winner is run on.
+
+## The form
+
+* **Parent:** T1, `E9-A39-R169-S45@1600M+R170`, from its 2,400M resume state (a grid point). T1's flags
+  unchanged except the arm's (`launch_flags.py --diff` shows only the named lines): lr 3e-4, entropy bonus 0.01,
+  zero-avoiding term 0.01, `ref_update_freq` 200,000, T1's observation (`headline_reveal`, `opp_event_gated`),
+  no side-independent update.
+* **Leg:** 1,600M, to 4,000M. **Control:** T1 itself, which exists (SWAs at 3,200M, 4,000M, 4,800M, 5,600M ...).
+* A new R code each; one arm per GPU slot.
+
+## The arms
+
+| arm | change | kind |
+|:---|:---|:---|
+| E1 | `--adv-filter-quantile 0.5` (the policy update on the half of rows with the larger advantage; the value loss on all) | learning speed |
+| E2 | the critic side together: `--predeal-value-coef 0.03 --afterstate-value-coef 0.27` (weights by share of rows) and `--win-value-loss bce` | what the trunk learns |
+| E3 | `--entropy-coef 0`, the zero-avoiding term kept at T1's 0.01 | the policy's sharpness |
+| E4 | `--ref-update-freq 5000000` | stability |
+| E5 | **twice the data per update:** `--num-envs 1024 --batch-size 32768`, everything else T1's (the same 64 optimiser steps an iteration, the same rate), run to 5,600M | does compute convert |
+
+* **E1 and E2 first, side by side.** E2 groups two corrections on one side of the network to halve the cost; if
+  it wins, the two are split afterwards.
+* **E3 and E4 after**, and only if the late branches leave the question open: R200 (entropy off at 19,200M) is
+  read -- no level shift, the policy sharper; R202 (slow reference) is running.
+* **E5 needs the owner's word** (it costs twice a leg: 3,200M). Two reads: at 4,000M against T1's 4,000M
+  (matched games played -- half the updates, each on twice the data) and at 5,600M against T1's 4,000M (matched
+  updates -- twice the games). The diagnostic says a minibatch's PPO gradient is mostly noise (its repeating
+  part about half of it for the US, about none for the USSR), which predicts a clear lead at matched updates. If
+  that lead is there, the limit is gradient noise and more hardware turns into strength in proportion; if E5 at
+  matched updates is level with T1, more data per update buys nothing and the limit is in the signal or the
+  network, not in compute.
+
+## The reads
+
+At 3,200M and at 4,000M, the SWA of the last 80M, greedy:
+
+1. Head to head against T1's SWA of the same window, 2,000 deals a side, per seat.
+2. Against B6's soup (the scale the line's curve is drawn on) beside T1's own number.
+3. Training metrics over the leg beside T1's: entropy, per-update KL, clip fraction, explained variance, the
+   sampled endings, seat balance; E1 also the share of rows kept; E2 the three critic losses and AUC.
+
+**The bars.** A change counts when it is at 53% or over against T1 at 4,000M **and** its lead at 4,000M is not
+smaller than at 3,200M. A lead that shrinks is recorded as a head start, not a gain. A change that counts is run
+on to 4,800M against T1's 4,800M before it enters any recipe.
+
+## What follows
+
+The changes that count, together with the entropy bonus off and the `last_play` block if the owner keeps it,
+make the next from-scratch recipe; E5's answer says whether that recipe is worth more hardware.
+
+## What it does not show
+
+The level a change saturates at: the screen measures slope between 2,400M and 4,000M at lr 3e-4. T1's early
+observation and its shared update differ from R185's, so a change that depends on the three observation fixes or
+on the side-independent update is not tested here.
