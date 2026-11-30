@@ -81,11 +81,28 @@ a raised ceiling.
 | R201 | extra critics by share of rows | running |
 | R202 | slow reference | running |
 | L1 | the advantage filter, per side | proposed, after E1's read |
-| L5 | twice the data per update (`--num-envs 1024 --batch-size 32768`), 1,600M (the control's 800M of updates) | proposed; needs the owner's word |
+| L5 | twice the data per update (`--num-envs 1024 --batch-size 32768 --ref-update-freq 400000`), 1,600M (the control's 800M of updates) | **approved (owner, 2026-11-30)** |
 
 L5 is the direct question about the ceiling and compute: if the line at 20 billion steps is held down by the
 noise of its updates, twice the data per update lifts it as the rate cut did, and four times lifts it again --
 strength bought with hardware. If L5 is level, the ceiling is not a matter of noise.
+
+**Can a network at its ceiling still move? (owner's caution.)** A late branch that stays level has two readings:
+the change does not raise the ceiling, or the network at 20 billion steps no longer learns what it is given. What
+is known: the line still moved at 10,400M (the rate cut, +4-5 points in 400M) and R185's exploiters still gain
+3-6 points in 800M from its 20,000M state; but the `last_play` block was worth 0.8 points to a network that met it
+at 19,200M and 2.4 to one that had it for its first 800M (at three times the rate, so not a clean comparison),
+and the head norms are 16 and 40 times a fresh network's. So L5 is read with two supports:
+
+* **A plasticity probe, no training run** (the running session, CPU): from the weights of T1 at 2,400M, T1 at
+  9,600M, R185 at 20,000M and a fresh network, fit the same new supervised target with the same optimiser and
+  step count -- the engine-labelled card-and-board targets of `tools/scripts/card_board_targets.py`, the whole
+  trunk trained -- and compare the loss after a fixed number of steps; beside it the share of units that never
+  fire on a rollout and the effective rank of the trunk's output. A late network that fits as fast as the early
+  one is plastic, and a level L5 then means what it says.
+* **A mid-line twin if L5 is level and the probe says the late network is stiff:** the same change on T1 at
+  9,600M, where the line was at its ceiling for lr 3e-4 and is known to have been able to move (the rate cut at
+  10,420M is the positive control, and R180's curve the comparison).
 
 ## What follows
 
