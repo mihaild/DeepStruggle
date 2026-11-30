@@ -4325,7 +4325,7 @@
    }
   },
   "R201": {
-   "description": "",
+   "description": "R185 with the extra critics weighted by their share of rows (--predeal-value-coef 0.03, --afterstate-value-coef 0.27 in place of 1.0) -- one-change branch from 19,200M (owner, 2026-11-30).",
    "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R201_20261130_110313",
    "flags": {
     "reward_scheme": "terminal",
@@ -4348,7 +4348,7 @@
    }
   },
   "R202": {
-   "description": "",
+   "description": "R185 with a slow reference policy (--ref-update-freq 5,000,000, E3's value, in place of 200,000) -- one-change branch from 19,200M (owner, 2026-11-30).",
    "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R202_20261130_110422",
    "flags": {
     "reward_scheme": "terminal",
