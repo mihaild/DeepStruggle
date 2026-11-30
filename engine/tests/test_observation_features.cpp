@@ -7,6 +7,7 @@
 #include "ts/engine.hpp"
 #include "ts/map_data.hpp"
 #include "ts/observation.hpp"
+#include "ts/space_race.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -272,4 +273,209 @@ TEST(ObservationFeatures, RelativeEffectsAreTheObserversOwn) {
             ASSERT_TRUE(obs(t, ts::Player::USSR, of::RELATIVE_EFFECTS) == want);
         });
     }
+}
+
+// obs_features::OWN_KNOWN (owner, 2026-11-30, P60 form A): the KNOWN_OPPONENT_HAND slot reads "a hand card whose
+// holder is public" on both sides. Mine and known: MY_HAND + KNOWN_OPPONENT_HAND; mine and hidden: MY_HAND alone; the
+// opponent's and known: KNOWN_OPPONENT_HAND alone. The China card is in; the mark is written after the headline
+// override. Clear, the base bit for bit.
+namespace {
+
+namespace cs = ts::card_slots;
+
+float card_slot(const std::vector<float>& v, uint8_t id, size_t k) {
+    return v[84 * ts::V23_BOARD_FEATURES + static_cast<size_t>(id - 1) * cs::V23_FEATURES + k];
+}
+
+// The location slots of `id` that are set, as a bit set over slots 0..7.
+unsigned loc_bits(const std::vector<float>& v, uint8_t id) {
+    unsigned b = 0;
+    for (size_t k = 0; k < 8; ++k) b |= card_slot(v, id, k) > 0.5f ? (1u << k) : 0u;
+    return b;
+}
+
+constexpr unsigned MINE = 1u << cs::MY_HAND;
+constexpr unsigned KNOWN = 1u << cs::KNOWN_OPPONENT_HAND;
+constexpr unsigned HIDDEN = 1u << cs::DECK_OR_HIDDEN;
+
+// A game at its first headline choice, both headlines still to pick: random legal play through the setup.
+ts::GameState at_first_headline(uint64_t seed) {
+    ts::GameState s{};
+    ts::Engine::init_game(s, seed);
+    uint64_t lcg = seed * 2654435761ULL + 5;
+    uint8_t mask[ts::FLAT_ACTION_SPACE_SIZE];
+    for (int step = 0; step < 400 && s.current_phase != ts::Phase::HEADLINE; ++step) {
+        ts::Engine::get_flat_action_mask(s, mask, ts::ActionView::E4);
+        int legal[ts::FLAT_ACTION_SPACE_SIZE];
+        int n = 0;
+        for (int i = 0; i < ts::flat_slots::BASE_SIZE; ++i)
+            if (mask[i]) legal[n++] = i;
+        ASSERT_TRUE(n > 0);
+        lcg = lcg * 6364136223846793005ULL + 1442695040888963407ULL;
+        ASSERT_TRUE(ts::Engine::step_flat(s, static_cast<uint16_t>(legal[(lcg >> 33) % n]), false));
+    }
+    ASSERT_TRUE(s.current_phase == ts::Phase::HEADLINE && s.headline_stage == 0);
+    ASSERT_EQ(s.headline_us_card, 0);
+    ASSERT_EQ(s.headline_ussr_card, 0);
+    return s;
+}
+
+std::vector<uint8_t> hand_of(const ts::GameState& s, ts::Player p) {
+    std::vector<uint8_t> h;
+    for (uint8_t i = 1; i <= 110; ++i)
+        if (ts::in_hand_of(s.card_locations[i], p)) h.push_back(i);
+    return h;
+}
+
+// With the bit and without, from `p`: every float equal but card slot 2 of the cards in `marked` (and of the China card
+// when `p` holds it), which the bit sets.
+void only_marks(const ts::GameState& s, ts::Player p, std::vector<uint8_t> marked) {
+    if (s.china_card_holder == p &&
+        std::find(marked.begin(), marked.end(), ts::card_ids::THE_CHINA_CARD) == marked.end())
+        marked.push_back(ts::card_ids::THE_CHINA_CARD);
+    const auto plain = obs(s, p, 0);
+    const auto with = obs(s, p, of::OWN_KNOWN);
+    ASSERT_EQ(with.size(), plain.size());                                     // no width
+    for (size_t j = 0; j < with.size(); ++j) {
+        const size_t c0 = 84 * ts::V23_BOARD_FEATURES;
+        const bool slot2 = j >= c0 && j < c0 + 110 * cs::V23_FEATURES && (j - c0) % cs::V23_FEATURES == 2;
+        const uint8_t id = static_cast<uint8_t>((j - c0) / cs::V23_FEATURES + 1);
+        if (slot2 && std::find(marked.begin(), marked.end(), id) != marked.end()) {
+            ASSERT_EQ(plain[j], 0.0f);
+            ASSERT_EQ(with[j], 1.0f);
+        } else {
+            ASSERT_EQ(with[j], plain[j]);
+        }
+    }
+}
+
+}  // namespace
+
+TEST(ObservationFeatures, OwnKnownMarksMyCardsWhoseHolderIsPublic) {
+    ts::GameState s = at_first_headline(3);
+    const auto us = hand_of(s, ts::Player::US);
+    const auto ussr = hand_of(s, ts::Player::USSR);
+    ASSERT_TRUE(us.size() >= 2 && ussr.size() >= 1);
+    const uint8_t a = us[0], b = us[1], c = ussr[0];
+    s.card_locations[a] = ts::CardLocation::HAND_US_KNOWN;
+    s.card_locations[b] = ts::CardLocation::HAND_US_UNKNOWN;
+    s.card_locations[c] = ts::CardLocation::HAND_USSR_KNOWN;
+    s.china_card_holder = ts::Player::US;
+    const uint8_t china = ts::card_ids::THE_CHINA_CARD;
+    const auto us_with = obs(s, ts::Player::US, of::OWN_KNOWN);
+    const auto ussr_with = obs(s, ts::Player::USSR, of::OWN_KNOWN);
+    // Mine and known: both slots; mine and hidden: MY_HAND alone; the opponent's and known: slot 2 alone.
+    ASSERT_EQ(loc_bits(us_with, a), MINE | KNOWN);
+    ASSERT_EQ(loc_bits(us_with, b), MINE);
+    ASSERT_EQ(loc_bits(us_with, c), KNOWN);
+    ASSERT_EQ(loc_bits(ussr_with, a), KNOWN);
+    ASSERT_EQ(loc_bits(ussr_with, b), HIDDEN);
+    ASSERT_EQ(loc_bits(ussr_with, c), MINE | KNOWN);
+    // The China card: its holder is always public, so the holder's row carries both, the other's slot 2 alone.
+    ASSERT_EQ(loc_bits(us_with, china), MINE | KNOWN);
+    ASSERT_EQ(loc_bits(ussr_with, china), KNOWN);
+    // Without the bit: the base, where my cards are MY_HAND alone.
+    ASSERT_EQ(loc_bits(obs(s, ts::Player::US, 0), a), MINE);
+    ASSERT_EQ(loc_bits(obs(s, ts::Player::US, 0), china), MINE);
+    // Nothing else moves, for every other feature set it is combined with too.
+    only_marks(s, ts::Player::US, {a, china});
+    only_marks(s, ts::Player::USSR, {c});
+    for (uint32_t f : {of::HEADLINE_REVEAL | of::UNCAPPED_DEFICIT | of::HONEST_CONTEXT | of::RELATIVE_EFFECTS,
+                       of::OPS_BUDGET | of::LAST_PLAY}) {
+        const auto x = obs(s, ts::Player::US, f), y = obs(s, ts::Player::US, f | of::OWN_KNOWN);
+        for (size_t j = 0; j < x.size(); ++j) {
+            const size_t c0 = 84 * ts::V23_BOARD_FEATURES;
+            const bool marked = j == c0 + static_cast<size_t>(a - 1) * cs::V23_FEATURES + 2 ||
+                                j == c0 + static_cast<size_t>(china - 1) * cs::V23_FEATURES + 2;
+            ASSERT_EQ(y[j], marked ? 1.0f : x[j]);
+        }
+    }
+    s.china_card_holder = ts::Player::USSR;
+    ASSERT_EQ(loc_bits(obs(s, ts::Player::US, of::OWN_KNOWN), china), KNOWN);
+    ASSERT_EQ(loc_bits(obs(s, ts::Player::USSR, of::OWN_KNOWN), china), MINE | KNOWN);
+}
+
+TEST(ObservationFeatures, OwnKnownAtTheHeadline) {
+    const ts::GameState s0 = at_first_headline(7);
+    const auto us = hand_of(s0, ts::Player::US);
+    const auto ussr = hand_of(s0, ts::Player::USSR);
+    const uint8_t a = us[0], b = us[1], d = ussr[0];
+    {
+        // My pick, made, the other side still to pick: it keeps its hand location, so a known card keeps its mark
+        // (and the base's ACTIVE_NOW), a hidden one stays MY_HAND alone, and the opponent sees nothing of it.
+        ts::GameState s = s0;
+        s.card_locations[a] = ts::CardLocation::HAND_US_KNOWN;
+        s.headline_us_card = a;
+        const auto with = obs(s, ts::Player::US, of::OWN_KNOWN);
+        ASSERT_EQ(loc_bits(with, a), MINE | KNOWN);
+        ASSERT_EQ(card_slot(with, a, cs::ACTIVE_CARD), cs::ACTIVE_NOW);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::USSR, of::OWN_KNOWN), a), KNOWN);   // known before, as in the base
+        ASSERT_EQ(card_slot(obs(s, ts::Player::USSR, of::OWN_KNOWN), a, cs::ACTIVE_CARD), 0.0f);
+        only_marks(s, ts::Player::US, {a});
+        s.card_locations[a] = ts::CardLocation::HAND_US_UNKNOWN;
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::US, of::OWN_KNOWN), a), MINE);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::USSR, of::OWN_KNOWN), a), HIDDEN);
+        // ... unless the opponent holds Man in Earth Orbit (box 4): then my pick is revealed to it, so public.
+        s.ussr_space_track = 4;
+        s.us_space_track = 0;
+        ASSERT_EQ(ts::SpaceRace::revealed_headline(s, ts::Player::USSR), a);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::US, of::OWN_KNOWN), a), MINE | KNOWN);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::US, 0), a), MINE);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::USSR, of::HEADLINE_REVEAL | of::OWN_KNOWN), a), KNOWN);
+    }
+    {
+        // Both picked and revealed: both cards HEADLINE_COMMITTED (state_machine.cpp commits them together), each in
+        // its owner's slot by the base's override; with the bit mine carries both, whether it was known before or not.
+        ts::GameState s = s0;
+        s.card_locations[b] = ts::CardLocation::HAND_US_UNKNOWN;
+        s.headline_us_card = b;
+        s.headline_ussr_card = d;
+        s.card_locations[b] = ts::CardLocation::HEADLINE_COMMITTED;
+        s.card_locations[d] = ts::CardLocation::HEADLINE_COMMITTED;
+        s.headline_stage = 1;
+        s.headline_first_card = d;
+        s.headline_first_owner = ts::Player::USSR;
+        s.headline_second_card = b;
+        s.headline_second_owner = ts::Player::US;
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::US, 0), b), MINE);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::US, of::OWN_KNOWN), b), MINE | KNOWN);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::US, of::OWN_KNOWN), d), KNOWN);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::USSR, of::OWN_KNOWN), d), MINE | KNOWN);
+        ASSERT_EQ(loc_bits(obs(s, ts::Player::USSR, of::OWN_KNOWN), b), KNOWN);
+        ASSERT_EQ(card_slot(obs(s, ts::Player::US, of::OWN_KNOWN), b, cs::ACTIVE_CARD), cs::ACTIVE_NEXT);
+        only_marks(s, ts::Player::US, {b});
+        only_marks(s, ts::Player::USSR, {d});
+    }
+}
+
+TEST(ObservationFeatures, OwnKnownOverRandomGamesIsTheBaseWithTheRule) {
+    // Every position of 20 random games, both sides: the observation with the bit is the base with slot 2 set on
+    // exactly the cards the rule names, and every one of them carries MY_HAND.
+    size_t own_known = 0, committed = 0;
+    for (uint64_t seed = 1; seed <= 20; ++seed) {
+        random_game(seed, [&](const ts::GameState& t, const uint8_t*, uint16_t) {
+            for (ts::Player p : {ts::Player::US, ts::Player::USSR}) {
+                const uint8_t mine_hl = p == ts::Player::US ? t.headline_us_card : t.headline_ussr_card;
+                const uint8_t shown = ts::SpaceRace::revealed_headline(t, ts::get_opponent(p));
+                std::vector<uint8_t> marked;
+                for (uint8_t i = 1; i <= 110; ++i) {
+                    const ts::CardLocation l = t.card_locations[i];
+                    const bool pub = i == ts::card_ids::THE_CHINA_CARD
+                        ? t.china_card_holder == p
+                        : (ts::in_hand_of(l, p) && (ts::known_to_opponent(l) || (shown && i == shown))) ||
+                              (l == ts::CardLocation::HEADLINE_COMMITTED && mine_hl == i);
+                    if (pub) marked.push_back(i);
+                    if (pub && i != ts::card_ids::THE_CHINA_CARD) {
+                        own_known += ts::in_hand_of(l, p);
+                        committed += l == ts::CardLocation::HEADLINE_COMMITTED;
+                    }
+                }
+                only_marks(t, p, marked);
+                const auto with = obs(t, p, of::OWN_KNOWN);
+                for (uint8_t i : marked) ASSERT_EQ(loc_bits(with, i), MINE | KNOWN);
+            }
+        });
+    }
+    ASSERT_GT(committed, 0u);                // revealed headlines resolving with decisions inside them
+    ASSERT_GT(own_known, 0u);                // cards of mine the opponent has seen
 }

@@ -102,6 +102,10 @@ are cited from elsewhere; keep them.
     80-82, 86, 87 as the state says; the effect bits in the observer's frame ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a). The runner and the
     wasm page observe each seat in its own model's set, so a model with it plays one without it; a training pool
     still refuses an opponent whose observation bits differ from the learner's (`OpponentPool`).
+    `OBS_FEATURE_OWN_KNOWN` (bit 15, P60, owner 2026-11-30) is an observation bit of no width: card slot 2
+    (`KNOWN_OPPONENT_HAND`) also on the reader's own cards whose holder is public, so such a row carries both
+    ([`engine/AGENTS.md`](../engine/AGENTS.md) §26); `hypothesis_rows` / `place_hand` need nothing new, since the hands
+    they deal are the hidden cards.
     `OBS_FEATURE_LAST_PLAY` (bit 14, P59, owner 2026-11-29) is a block of 176 floats, the opponent's last completed
     card play ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a, §25), with its offsets `OBS_LAST_PLAY_*` (inside the block)
     and `OBS_LAST_PLAY_WIDTH`. `GameState.last_play_record(player)` reads a side's record (card, use as

@@ -2132,7 +2132,8 @@ OBS_FEATURE_BITS: Dict[str, int] = {"ops_budget": 1 << 1, "headline_reveal": 1 <
                                     "canonical_last": 1 << 5, "canonical_learned": 1 << 6,
                                     "placement_legal": 1 << 7, "placement_order": 1 << 8,
                                     "uncapped_deficit": 1 << 11, "honest_context": 1 << 12,
-                                    "relative_effects": 1 << 13, "last_play": 1 << 14}
+                                    "relative_effects": 1 << 13, "last_play": 1 << 14,
+                                    "own_known": 1 << 15}
 #: A new network's set when `--obs-features` is not given: headline_reveal since E8 (owner, 2026-10-20),
 #: plus opp_event_gated since 2026-11-06 (E8.1), plus three view fixes since 2026-11-26 (owner): uncapped_deficit
 #: (board slots 24-25 without their cap of 10 points), honest_context (the decision-context slots 80-82, 86 and 87 say
@@ -2155,7 +2156,9 @@ VIEW_RULE_FEATURES: List[str] = ["canonical_first", "canonical_last", "canonical
 #: (ai/training/feature_branch.py).
 #: last_play (P59, owner 2026-11-29) has width: its 176 floats reach the network through new input columns, which a
 #: branch starts at zero (feature_branch.grow_last_play_*), so it too computes what it did at step 0.
-ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects", "last_play"]
+#: own_known (P60, owner 2026-11-30) sets card slot 2 on the reader's own cards whose holder is public; added to a trained
+#: network it reads the new marks through its unchanged weights (the plan is a from-scratch arm).
+ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects", "last_play", "own_known"]
 
 
 def _obs_feature_names(bits: int) -> List[str]:

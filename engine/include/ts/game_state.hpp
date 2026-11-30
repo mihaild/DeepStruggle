@@ -745,6 +745,15 @@ namespace obs_features {
     constexpr size_t LAST_PLAY_THIS_TURN = 175;
     constexpr float LAST_PLAY_DELTA_SCALE = 4.0f;
     constexpr float LAST_PLAY_OPS_SCALE = 4.0f;
+    // No width (owner, 2026-11-30, P60 form A): the KNOWN_OPPONENT_HAND card slot (2) reads "a hand card whose holder
+    // is public" on both sides, so a side is shown which of its own cards the opponent knows. Set, slot 2 is also
+    // written on the perspective's own cards whose holder is public: a hand card at HAND_<me>_KNOWN, the China card
+    // when it holds it, its headline once both are revealed (HEADLINE_COMMITTED), and its headline chosen and revealed
+    // to an opponent holding Man in Earth Orbit (SpaceRace::revealed_headline). Such a row carries MY_HAND and
+    // KNOWN_OPPONENT_HAND together; mine and hidden stays MY_HAND alone, the opponent's and known slot 2 alone. Written
+    // after the base's headline override, so a known card committed face down keeps its mark. Clear, the base bit for
+    // bit. It edits base slots, so only a model trained with the bit reads them so.
+    constexpr uint32_t OWN_KNOWN = 1u << 15;
     constexpr std::array<std::pair<uint8_t, uint8_t>, 5> RELATIVE_EFFECT_PAIRS{{
         {6, 18},    // CONTAINMENT_ACTIVE / BREZHNEV_DOCTRINE_ACTIVE: +1 Ops this turn
         {7, 8},     // PURGE_US_ACTIVE / PURGE_USSR_ACTIVE (Red Scare/Purge): -1 Ops this turn
@@ -766,7 +775,7 @@ namespace obs_features {
     constexpr uint32_t PERSON_RULES = OPP_EVENT_GATED | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD;
     constexpr uint32_t ALL         = OPS_BUDGET | HEADLINE_REVEAL | OPP_EVENT_GATED | CANONICAL | PLACEMENT_LEGAL |
                                      PLACEMENT_ORDER | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD | UNCAPPED_DEFICIT |
-                                     HONEST_CONTEXT | RELATIVE_EFFECTS | LAST_PLAY;
+                                     HONEST_CONTEXT | RELATIVE_EFFECTS | LAST_PLAY | OWN_KNOWN;
 
     constexpr size_t OPS_BUDGET_WIDTH = 3;
 

@@ -50,7 +50,7 @@ N_CARDS = 110
 CARD_W = 14
 CARD_OFFSET = N_COUNTRIES * BOARD_W
 MY_INF, OPP_INF, MY_CTRL, OPP_CTRL = 0, 1, 5, 6       # board slots (engine/src/observation.cpp)
-N_LOC = 8                                              # card slots 0..7: location one-hot
+N_LOC = 8                                              # card slots 0..7: location one-hot (but see own_known)
 MY_HAND = 1
 
 
@@ -60,7 +60,9 @@ def targets_from_obs(obs: np.ndarray) -> Dict[str, np.ndarray]:
     c = obs[:, CARD_OFFSET:CARD_OFFSET + N_CARDS * CARD_W].astype(np.float32).reshape(-1, N_CARDS, CARD_W)
     ctrl = np.where(b[..., MY_CTRL] > 0.5, 0, np.where(b[..., OPP_CTRL] > 0.5, 1, 2)).astype(np.int64)
     infl = np.stack([b[..., MY_INF], b[..., OPP_INF]], -1) * 10.0                 # (n, 84, 2)
-    loc = c[..., :N_LOC].argmax(-1).astype(np.int64)                              # (n, 110)
+    # One-hot, except under own_known (P60): a card of mine whose holder is public carries MY_HAND and
+    # KNOWN_OPPONENT_HAND (slot 2) together. Its location is my hand, so MY_HAND decides, not argmax's tie-break.
+    loc = np.where(c[..., MY_HAND] > 0.5, MY_HAND, c[..., :N_LOC].argmax(-1)).astype(np.int64)  # (n, 110)
     return {"control": ctrl, "influence": infl.astype(np.float32), "card_loc": loc}
 
 

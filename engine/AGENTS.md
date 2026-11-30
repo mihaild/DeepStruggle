@@ -269,6 +269,7 @@ and is mirrored in `ai/models/ladder_net.OBS_FEATURE_WIDTHS` (a test compares th
 | 1<<12 | `HONEST_CONTEXT` | 0 | **no block: edits base globals 80-82, 86, 87** (owner, 2026-11-26). OP_MODE (80-82) is the op mode's one-hot only in a frame spending Ops (`pending_op_card` set, no `resolving_card`, at a POINT_NODE or a coup/realignment die), 0 before the mode is chosen (SELECT_CARD, SELECT_PLAY_MODE, SELECT_OP_MODE) and in an Event's own placements; TIMING_OPS_FIRST (87) is 1 only there and only while `fire_owed_event`'s test holds (ops first on an opponent's card, not suppressed; the spender is the decider, or the roller at a die) -- the base reads `DecisionContext`'s default 0 as "ops first" on every fresh frame; ALLOW_EARLY_STOP (86) is the flat mask's CONFIRM_DONE (the base keeps a compatibility 1 in every influence Ops play). The engine's `DecisionContext` is unchanged. Tests: `ObservationFeatures.HonestContextSaysWhatTheStateSays` tracks every choice of 60 random games and checks the three at every decision type |
 | 1<<13 | `RELATIVE_EFFECTS` | 0 | **no block: edits base globals 12-56** (owner, 2026-11-26): the effect bits in the observer's frame. The mirrored pairs `RELATIVE_EFFECT_PAIRS` (US's bit, USSR's): Containment / Brezhnev (6, 18), Red Scare/Purge (7, 8), CMC (11, 12), Quagmire / Bear Trap (14, 15), Death Squads (22, 23) read mine in the US's slot, so a USSR observer's are swapped; slots 12+43 / 12+44 read the observer's own first / second space attempt (the base shows the US's, and the USSR's 45/46 never). A US observer's view is unchanged. `--resume-add-features relative_effects` permutes an A39 state's USSR network's global input columns to match (`ai/training/feature_branch.py`) |
 | 1<<14 | `LAST_PLAY` | 176 | **the opponent's last completed card play** (owner, 2026-11-29, P59; opt-in, not a default): for the perspective D with opponent O, read from `GameState::last_play[seat_index(O)]` (section 25): 84 floats, the change of O's Influence in each country during that play / 4, signed, uncapped; 84, the change of D's Influence during it, the same way; 5, how the card was used, one-hot (`PlayUse` EVENT, INFLUENCE, COUP, REALIGN, SPACE; an opponent's card played for Ops counts as its Ops mode, either order); the card's printed Ops / 4; whose Event it carries from D's side (+1 D's, -1 O's, 0 neutral); 1 if the play was made this turn. All zero before O's first play; a play in progress is not shown (the record holds the one before). Offsets `LAST_PLAY_*`. LadderNet joins the per-country parts to each country's row (26 -> 28 slots) and the 8 to the global group (`ai/models/ladder_net.py`, `_split_input`); `--resume-add-features last_play` widens a trained state by zero columns. Tests: `LastPlay.*` (`tests/test_last_play.cpp`) |
+| 1<<15 | `OWN_KNOWN` | 0 | **no block: edits base card slot 2** (`KNOWN_OPPONENT_HAND`; owner, 2026-11-30, P60 form A; opt-in, not a default): slot 2 reads "a hand card whose holder is public" on both sides, so a side sees which of its own cards the opponent knows. Mine and known carries `MY_HAND` and slot 2, mine and hidden `MY_HAND` alone, the opponent's and known slot 2 alone (as in the base). Section 26 |
 | 1<<2 | `HEADLINE_REVEAL` | 0 | **no block: edits the base's card rows** (owner, 2026-10-20). While the side holding Man in Earth Orbit alone chooses its headline, the opponent's -- chosen first and revealed (`SpaceRace::revealed_headline`) -- shows as `KNOWN_OPPONENT_HAND` with `ACTIVE_CARD` = `ACTIVE_NEXT`, as the second headline does while the first resolves; the base layout leaves it hidden. The one bit that changes base slots, so a model reads it only if trained with it and every other model's view is unchanged. A new network reads it by default since E8 (`tools/train.py --obs-features`) |
 
 **The extractor computes each country's control once** (2026-10-06) and reads it everywhere —
@@ -839,3 +840,28 @@ no `also_accepts` entry), and every observation without bit 14 is bit for bit wh
   the block against the record, the observation unchanged without the bit), `tests/bindings/test_last_play.py`
   (copies, saves, the runner), `tests/replayer/test_replay_last_play.py`.
 
+## 26. Which of my cards the opponent knows -- `OWN_KNOWN` (P60 form A, owner 2026-11-30)
+
+The base view marks only the opponent's known cards (`KNOWN_OPPONENT_HAND`, card slot 2); every card in my own hand is
+`MY_HAND` whether its location is `HAND_<me>_UNKNOWN` or `HAND_<me>_KNOWN`, so a side cannot see that the other knows
+it holds, say, Defectors ([`P60`](../research/plans/P60_early_branch_screen.md), *What follows*). Under
+`obs_features::OWN_KNOWN` (bit 15, training name `own_known`, no width) slot 2 also goes on **every card of mine whose
+holder is public**, written in `extract_observation_features` after the base (and so after its headline override):
+
+* a hand card at `HAND_<me>_KNOWN` (`known_to_opponent`);
+* the China card when I hold it (`china_card_holder`; its holder is always public, so the row is a constant both-set);
+* my headline once both are revealed: both cards reach `HEADLINE_COMMITTED` together, only when both are chosen
+  (`state_machine.cpp`), so a committed card is always revealed. Nothing new in the state is needed: before the
+  commit a chosen card keeps its hand location, and so its known mark, while the other side picks;
+* my headline chosen and revealed to an opponent holding Man in Earth Orbit (`SpaceRace::revealed_headline(state,
+  opponent)`), which is public by the rules though this side makes no decision before the reveal.
+
+Such a row carries `MY_HAND` and `KNOWN_OPPONENT_HAND` together; mine and hidden stays `MY_HAND` alone; the opponent's
+rows are the base's. Nothing else moves, and clear the observation is the base bit for bit (no digest, golden or rule
+changes: no rule reads observations). The belief tracker's hypothesised cards are exactly the hidden ones (`place_hand`
+puts them in `HAND_*_UNKNOWN`), so its device rebuild (`ai/search/belief.py`, `_hypothesis_obs`) stays
+`ts.hypothesis_rows` exactly. Probes that decode a card's location by argmax or rewrite it one-hot
+(`tools/scripts/trunk_state_probe.py`, `card_country_interaction_probe.py`) read `MY_HAND` first. A trained network can
+be branched into it (`--resume-add-features own_known`, weights unchanged), though the plan is a from-scratch arm.
+Tests: `ObservationFeatures.OwnKnown*` (`tests/test_observation_features.cpp`: each case, the headline, and every
+position of 20 random games against the rule), `tests/training/test_belief.py`, `tests/web/test_wasm_engine.py`.

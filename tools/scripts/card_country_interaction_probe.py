@@ -77,12 +77,16 @@ def _regions() -> None:
 
 
 def _loc(obs: np.ndarray, card: int) -> np.ndarray:
-    """(n, 8) location one-hot of `card` (1-based id)."""
+    """(n, 8) location slots of `card` (1-based id): one-hot, except that under own_known (P60) a card of mine whose
+    holder is public carries MY_HAND and KNOWN_OPP together."""
     o = CARD_OFFSET + (card - 1) * CARD_W
     return obs[:, o:o + 8].astype(np.float32)
 
 
 def _set_loc(obs: np.ndarray, i: int, card: int, slot: int) -> None:
+    """Move `card` to the one location `slot`: every location slot is cleared first, KNOWN_OPP among them, so a
+    card of mine the opponent knew (own_known's MY_HAND + KNOWN_OPP) moved to the deck loses its mark, and a card
+    moved into my hand arrives hidden (MY_HAND alone)."""
     o = CARD_OFFSET + (card - 1) * CARD_W
     obs[i, o:o + 8] = 0
     obs[i, o + slot] = 1
@@ -170,7 +174,7 @@ def _features(d: Dict[str, np.ndarray], interact: bool, critic: Optional[np.ndar
         if r < 0:
             continue
         mine = _loc(obs, card)[:, MY_HAND]
-        theirs = _loc(obs, card)[:, KNOWN_OPP]
+        theirs = _loc(obs, card)[:, KNOWN_OPP] * (1.0 - mine)      # the opponent's: own_known marks mine there too
         margin = obs[:, REGION_MARGIN + r]
         cols += [mine[:, None], theirs[:, None], margin[:, None]]
         if interact:

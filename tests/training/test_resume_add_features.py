@@ -50,6 +50,19 @@ def test_the_name_is_the_engines_bit() -> None:
     assert ts.obs_size_for(E9 | U) == ts.OBS_SIZE
 
 
+def test_own_known_is_a_zero_width_bit_a_trained_network_can_be_branched_into() -> None:
+    """P60 form A (owner, 2026-11-30): own_known edits card slot 2 at no width, so it is added like uncapped_deficit."""
+    ok = int(ts.OBS_FEATURE_OWN_KNOWN)
+    assert OBS_FEATURE_BITS["own_known"] == ok == 1 << 15
+    assert ts.obs_size_for(E9 | ok) == ts.OBS_SIZE
+    net = _a39(E9)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    add_rule_bits_to(net, ok)
+    assert model_obs_features(net) == E9 | ok
+    for k, v in net.state_dict().items():
+        assert torch.equal(v, before[k]) or (k.endswith("obs_features") and int(v) == E9 | ok)   # the weights unchanged
+
+
 def test_a_state_branched_into_uncapped_deficit_keeps_its_weights(tmp_path: Any) -> None:
     t = _trainer(_a39(E9))
     t.collect_rollouts()

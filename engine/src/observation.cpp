@@ -635,6 +635,26 @@ size_t extract_observation_features(const GameState& state, Player perspective, 
         g[obs_features::RELATIVE_ATTEMPT_2] =
             state.has_flag(us ? effect_bits::SPACE_US_ATTEMPT_2 : effect_bits::SPACE_USSR_ATTEMPT_2) ? 1.0f : 0.0f;
     }
+    if (features & obs_features::OWN_KNOWN) {
+        // P60 form A (owner, 2026-11-30): slot 2 on every card of mine whose holder is public. After the base's
+        // headline override, which wrote the rows below. A HEADLINE_COMMITTED card is always revealed: both headlines
+        // reach it together, once both are chosen (state_machine.cpp); before that a chosen card keeps its hand
+        // location, and so its known mark.
+        const Player opp = get_opponent(perspective);
+        const uint8_t shown = SpaceRace::revealed_headline(state, opp);    // mine, revealed to a box-4 opponent
+        const uint8_t my_headline = perspective == Player::US ? state.headline_us_card : state.headline_ussr_card;
+        float* cards = out + 84 * V23_BOARD_FEATURES;
+        for (uint8_t i = 1; i <= 110; ++i) {
+            const CardLocation loc = state.card_locations[i];
+            const bool public_mine =
+                i == card_ids::THE_CHINA_CARD
+                    ? state.china_card_holder == perspective
+                    : (in_hand_of(loc, perspective) && (known_to_opponent(loc) || (shown != 0 && i == shown))) ||
+                          (loc == CardLocation::HEADLINE_COMMITTED && my_headline == i);
+            if (public_mine) cards[static_cast<size_t>(i - 1) * card_slots::V23_FEATURES +
+                                  card_slots::KNOWN_OPPONENT_HAND] = 1.0f;
+        }
+    }
     if (features & obs_features::HEADLINE_REVEAL) {
         const uint8_t c = SpaceRace::revealed_headline(state, perspective);
         if (c != 0) {

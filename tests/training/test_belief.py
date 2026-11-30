@@ -14,8 +14,9 @@ import torch
 import ts_engine as ts
 from ai.eval.belief_history_probe import collect, world_at
 from ai.models.ladder_net import create_ladder_net
-from ai.search.belief import (DECK, UNKNOWN, BeliefTracker, Decision, Now, _hypothesis_obs, card_locations,
-                              device_log_probs, log_weights, player, record, sample_hands, side)
+from ai.search.belief import (CARD_BLOCK, CARD_FEATURES, DECK, SLOT_MY_HAND, UNKNOWN, BeliefTracker, Decision, Now,
+                              _hypothesis_obs, card_locations, device_log_probs, log_weights, player, record,
+                              sample_hands, side)
 from ai.search.rollout_root import RolloutConfig, RolloutRootAgent, rollout_spec_config
 from bindings.ts_env import model_obs_features
 from tests.training.test_ladder_tokens import SHALLOW
@@ -70,6 +71,38 @@ def test_the_device_rows_are_the_engines_rows_exactly() -> None:
             got = _hypothesis_obs(base, torch.from_numpy(held)[None], pool).numpy()
             assert np.array_equal(got, want_obs)
             assert np.array_equal(ts.hypothesis_masks(d.state, player(now.me), held), want_masks)
+
+
+OWN_KNOWN = int(ts.OBS_FEATURE_OWN_KNOWN)
+SLOT_KNOWN = 2                                    # card_slots::KNOWN_OPPONENT_HAND (engine/include/ts/game_state.hpp)
+
+
+def test_under_own_known_the_device_rows_are_the_engines_and_hypothesised_cards_carry_my_hand_alone() -> None:
+    """P60 form A (own_known): the decider's known cards carry MY_HAND and KNOWN_OPPONENT_HAND, its hidden ones MY_HAND
+    alone. The hypothesised cards are exactly the hidden ones: place_hand puts them in HAND_*_UNKNOWN, so their rows
+    are MY_HAND alone, and the device rebuild (which writes only MY_HAND / DECK) is still the engine's rows exactly."""
+    model = _model()
+    marked = hypothesised = 0
+    for now, hands, rec in _jobs(model)[:3]:
+        opp = 3 - now.me
+        for d, left in rec[:4]:
+            held = np.ascontiguousarray(hands | left.astype(np.uint8)[None, :])
+            want_obs, _ = ts.hypothesis_rows(d.state, player(now.me), held, OWN_KNOWN)
+            pool_np = (d.locs == DECK) | (d.locs == UNKNOWN[opp])
+            base_np = np.asarray(ts.extract_observation_features(d.state, player(opp), OWN_KNOWN))
+            got = _hypothesis_obs(torch.from_numpy(base_np)[None], torch.from_numpy(held)[None],
+                                  torch.from_numpy(pool_np)[None]).numpy()
+            assert np.array_equal(got, want_obs)
+            cards = base_np[CARD_BLOCK:CARD_BLOCK + 110 * CARD_FEATURES].reshape(110, CARD_FEATURES)
+            marked += int(((cards[:, SLOT_MY_HAND] > 0.5) & (cards[:, SLOT_KNOWN] > 0.5)).sum())
+            for k in range(len(held)):
+                w = ts.place_hand(d.state, player(now.me), held[k])
+                rows = want_obs[k, CARD_BLOCK:CARD_BLOCK + 110 * CARD_FEATURES].reshape(110, CARD_FEATURES)
+                for c in np.flatnonzero(pool_np & (held[k] > 0)):
+                    assert int(w.get_card_location(int(c) + 1)) == UNKNOWN[opp]
+                    assert rows[c, SLOT_MY_HAND] == 1.0 and rows[c, SLOT_KNOWN] == 0.0
+                    hypothesised += 1
+    assert marked > 0 and hypothesised > 0        # the bit marked something (the China card at least), and hands were dealt
 
 
 def test_log_weights_are_the_slow_computation() -> None:
