@@ -9,7 +9,7 @@ reference policy is refreshed every 64 optimiser steps.
 
 **The source.** `data/research/gemini_findings/training_plans.md` (untracked, 2026-11-29): a read-only audit of
 R185's recipe with a proposed roadmap. Checked against R185's `metadata.json` and `training_metrics.jsonl`
-(19,870-20,065M), the code on `experimental-main`, and a no-training gradient measurement by the running session
+(19,870-20,065M), the code on `experimental-main`, and a no-training gradient measurement by the running session (full report: [`E9_grad_diag_R185.md`](E9_grad_diag_R185.md))
 (R185's 20,000M resume state, the trainer built from its own flags, one rollout of 138 games, 16 minibatches,
 each term's gradient taken alone, no step).
 
