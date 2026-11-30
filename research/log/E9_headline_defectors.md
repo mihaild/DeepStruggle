@@ -1,10 +1,13 @@
 # The headline and Defectors: what the main's policy does on people's positions (2026-11-30)
 
-**Conclusion.** R185's own policy plays Defectors at people's rate (65.0% of the positions where the US holds
-them, people 64.5%) and decides by the hand: near-certain yes in 47% of those positions, near-certain no in 20%,
-mixed in 34%. Its USSR does not headline US cards in the expectation of being cancelled (2.0% where the US holds
-Defectors, people 5.0%). So neither half of the worry -- a US that always headlines Defectors, a USSR that counts
-on them -- is in the network's policy. The searched player was not measured, and that is where the worry applies.
+**Conclusion.** While the USSR cannot tell whether the US holds Defectors, R185 plays them as people do -- its
+policy 65.0% and its 64-world search 66.4% of the positions where the US holds them (people 64.5%), decided by
+the hand -- and its USSR does not headline US cards to be cancelled (1-2%). **Once the USSR knows the US holds
+them, the pieces disagree:** the USSR headlines a US card 27-36% of the time; the searched US, answering that,
+headlines Defectors 16% of the time; the raw US policy does not change at all, because the US's observation does
+not show that its own card is known. The searched USSR assumes a US that headlines Defectors 65% and would meet
+one that does so 16%. In R185's own games the USSR knows the US holds Defectors at 1.8% of headlines, about one
+game in six.
 
 **The question** (owner): the headline is where it matters that the USSR cannot predict Defectors; a greedy or
 searched US that always takes its most likely headline is predictable, and a searched USSR that expects
@@ -42,8 +45,51 @@ policy read there (no search), beside the card the person headlined.
 * People dump a US card into the headline four times as often when the US really holds Defectors as when they
   are in the deck, so they infer it; the network barely distinguishes the two.
 
-**What it does not show.** The searched player: a root that best-responds to the network's prediction of the
-opponent's headline, on a belief that is overconfident against people, is where a certainty could be made out of
-a 65% habit; these positions under the 64-world root would say. Nor the case where the USSR knows by counting
-that the US holds Defectors: the engine marks no such position (0 of 262), and it is the one where a fixed
-choice per hand hides nothing.
+## The searched player, and Defectors known to the USSR
+
+The engine marks a hand card the opponent knows (a hand revealed by an event; the draw deck running out). The
+converted human games carry no such mark (0 of 4,068 headline decisions), so each position where the US holds
+Defectors was read twice: as it is, and with Defectors marked known to the USSR. The search is the rollout root
+on the same network, 4 candidates, 64 worlds, horizon 4 (`rollout:<checkpoint>:4:64:4:z2`), uniform redeals.
+
+| the US holds Defectors (262): headlines them | policy, mean | policy, greedy | searched |
+|:---|---:|---:|---:|
+| Defectors unknown to the USSR | 65.0% | 67.6% | 66.4% |
+| -- the 88 positions where the policy is mixed (10-90%) | 55.1% | | 61.4% |
+| Defectors marked known | 65.0% | 67.6% | **16.0%** |
+| -- the same 88 positions | 55.1% | | 4.5% |
+
+| the USSR headlines a US-side card | policy, mean | policy, greedy | searched |
+|:---|---:|---:|---:|
+| the US holds Defectors, unknown (260) | 2.0% | 0.8% | 1.2% |
+| the US holds Defectors, marked known | 29.9% | 28.5% | **35.8%** |
+| Defectors in the deck (262) | 1.6% | 0.4% | 0.4% |
+
+* **Unknown: search changes nothing.** It does not turn a preference into a certainty; the mixed positions go
+  from 55% to 61%.
+* **Known: each side answers a model of the other that the other does not follow.** The root plays the opponent
+  from the raw policy. The USSR's root therefore expects Defectors 65% of the time and dumps a US card into the
+  headline in a third of positions; the US's root expects that dumping and stops headlining Defectors. Root
+  against root, the dumped card fires for the US five times in six.
+* **The raw US policy is identical in both rows, to the decimal:** marking Defectors known changes 0 floats of
+  the US's observation and 2 of the USSR's. The US is not shown which of its cards the opponent knows.
+
+## How often, in the main's own games
+
+2,000 games of R185 against itself, greedy (19,532 US and 17,644 USSR headline decisions;
+`data/reports/headline_selfplay_r185.json`, untracked):
+
+| | share of headlines | US headlines Defectors (policy mean / greedy) | USSR headlines a US-side card (policy mean / greedy) |
+|:---|---:|---:|---:|
+| the US holds Defectors, unknown to the USSR | 10.4% | 60.3% / 62.6% | 4.6% / 3.5% |
+| the US holds Defectors, known to the USSR | 1.8% (355, about one game in six) | 44.6% / 45.4% | 26.6% / 24.3% |
+| Defectors in the deck | | | 4.4% / 3.3% |
+
+* At least one US hand card is known to the USSR at 36.6% of US headlines: card counting is common, not a corner.
+* The US headlines Defectors less in the known positions (45% against 60%) although it cannot see the mark: what
+  it can see goes with it (when the deck has run out it sees the USSR's hand too).
+
+**What it does not show.** What the right frequencies are: the known case is a small game of matching, and
+neither 45% against 27% (the two policies, trained on each other) nor 16% against 36% (the two roots) is shown to
+be its equilibrium. Nor what people do there: the corpus positions carry no mark. Only Defectors was looked at;
+any other headline whose value depends on the opponent's (and any other known card) has the same structure.
