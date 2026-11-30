@@ -112,6 +112,28 @@ and the head norms are 16 and 40 times a fresh network's. So L5 is read with two
 The changes that count, together with the entropy bonus off and the `last_play` block if the owner keeps it,
 make the next from-scratch recipe; E5's answer says whether that recipe is worth more hardware.
 
+**The next from-scratch arm also fixes an observation gap (owner, 2026-11-30): a side is not shown which of its
+own cards the opponent knows.** `observation.cpp` gives every card in the observer's hand the slot `MY_HAND`
+whether its location is `HAND_*_UNKNOWN` or `HAND_*_KNOWN`; only the opponent's known cards are marked
+(`KNOWN_OPPONENT_HAND`). Marking Defectors known changes 0 floats of the US's observation and 2 of the USSR's, so
+the US cannot play differently when it is read, while the USSR does (it headlines a US card 27% of the time when
+it knows the US holds Defectors, 5% otherwise). At 37% of US headlines the USSR knows at least one US hand card,
+and it knows the US holds Defectors at one headline in 55, about one game in six
+([`../log/E9_headline_defectors.md`](../log/E9_headline_defectors.md)).
+
+* **The fix, to build with that arm and not before:** a feature bit of no width (as `headline_reveal` is) under
+  which a card in my hand that the opponent knows carries `MY_HAND` **and** `KNOWN_OPPONENT_HAND`, so that slot
+  reads "a hand card whose holder is public" on both sides. No floats added; a network without the bit sees what
+  it sees now, so every existing checkpoint is unaffected, and the bit cannot be added to a trained network
+  without retraining what it reads from those rows -- hence from scratch. The owner decides the form before it is
+  built; an appended 110-float block is the alternative and costs the floats.
+* **With it, check the search at the headline:** the rollout root plays the opponent from the raw policy, and
+  where a card is known the two roots answer models the other does not follow (searched US 16% Defectors against
+  a searched USSR dumping a US card 36%). Whether that survives a US policy that can see the mark is read on the
+  new network before anything is built for it.
+* **The human-game converter carries no known marks** (0 of 4,068 headline decisions), so reads on people's
+  positions show the network no card counting; to be fixed where the converter deals the hands, separately.
+
 ## What it does not show
 
 The level a change saturates at: the screen measures slope between 2,400M and 4,000M at lr 3e-4. T1's early
