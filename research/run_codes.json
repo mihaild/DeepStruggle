@@ -3649,57 +3649,6 @@
     "gae_lambda": 0.96
    }
   },
-  "R173": {
-   "description": "Europe Control exploiter of T1 (owner, 2026-11-25): from T1 (R170 on per-side networks) at 10,420M, the USSR seat locked, every game T1's 10,320-10,400M SWA greedy (--opponent-frac 1.0); paid +1 only for a win by Europe Control, -1 for any loss, 0 for any other win or a draw (--target-endings europe_control); T1's P56 flags kept (terminal reward); lr 3e-4; 800M.",
-   "first": "E9-A39-R169-S45@1600M+R170@10420M+R173_20261126_010329",
-   "flags": {
-    "reward_scheme": "terminal",
-    "per_player_gae": true,
-    "predeal_value_coef": 1.0,
-    "afterstate_value_coef": 1.0,
-    "afterstate_frac": 1.0,
-    "afterstate_advantage": true,
-    "target_endings": [
-     "europe_control"
-    ],
-    "opponent_frac": 1.0,
-    "opponent_checkpoints": [
-     "<parent snapshot at the branch point>"
-    ],
-    "opponent_lock_side": "ussr",
-    "opponent_temperature": 0.0,
-    "clip_eps": 0.1,
-    "compile_update": "max-autotune",
-    "zero_avoid_coef": 0.01,
-    "block_lambda": "off",
-    "mup": true,
-    "batch_size": 16384,
-    "no_blunder_window": true,
-    "gae_lambda": 0.96
-   }
-  },
-  "R180": {
-   "description": "T1 (R170 on per-side networks) continued at lr 1e-4 after saturating at ~10.4B (owner, 2026-11-25: if T1 saturates, continue it with a lower learning rate).",
-   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180_20261126_010323",
-   "flags": {
-    "reward_scheme": "terminal",
-    "per_player_gae": true,
-    "predeal_value_coef": 1.0,
-    "afterstate_value_coef": 1.0,
-    "afterstate_frac": 1.0,
-    "afterstate_advantage": true,
-    "opponent_self_pool": true,
-    "clip_eps": 0.1,
-    "compile_update": "max-autotune",
-    "zero_avoid_coef": 0.01,
-    "block_lambda": "off",
-    "lr": 0.0001,
-    "mup": true,
-    "batch_size": 16384,
-    "no_blunder_window": true,
-    "gae_lambda": 0.96
-   }
-  },
   "R172": {
    "description": "Europe Control exploiter of T1, US seat locked (owner, 2026-11-25): as R173 with the US seat; stopped at ~10M steps on a misread of R173 (2026-11-26: the read counted the target's Europe Control wins, not the exploiter's, and reported 0; R173 in fact won 1,603 of its 1,640 USSR wins by Europe Control -- research/log/E9_europe_control_exploiter.md).",
    "first": "E9-A39-R169-S45@1600M+R170@10420M+R172_20261126_083727",
@@ -3718,6 +3667,35 @@
      "<parent snapshot at the branch point>"
     ],
     "opponent_lock_side": "us",
+    "opponent_temperature": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "block_lambda": "off",
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
+  },
+  "R173": {
+   "description": "Europe Control exploiter of T1 (owner, 2026-11-25): from T1 (R170 on per-side networks) at 10,420M, the USSR seat locked, every game T1's 10,320-10,400M SWA greedy (--opponent-frac 1.0); paid +1 only for a win by Europe Control, -1 for any loss, 0 for any other win or a draw (--target-endings europe_control); T1's P56 flags kept (terminal reward); lr 3e-4; 800M.",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R173_20261126_010329",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "target_endings": [
+     "europe_control"
+    ],
+    "opponent_frac": 1.0,
+    "opponent_checkpoints": [
+     "<parent snapshot at the branch point>"
+    ],
+    "opponent_lock_side": "ussr",
     "opponent_temperature": 0.0,
     "clip_eps": 0.1,
     "compile_update": "max-autotune",
@@ -3804,6 +3782,28 @@
     "zero_avoid_coef": 0.01,
     "update_learner_rows_only": true,
     "block_lambda": "off",
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
+  },
+  "R180": {
+   "description": "T1 (R170 on per-side networks) continued at lr 1e-4 after saturating at ~10.4B (owner, 2026-11-25: if T1 saturates, continue it with a lower learning rate).",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180_20261126_010323",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "opponent_self_pool": true,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "block_lambda": "off",
+    "lr": 0.0001,
     "mup": true,
     "batch_size": 16384,
     "no_blunder_window": true,
@@ -4394,8 +4394,8 @@
     "gae_lambda": 0.96
    }
   },
-  "R204": {
-   "description": "",
+  "R205": {
+   "description": "T1's recipe (R170) with twice the data per update (--num-envs 1024 --batch-size 32768, the same 16 optimiser steps an iteration; --ref-update-freq 400,000 keeps the reference at 64 optimiser steps) -- P60 E5, a branch of T1 from 2,400M to 5,600M (owner, 2026-11-30). R204 is kept for P60 E2.",
    "first": "E9-A39-R169-S45@1600M+R170@2400M+R205_20261130_155022",
    "flags": {
     "reward_scheme": "terminal",
@@ -4840,7 +4840,7 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R201_20261130_110313": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R201",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R202_20261130_110422": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R202",
   "E9-A39-R169-S45@1600M+R170@2400M+R203_20261130_154822": "E9-A39-R169-S45@1600M+R170@2400M+R203",
-  "E9-A39-R169-S45@1600M+R170@2400M+R205_20261130_155022": "E9-A39-R169-S45@1600M+R170@2400M+R204"
+  "E9-A39-R169-S45@1600M+R170@2400M+R205_20261130_155022": "E9-A39-R169-S45@1600M+R170@2400M+R205"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
