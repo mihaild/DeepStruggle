@@ -4299,6 +4299,30 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R200": {
+   "description": "R185 with the entropy bonus off (--entropy-coef 0; zero-avoid 0.003 kept) -- one-change branch from 19,200M (owner, 2026-11-30; the gradient diagnostic: the bonus opposes PPO, cos -0.53 US).",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R200_20261130_061911",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.003,
+    "side_independent_update": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -4718,7 +4742,8 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199_20261129_104700": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A41-R199",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A42_20261129_144209": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A42",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+A42_20261129_150724": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+A42",
-  "E9-A43-R169-S45_20261129_184405": "E9-A43-R169-S45"
+  "E9-A43-R169-S45_20261129_184405": "E9-A43-R169-S45",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R200_20261130_061911": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R200"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
