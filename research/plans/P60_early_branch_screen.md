@@ -127,6 +127,18 @@ and it knows the US holds Defectors at one headline in 55, about one game in six
   it sees now, so every existing checkpoint is unaffected, and the bit cannot be added to a trained network
   without retraining what it reads from those rows -- hence from scratch. The owner decides the form before it is
   built; an appended 110-float block is the alternative and costs the floats.
+  **Checked against everything that reads those slots (the running session, 2026-11-30): nothing breaks.** The
+  network takes the eight location slots as plain inputs; the belief tracker's hypothesised cards are exactly the
+  ones not known, so they carry `MY_HAND` alone (one condition to test when built: its `place_hand` puts them in
+  `HAND_*_UNKNOWN`); the rollout root's worlds are engine states and follow the marks; `headline_reveal` writes
+  that slot on the opponent's card only; the web page takes its observations from the same engine. Two probe
+  scripts that decode a card's location as one-hot (`trunk_state_probe.py`, `card_country_interaction_probe`)
+  need adjusting before they are run on such a network. Two points of the rule, proposed and the owner's to
+  confirm: **the China card is in** (its holder is always public, so my China row carries both slots -- a
+  constant, and the rule stays one sentence); **the mark is written after the headline override**, so a card of
+  mine committed and revealed carries both (it is public) and a known card does not lose its mark during the
+  headline. While the other side is still picking, a committed card keeps its hand location, so nothing of the
+  first pick is shown.
 * **With it, check the search at the headline:** the rollout root plays the opponent from the raw policy, and
   where a card is known the two roots answer models the other does not follow (searched US 16% Defectors against
   a searched USSR dumping a US card 36%). Whether that survives a US policy that can see the mark is read on the
