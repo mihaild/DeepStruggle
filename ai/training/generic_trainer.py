@@ -2412,6 +2412,7 @@ def train_pipeline(
     value_learner_only: bool = False,
     update_learner_rows_only: bool = False,
     side_independent_update: Optional[bool] = None,
+    win_value_loss: str = "mse",
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2953,6 +2954,8 @@ def train_pipeline(
         "update_learner_rows_only": bool(update_learner_rows_only),
         # Recorded only when on: every run before it (and every A8 run) did the pooled update.
         **({"side_independent_update": True} if side_independent_update else {}),
+        # 2026-11-30: the win head's loss ("mse" every run before; "bce" its cross-entropy on sigmoid(2x)).
+        "win_value_loss": str(win_value_loss),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3435,6 +3438,7 @@ def train_pipeline(
         value_learner_only=value_learner_only,
         update_learner_rows_only=update_learner_rows_only,
         side_independent_update=bool(side_independent_update),
+        win_value_loss=win_value_loss,
         critic_prior=critic_prior_window > 0,
         critic_prior_gain=critic_prior_gain,
         critic_prior_gain_init=critic_prior_gain_init,

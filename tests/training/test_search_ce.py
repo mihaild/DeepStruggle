@@ -196,7 +196,7 @@ def test_the_ppo_ratio_cannot_overflow_to_nan() -> None:
     """
 
 
-    src = inspect.getsource(NashPGTrainer.train_step)
+    src = inspect.getsource(NashPGTrainer._train_step)
     line = next((l for l in src.splitlines() if "ratio = torch.exp(" in l), None)
     assert line is not None, "the PPO ratio is no longer computed with torch.exp"
     assert "clamp" in line, (
@@ -265,7 +265,7 @@ def test_mass_outside_the_legal_mask_is_measured_not_inferred() -> None:
     assert float((legal_wrong * (~mask).to(legal_wrong.dtype)).sum()) == 0.0
 
     # 3. the metrics exist and are registered, or none of the above reaches the log
-    src = inspect.getsource(nash_pg.NashPGTrainer.train_step)
+    src = inspect.getsource(nash_pg.NashPGTrainer._train_step)
     assert "search_target_illegal_mass_max" in src
     assert "search_target_illegal_row_frac" in src
 
@@ -389,7 +389,7 @@ def test_search_target_entropy_is_the_targets_own_entropy_and_is_logged() -> Non
     # 0 * -inf would be NaN, which would silently poison the mean for a whole iteration
     assert not torch.isnan(ent).any()
 
-    src = inspect.getsource(nash_pg.NashPGTrainer.train_step)
+    src = inspect.getsource(nash_pg.NashPGTrainer._train_step)
     assert "search_target_entropy" in src
 
     block = inspect.getsource(generic_trainer.train_pipeline)

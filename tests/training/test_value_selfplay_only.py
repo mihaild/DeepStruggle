@@ -7,8 +7,15 @@ import torch
 from ai.training.nash_pg import NashPGTrainer
 
 
+def _owner() -> SimpleNamespace:
+    """The attributes _value_loss_rows reads, with the trainer's own win-head loss (the default, MSE)."""
+    owner = SimpleNamespace(vp_coef=0.05, win_bce=False)
+    owner._win_rows = lambda v, t: NashPGTrainer._win_rows(owner, v, t)  # type: ignore[arg-type]
+    return owner
+
+
 def _loss(rows: torch.Tensor) -> torch.Tensor:
-    owner = SimpleNamespace(vp_coef=0.05)
+    owner = _owner()
     v_win = torch.tensor([0.5, -0.5, 0.0, 1.0])
     v_vp = torch.tensor([0.1, 0.2, 0.3, 0.4])
     ret_win = torch.tensor([1.0, -1.0, 1.0, -1.0])
@@ -27,7 +34,7 @@ def test_unmarked_rows_do_not_count() -> None:
 
 
 def test_categorical_value_is_refused() -> None:
-    owner = SimpleNamespace(vp_coef=0.05)
+    owner = _owner()
     with pytest.raises(ValueError, match="scalar value heads"):
         NashPGTrainer._value_loss_rows(owner, torch.zeros(2), torch.zeros(2), torch.zeros(2), torch.zeros(2),  # type: ignore[arg-type]
                                        torch.zeros(2, 3), torch.ones(2))

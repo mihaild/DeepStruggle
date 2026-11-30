@@ -1191,6 +1191,18 @@ def build_parser() -> argparse.ArgumentParser:
                              "and costs no update compute. The minibatch count stays ceil(rows / --batch-size), each "
                              "taking an even share of the learner's rows. Needs --per-player-gae (no learner target "
                              "reads a value at an opponent row) and --adv-norm-learner-only.")
+    parser.add_argument("--win-value-loss", choices=["mse", "bce"], default="mse",
+                        help="2026-11-30: how the win value head is fitted. 'mse' (the default, every run before): the "
+                             "squared error of v = tanh(x) against the target. 'bce': twice the binary cross-entropy of "
+                             "p(win) = sigmoid(2x) -- the same output read as a probability, since tanh(x) = "
+                             "2 sigmoid(2x) - 1 -- against the soft target (return + 1) / 2 (a draw 0.5), from the "
+                             "head's pre-tanh x with BCE-with-logits. Twice, so the gradient at even positions is MSE's "
+                             "(2 (v - t)); it keeps that gradient where MSE's (1 - v^2) factor vanishes at saturation. "
+                             "Applies to every row the win head is trained on: the decisions, --predeal-value-coef's and "
+                             "--afterstate-value-coef's rows and --searched-value-coef's, with the critic prior added in "
+                             "log-odds; each side's mean under --side-independent-update. v_win stays tanh(x) wherever it "
+                             "is read (GAE, the afterstate advantage, search, evals). val_loss then holds the "
+                             "cross-entropy; win_value_mse logs the squared error. Train / curriculum modes only.")
     parser.add_argument("--side-independent-update", action=argparse.BooleanOptionalAction, default=None,
                         help="--ladder-side-nets (A39) only: update the two side networks as two independent models "
                              "(owner, 2026-11-26: nothing mixes the two sides' signals). Each side's advantages are "
@@ -1586,6 +1598,9 @@ def main():
         os.environ.setdefault("CUBLASLT_WORKSPACE_SIZE", "0")
         print(f"[cuda graphs] token path: cuBLASLt workspace {os.environ['CUBLASLT_WORKSPACE_SIZE']} (graph-eviction safety)")
 
+    if args.win_value_loss != "mse" and args.mode not in ("train", "curriculum"):
+        parser.error(f"--win-value-loss {args.win_value_loss} is the NashPG update's (--mode train / curriculum); "
+                     f"--mode {args.mode} fits its values its own way")
     if args.mode in ["train", "curriculum"]:
         eff_reward_scheme = "curriculum" if args.mode == "curriculum" else args.reward_scheme
         train_pipeline(
@@ -1854,6 +1869,7 @@ def main():
             value_learner_only=args.value_learner_only,
             update_learner_rows_only=args.update_learner_rows_only,
             side_independent_update=args.side_independent_update,
+            win_value_loss=args.win_value_loss,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),

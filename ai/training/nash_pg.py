@@ -26,7 +26,7 @@ import torch.nn.functional as F
 
 import ts_engine as ts
 
-from ai.models.coldwar_net_v2 import VP_LIMIT, set_on_every_copy
+from ai.models.coldwar_net_v2 import VP_LIMIT, ColdWarNetV2, set_on_every_copy
 from ai.models.head_registry import is_side_split
 from ai.models.ladder_net import LadderNet
 from ai.models.hyperspherical import register_sphere_projection
@@ -620,6 +620,7 @@ class BaseNashPGTrainer:
         update_learner_rows_only: bool = False,  # 2026-11-26: the update reads the learner's own rows only
         side_independent_update: bool = False,  # 2026-11-26: A39's two networks updated as two independent models
         critic_prior: bool = False,  # P46b: the win head shifted by the pool's prior for the game's opponent
+        win_value_loss: str = "mse",  # 2026-11-30: 'bce' fits the win head by cross-entropy on sigmoid(2x)
         critic_prior_gain: str = "fixed",  # P46: 'fixed' (the turn line) or 'learned' (a critic-only gain g(s))
         critic_prior_gain_init: str = "line",  # P46: a learned gain starts at the turn line or at zero
         setup_block_lambda: bool = False,
@@ -1413,6 +1414,16 @@ class BaseNashPGTrainer:
         # gradient is clipped to max_grad_norm on its own. What can only be one scalar decided from both sides, or a
         # step taken on both networks' pooled rows outside the PPO update, is refused (`_check_side_independent`).
         self.side_independent_update = bool(side_independent_update)
+        #: --win-value-loss (owner, 2026-11-30): "bce" fits the win head -- on the decisions, the pre-deal, afterstate
+        #: and searched-game rows alike -- by twice the cross-entropy of p(win) = sigmoid(2x) against (target + 1) / 2,
+        #: from the head's pre-tanh x (`win_bce_rows`); "mse" is every run before, bit for bit. Each side's mean under
+        #: --side-independent-update, as the squared error. v_win is still tanh(x) everywhere it is read.
+        if win_value_loss not in WIN_VALUE_LOSSES:
+            raise ValueError(f"--win-value-loss must be one of {WIN_VALUE_LOSSES}, got {win_value_loss!r}")
+        self.win_value_loss = str(win_value_loss)
+        self.win_bce = self.win_value_loss == "bce"
+        if self.win_bce:
+            check_win_head_logits(self.active_net)
         #: Under side_independent_update: (the US network's parameters, the USSR network's), for per-side clipping.
         self._side_params: Optional[Tuple[List[nn.Parameter], List[nn.Parameter]]] = None
         if self.side_independent_update:
@@ -1793,7 +1804,8 @@ class BaseNashPGTrainer:
                        base: torch.Tensor) -> torch.Tensor:
         """The win value `v` of rows `obs` with their game's prior: sigmoid(logit p + g beta) on the rows with a prior
         (beta != 0), g = base (fixed) or base + h(s) (learned, read on those rows only -- with gradient when grad is on,
-        so the gain head trains on member-game rows alone); the other rows are returned untouched."""
+        so the gain head trains on member-game rows alone); the other rows are returned untouched. The update's (inside
+        `win_head_logits`): under --win-value-loss bce `v` is the logit `_win_in` gives and the shift is added to it."""
         has = beta != 0
         if not bool(has.any()):
             return v
@@ -1803,7 +1815,29 @@ class BaseNashPGTrainer:
             with self._amp():
                 h = self._gain_head(obs.index_select(0, idx))
             g = g.index_add(0, idx, h.to(g.dtype))
-        return prior_apply(v, g * beta.to(v.dtype), has)
+        return self._win_prior(v, g * beta.to(v.dtype), has)
+
+    def _win_rows(self, v: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """The win head's loss per row: (v - target)^2, or under --win-value-loss bce `win_bce_rows` of the logit `v`
+        (`_win_in`)."""
+        if self.win_bce:
+            return win_bce_rows(v, target)
+        return (v - target) ** 2
+
+    def _win_mean(self, v: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """`_win_rows`' mean (F.mse_loss itself under mse, so the default is the loss as it was)."""
+        if self.win_bce:
+            return win_bce_rows(v, target).mean()
+        return F.mse_loss(v, target)
+
+    def _win_in(self, out: torch.Tensor) -> torch.Tensor:
+        """The win head's output in the update (inside `win_head_logits`) as the losses read it: v_win itself, or
+        under --win-value-loss bce the logit of p(win), 2x."""
+        return 2.0 * out if self.win_bce else out
+
+    def _win_prior(self, v: torch.Tensor, shift: torch.Tensor, active: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """The critic prior on `_win_in`'s output: `prior_apply`, or `prior_apply_logit` on the logit."""
+        return (prior_apply_logit if self.win_bce else prior_apply)(v, shift, active)
 
     def _shift_node_values(self, obs: torch.Tensor, v: torch.Tensor, beta: np.ndarray, base: np.ndarray
                            ) -> torch.Tensor:
@@ -3384,6 +3418,62 @@ def prior_apply(v_win: torch.Tensor, shift: torch.Tensor, active: Optional[torch
     return torch.where(shift != 0 if active is None else active, shifted, v_win)
 
 
+#: --win-value-loss (2026-11-30): how the win head is fitted to its targets -- the squared error of tanh(x) ("mse", every
+#: run before), or the cross-entropy of p(win) = sigmoid(2x) ("bce").
+WIN_VALUE_LOSSES: Tuple[str, ...] = ("mse", "bce")
+
+
+def prior_apply_logit(z: torch.Tensor, shift: torch.Tensor, active: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """`prior_apply` in the win head's log-odds frame (--win-value-loss bce): `z` = logit p(win) = 2x for the head's
+    pre-tanh output x, shifted by `shift` on the same rows. tanh((z + shift) / 2) is prior_apply's value, without its
+    clamp of p to [1e-4, 1 - 1e-4] (which would stop the gradient of a confident head)."""
+    return torch.where(shift != 0 if active is None else active, z + shift.to(z.dtype), z)
+
+
+def win_bce_rows(z: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """--win-value-loss bce, per row: twice the binary cross-entropy of p(win) = sigmoid(z) against the soft target
+    (target + 1) / 2 (a win 1, a loss 0, a draw or an even lambda-return 0.5; clipped to [0, 1] in case a return leaves
+    [-1, 1]), computed from the logit z = 2x (BCE with logits: stable at any |x|).
+
+    Why sigmoid(2x): the head's value is tanh(x) = 2 sigmoid(2x) - 1, so p = (v + 1) / 2 = sigmoid(2x) is the same
+    reading of the same output -- v_win stays tanh(x) wherever it is read (GAE, the afterstate advantage, search).
+
+    Why twice: with t the target and v = tanh(x),
+        MSE:  d/dx (tanh x - t)^2            = 2 (v - t) (1 - v^2)      -> -2t at x = 0
+        BCE:  d/dx BCE(sigmoid(2x), (t+1)/2)  = 2 (sigmoid(2x) - (t+1)/2) = v - t   -> -t at x = 0
+    so 2 x BCE has MSE's gradient at even positions, 2 (v - t), and keeps it where MSE's vanishes: it drops the
+    (1 - v^2) factor by which a saturated tanh stops learning from a target on the other side."""
+    p = ((target.to(z.dtype) + 1.0) * 0.5).clamp(0.0, 1.0)
+    return 2.0 * F.binary_cross_entropy_with_logits(z, p, reduction="none")
+
+
+@contextlib.contextmanager
+def win_head_logits(net: nn.Module, on: bool) -> Any:
+    """Within: under `on`, every forward of `net` (and of each network inside it) returns the win head's pre-tanh x in
+    v_win's place (ColdWarNetV2.win_logit_out); off again on the way out, so every read outside sees tanh(x)."""
+    if not on:
+        yield
+        return
+    set_on_every_copy(net, "win_logit_out", True)
+    try:
+        yield
+    finally:
+        set_on_every_copy(net, "win_logit_out", False)
+
+
+def check_win_head_logits(net: nn.Module) -> None:
+    """--win-value-loss bce reads the win head before its tanh: refuse a network that has no such head -- not a
+    ColdWarNetV2 / LadderNet (whose forwards honour `win_logit_out`), or a win head (any side copy's) that is not a
+    Sequential ending in nn.Tanh. --categorical-value is fine: its distribution replaces the VP head, not the win head."""
+    if not isinstance(net, ColdWarNetV2):
+        raise ValueError(f"--win-value-loss bce needs a ColdWarNetV2 / LadderNet (a tanh win head it can read before "
+                         f"the tanh), not {type(net).__name__}")
+    heads = [(name, m) for name, m in net.named_modules() if name.split(".")[-1] == "val_win_head"]
+    bad = [name for name, m in heads if not (isinstance(m, nn.Sequential) and isinstance(m[-1], nn.Tanh))]
+    if not heads or bad:
+        raise ValueError(f"--win-value-loss bce needs every win head to end in a tanh; not so for {bad or 'any'}")
+
+
 def zero_avoid_kl(logits: torch.Tensor, mask: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     """P41 J1: the weighted mean over rows of KL(uniform || pi) on each row's legal moves,
     -mean_{legal a} log pi(a) - log|legal|: 0 at the uniform policy and at a forced move, growing without bound as
@@ -3539,7 +3629,7 @@ class NashPGTrainer(BaseNashPGTrainer):
         additive term carrying its own coefficient.
         """
         if value_logits is None:
-            return (F.mse_loss(cur_v_win, b_ret_win)
+            return (self._win_mean(cur_v_win, b_ret_win)
                     + self.vp_coef * F.mse_loss(cur_v_vp, b_ret_vp))
         # getattr for the same reason forward_with_risk uses it: active_net is typed
         # nn.Module, and these live on ColdWarNetV2.
@@ -3557,7 +3647,7 @@ class NashPGTrainer(BaseNashPGTrainer):
         # Its own coefficient, not vp_coef: cross-entropy over 41 atoms starts near ln(41) and
         # settles around 1.6, where the MSE it replaces sits near 0.04, so reusing vp_coef would
         # weight the same sub-objective about forty times harder.
-        return F.mse_loss(cur_v_win, b_ret_win) + self.value_dist_coef * cross_entropy
+        return self._win_mean(cur_v_win, b_ret_win) + self.value_dist_coef * cross_entropy
 
     def _value_loss_rows(self, cur_v_win: torch.Tensor, cur_v_vp: torch.Tensor, b_ret_win: torch.Tensor,
                          b_ret_vp: torch.Tensor, value_logits: Optional[torch.Tensor],
@@ -3566,7 +3656,7 @@ class NashPGTrainer(BaseNashPGTrainer):
         if value_logits is not None:
             raise ValueError("--value-selfplay-only is built for the scalar value heads, not --categorical-value")
         n = rows.sum().clamp(min=1.0)
-        return ((rows * (cur_v_win - b_ret_win) ** 2).sum()
+        return ((rows * self._win_rows(cur_v_win, b_ret_win)).sum()
                 + self.vp_coef * (rows * (cur_v_vp - b_ret_vp) ** 2).sum()) / n
 
     def _value_loss_sides(self, cur_v_win: torch.Tensor, cur_v_vp: torch.Tensor, b_ret_win: torch.Tensor,
@@ -3577,7 +3667,7 @@ class NashPGTrainer(BaseNashPGTrainer):
         if value_logits is not None and rows is not None:
             raise ValueError("--value-selfplay-only is built for the scalar value heads, not --categorical-value")
         w = torch.ones_like(cur_v_win) if rows is None else rows.to(cur_v_win.dtype)
-        se_win = (cur_v_win - b_ret_win) ** 2
+        se_win = self._win_rows(cur_v_win, b_ret_win)
         if value_logits is None:
             return side_mean(se_win + self.vp_coef * (cur_v_vp - b_ret_vp) ** 2, w, sides)
         two_hot = getattr(self.active_net, "two_hot")
@@ -3586,6 +3676,12 @@ class NashPGTrainer(BaseNashPGTrainer):
         return side_mean(se_win + self.value_dist_coef * cross_entropy, w, sides)
 
     def train_step(self) -> Dict[str, float]:
+        # --win-value-loss bce: the active network's forwards in the update give the win head's pre-tanh x (`_win_in`
+        # makes it the logit 2x); every read outside the update -- rollouts, GAE, evals -- still sees tanh(x).
+        with win_head_logits(self.active_net, self.win_bce):
+            return self._train_step()
+
+    def _train_step(self) -> Dict[str, float]:
         self.active_net.train()
         if self.bf16_fp32_heads:
             for _net in (self.active_net, self.reference_net, self.teacher_net):
@@ -3667,6 +3763,7 @@ class NashPGTrainer(BaseNashPGTrainer):
         loss_t, policy_loss_t, policy_loss_total_t = _z(), _z(), _z()
         cf_loss_t = _z()
         val_loss_t, kl_t, entropy_t, clip_frac_t, risk_loss_t = _z(), _z(), _z(), _z(), _z()
+        win_mse_t = _z()   # --win-value-loss bce: the decisions' squared error of tanh(z / 2), val_loss's MSE reading
         logratio_max_t, old_lp_min_t, ratio_negadv_max_t = _z(-1e30), _z(1e30), _z()
         lse_sum_t, lse_absmax_t, z_loss_t = _z(), _z(), _z()
         gap_loss_t, gap_frac_t = _z(), _z()
@@ -3810,7 +3907,8 @@ class NashPGTrainer(BaseNashPGTrainer):
                     cur_logits, cur_v_win, cur_v_vp = cur_logits.float(), cur_v_win.float(), cur_v_vp.float()
                     cur_risk = None if cur_risk is None else cur_risk.float()
                     cur_value_logits = None if cur_value_logits is None else cur_value_logits.float()
-                cur_v_win = cur_v_win.squeeze(-1)
+                # v_win, or under --win-value-loss bce the logit of p(win): every win-value term below reads it so.
+                cur_v_win = self._win_in(cur_v_win.squeeze(-1))
                 # --side-independent-update: (US, USSR) row masks; every loss below is then each side's own mean.
                 _sides = self._side_rows(b_obs)
                 if self.gain_learned and self._prior_beta_rows is not None:
@@ -3825,9 +3923,9 @@ class NashPGTrainer(BaseNashPGTrainer):
                         with self._amp():
                             _gh = self._gain_head(b_obs.index_select(0, _gi))
                         _g = _g.index_add(0, _gi, _gh.to(_g.dtype))
-                    cur_v_win = prior_apply(cur_v_win, _g * _b, _has)
+                    cur_v_win = self._win_prior(cur_v_win, _g * _b, _has)
                 elif self.critic_prior and self._prior_rows is not None:
-                    cur_v_win = prior_apply(cur_v_win, self._prior_rows.view(-1).index_select(0, b_idx))
+                    cur_v_win = self._win_prior(cur_v_win, self._prior_rows.view(-1).index_select(0, b_idx))
                 cur_v_vp = cur_v_vp.squeeze(-1)
 
                 # validate_args=False: the logits come straight from the network, and validation ran a
@@ -4163,7 +4261,8 @@ class NashPGTrainer(BaseNashPGTrainer):
                         and self._pd_tgt is not None:
                     _sel = _pd_chunks[_mb]
                     with self._amp():
-                        _pd_v = _value_only(self.active_net, self._pd_obs.index_select(0, _sel)).squeeze(-1).float()
+                        _pd_v = self._win_in(
+                            _value_only(self.active_net, self._pd_obs.index_select(0, _sel)).squeeze(-1).float())
                     if self._pd_prior is not None:
                         # The critic prior on the prediction (the target is the return against the game's opponent).
                         _pd_v = self._prior_on_rows(self._pd_obs.index_select(0, _sel), _pd_v,
@@ -4171,10 +4270,10 @@ class NashPGTrainer(BaseNashPGTrainer):
                                                     self._pd_prior[1].index_select(0, _sel))
                     if _sides is not None:
                         _pd_o = self._pd_obs.index_select(0, _sel)
-                        _pd_se = (_pd_v.float() - self._pd_tgt.index_select(0, _sel)) ** 2
+                        _pd_se = self._win_rows(_pd_v.float(), self._pd_tgt.index_select(0, _sel))
                         _pd_loss = side_mean(_pd_se, torch.ones_like(_pd_se), self._side_rows(_pd_o))
                     else:
-                        _pd_loss = F.mse_loss(_pd_v.float(), self._pd_tgt.index_select(0, _sel))
+                        _pd_loss = self._win_mean(_pd_v.float(), self._pd_tgt.index_select(0, _sel))
                     loss = loss + self.vf_coef * self.predeal_value_coef * _pd_loss
                     pd_loss_t += _pd_loss.detach()
                     pd_batches += 1
@@ -4182,16 +4281,20 @@ class NashPGTrainer(BaseNashPGTrainer):
                         and self._as_tgt is not None and self._as_kind is not None:
                     _sel = _as_chunks[_mb]
                     with self._amp():
-                        _as_v = _value_only(self.active_net, self._as_obs.index_select(0, _sel)).squeeze(-1).float()
+                        _as_v = self._win_in(
+                            _value_only(self.active_net, self._as_obs.index_select(0, _sel)).squeeze(-1).float())
                     if self._as_prior is not None:
                         # The critic prior on the prediction (the target is the return against the game's opponent).
                         _as_v = self._prior_on_rows(self._as_obs.index_select(0, _sel), _as_v,
                                                     self._as_prior[0].index_select(0, _sel),
                                                     self._as_prior[1].index_select(0, _sel))
-                    _as_se = (_as_v - self._as_tgt.index_select(0, _sel)) ** 2
+                    _as_se = self._win_rows(_as_v, self._as_tgt.index_select(0, _sel))
                     _as_l = (_as_se.mean() if _sides is None else
                              side_mean(_as_se, torch.ones_like(_as_se), self._side_rows(self._as_obs.index_select(0, _sel))))
                     loss = loss + self.vf_coef * self.afterstate_value_coef * _as_l
+                    if self.win_bce:
+                        # The logged afterstate_value_loss_<kind> stays the squared error of the value tanh(z / 2).
+                        _as_se = (torch.tanh(0.5 * _as_v.detach()) - self._as_tgt.index_select(0, _sel)) ** 2
                     _k = self._as_kind.index_select(0, _sel)
                     as_se_kind.index_add_(0, _k, _as_se.detach())
                     as_n_kind.index_add_(0, _k, torch.ones_like(_as_se))
@@ -4211,13 +4314,14 @@ class NashPGTrainer(BaseNashPGTrainer):
                 if self._sg_size and self._sg_obs is not None and self._sg_tgt is not None:
                     _si = torch.randint(self._sg_size, (self.searched_value_batch,))
                     with self._amp():   # the update's precision, as the other value passes (audit M-7)
-                        _sv = self.active_net(self._sg_obs[_si].to(self.device, torch.float32), None)[1].squeeze(-1)
+                        _sv = self._win_in(
+                            self.active_net(self._sg_obs[_si].to(self.device, torch.float32), None)[1].squeeze(-1))
                     if _sides is not None:
-                        _sg_se = (_sv.float() - self._sg_tgt[_si].to(self.device)) ** 2
+                        _sg_se = self._win_rows(_sv.float(), self._sg_tgt[_si].to(self.device))
                         _sl = side_mean(_sg_se, torch.ones_like(_sg_se),
                                         self._side_rows(self._sg_obs[_si].to(self.device, torch.float32)))
                     else:
-                        _sl = F.mse_loss(_sv.float(), self._sg_tgt[_si].to(self.device))
+                        _sl = self._win_mean(_sv.float(), self._sg_tgt[_si].to(self.device))
                     loss = loss + self.vf_coef * self.searched_value_coef * _sl
                     sg_loss_t += _sl.detach()
                     sg_batches += 1
@@ -4267,6 +4371,9 @@ class NashPGTrainer(BaseNashPGTrainer):
                 policy_loss_t += ppo_loss.detach()
                 policy_loss_total_t += policy_loss.detach()
                 val_loss_t += val_loss.detach()
+                if self.win_bce:
+                    with torch.no_grad():
+                        win_mse_t += ((torch.tanh(0.5 * cur_v_win) - b_ret_win) ** 2).mean().double()
                 kl_t += kl_div.detach()
                 entropy_t += cur_entropy.mean().detach()
                 if _seat_diag:
@@ -4333,6 +4440,9 @@ class NashPGTrainer(BaseNashPGTrainer):
             "zero_avoid_kl": float(za_loss_t) / max(1, num_updates),
             **({"head_l2_init_dist": float(hl2_t) / max(1, num_updates)} if self._head_l2_pairs else {}),
             "val_loss": val_loss_accum / max(1, num_updates),
+            # Under --win-value-loss bce val_loss holds the cross-entropy; this is the win value's squared error on the
+            # same rows (every row of the minibatch), the number val_loss's win term is under mse.
+            **({"win_value_mse": float(win_mse_t) / max(1, num_updates)} if self.win_bce else {}),
             **({"predeal_value_loss": float(pd_loss_t) / max(1, pd_batches), "predeal_rows": _pd_rows}
                if self.predeal_value_coef > 0.0 else {}),
             # The afterstate rows' value MSE by kind (after the decision, before a roll, after a roll), beside

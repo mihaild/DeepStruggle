@@ -469,6 +469,11 @@ class ColdWarNetV2(nn.Module):
     #: an fp32 copy of the trunk's output, so the logits PPO's ratio reads are not rounded to bf16. Set by the trainer;
     #: not a weight and not saved. Without autocast it changes nothing.
     fp32_heads: bool = False
+    #: --win-value-loss bce (2026-11-30): while True, every forward returns the win head's pre-tanh output x in v_win's
+    #: place instead of tanh(x), so the update can take a cross-entropy on p(win) = sigmoid(2x) without going back
+    #: through a saturated tanh. Set by the trainer around its update only (`win_head_logits`); not a weight and not
+    #: saved. False -- every read of v_win anywhere else -- is the head exactly as it was.
+    win_logit_out: bool = False
 
     def _heads_in(self, h: torch.Tensor, tokens: tuple[torch.Tensor, ...] | None
                   ) -> tuple[contextlib.AbstractContextManager, torch.Tensor, tuple[torch.Tensor, ...] | None]:
@@ -502,7 +507,7 @@ class ColdWarNetV2(nn.Module):
         if not self.categorical_value:
             vp_head = self._hd("val_vp_head", s)
             assert win_head is not None and vp_head is not None
-            return win_head(h), vp_head(h)
+            return self._win_out(win_head, h), vp_head(h)
         dist_head = self._hd("value_dist_head", s)
         assert dist_head is not None and win_head is not None
         probs = torch.softmax(dist_head(h), dim=-1)
@@ -516,7 +521,17 @@ class ColdWarNetV2(nn.Module):
         v_vp = (probs * support).sum(dim=-1, keepdim=True) / float(VP_LIMIT)
         # v_win comes from its own regressed head, not from the sign mass of this
         # distribution -- see the note where the heads are built.
-        return win_head(h), v_vp
+        return self._win_out(win_head, h), v_vp
+
+    def _win_out(self, win_head: nn.Module, h: torch.Tensor) -> torch.Tensor:
+        """The win head's output: tanh(x), or x itself (the layers before its final Tanh) under `win_logit_out`."""
+        if not self.win_logit_out:
+            return win_head(h)
+        assert isinstance(win_head, nn.Sequential) and isinstance(win_head[-1], nn.Tanh)
+        x = h
+        for i in range(len(win_head) - 1):
+            x = win_head[i](x)
+        return x
 
     def forward_value(self, obs: torch.Tensor) -> torch.Tensor:
         """forward()'s v_win alone: the trunk and the value heads, without the policy heads, whose output a

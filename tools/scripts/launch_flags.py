@@ -188,6 +188,8 @@ _BEFORE_RECORDED = {
     "adv_norm_learner_only": lambda meta: False,
     # recorded only when on (2026-11-26): a run without it updated its two side networks together
     "side_independent_update": lambda meta: False,
+    # 2026-11-30: every run before --win-value-loss fitted the win head by its squared error
+    "win_value_loss": lambda meta: "mse",
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,
