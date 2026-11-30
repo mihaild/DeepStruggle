@@ -40,8 +40,16 @@ SWAs 19,920-20,000M, greedy; against R185's SWA of the same window 2,000 deals a
 0.0495-0.0499 against 0.0495-0.0496; main critic AUC 0.812-0.814 against 0.813-0.814; explained variance 0.878-0.880
 against 0.879-0.880.
 
-* The pre-deal critic at a thirty-third of its weight is as accurate as before (at most +0.001), and the main
-  critic gained nothing from the room: at a converged state the weighting is harmless.
+* **One head, not three critics** (a correction to this record's wording and the audit's): the decision, pre-deal
+  and afterstate rows all fit each side network's one win head; the coefficients weight three kinds of row in its
+  loss.
+* **On the same games** (1,696 games of R185's play from its 20,000M state, both SWAs, paired bootstrap over
+  games): R201 minus R185 is zero to three decimals on every kind of row, every interval within ± 0.002 AUC and
+  ± 0.0005 Brier -- US decision rows AUC 0.846 / 0.846 (turns 1-3: 0.740 / 0.741), pre-deal 0.861 / 0.861,
+  afterstate 0.856 / 0.856; USSR 0.844 / 0.845, 0.860 / 0.860, 0.854 / 0.854. The two networks' values correlate
+  0.998.
+* So a thirty-third of the weight on the pre-deal rows cost the head nothing and gave the decision rows nothing:
+  at a converged state the weighting is harmless.
 
 **R202, the slow reference.** Training means over 19,600-20,000M beside R185's: entropy 0.789 against 0.788;
 per-update KL 0.00035 against 0.00036; clip fraction 1.42% against 1.46%; DEFCON-1 endings 11.9% against 12.1%.
@@ -50,6 +58,11 @@ KL to the reference through a cycle (77 iterations), by tenth: 0.0025 / 0.0057 /
 
 * The distance from the reference grows fast and then flattens near 0.011: in 5 million steps the policy does not
   travel further than it does in its first million. No stall at any point.
+* **Step to step** (each 80M SWA against the one before, 1,000 deals a side, nine steps over 19,280-20,000M):
+  R202 51.3 / 52.2 / 49.5 / 50.8 / 51.0 / 51.3 / 50.8 / 50.3 / 50.7 (mean 50.9, sd 0.74); R185 49.0 / 49.2 / 49.1
+  / 50.5 / 51.3 / 51.8 / 50.6 / 49.9 / 52.6 (mean 50.4, sd 1.27). A smaller spread under the slow reference, not
+  separable from noise on nine reads (p about 0.15), and the step gains do not add up: R202 at 20,000M is 49.6%
+  against R185 at 20,000M.
 
 **Reading.** What the audit found is true of the recipe and does not hold the ceiling down: three of its changes,
 each confirmed to act, are level within one standard error. By the plasticity probe
