@@ -1,0 +1,88 @@
+# P61: how much data per update -- play first, then update (owner, 2026-12-01)
+
+**What this is.** A trainer option that plays several rollouts before each update, so that an update can stand on
+any amount of data at the memory of today's trainer, and a sweep of 4, 8 and 16 times the data per update on
+branches of T1, beside T1 (1x) and E5 (2x), which exist. To run after P60's open checks finish.
+
+## Why
+
+P60's one change that leads is twice the data per update: from T1's 2,400M state, level with T1 after 800M of
+games on half the updates and 53.2% ± 0.8 after 1,600M, 56.1% on the same number of updates
+([`../log/P60_recipe_branches.md`](../log/P60_recipe_branches.md)). The gradient diagnostic says why it could: a
+minibatch's PPO gradient is about half noise for the US and nearly all noise for the USSR, and E5's gain is mostly
+its USSR's. Twice is the most that fits beside another trainer when the games run in parallel (11.3 GB); the
+question -- how strength per game changes as an update is given more data, and where that stops -- needs 4x to
+16x.
+
+**The policy does not change while games are played, so more games in parallel and the same games played longer
+before the update give the same kind of data.** Nothing is lost on-policy, memory stays flat, a billion steps
+costs the same GPU time; what falls is the number of updates per hour, in proportion.
+
+What the sweep answers: the data per update at which a game teaches most (the setting worth giving hardware to),
+and, read with P60's late twin, whether the ceiling moves with it. It cannot make games faster; that is what
+hardware buys.
+
+## The build (approved; no run until it is tested)
+
+`--rollouts-per-update K` (the name is the running session's to choose), default 1 and then bit-identical to
+today:
+
+1. **Play.** K consecutive rollouts of `--buffer-size` steps from the same `--num-envs` games under the frozen
+   networks, the games continuing between rollouts; each rollout's returns and advantages computed as today
+   (same bootstrapping at its end, same per-player GAE and afterstate advantage). The rows are kept where they
+   fit (off the GPU or in half precision); report the memory.
+2. **Update.** The same number of optimiser steps per update as with K = 1 (16 at T1's settings), each on K
+   times the rows: the gradient accumulated over K chunks of `--batch-size` rows, then one step. The accumulated
+   gradient must be the gradient of the loss on the whole large minibatch -- every mean in the loss (per side
+   where the recipe is per side), the advantage normalisation and any quantile taken over the whole collected
+   set or the whole large minibatch as today's code takes it over the small one, not chunk by chunk.
+3. **Counters.** `--ref-update-freq` is counted in game steps, so a run multiplies it by K to keep the reference
+   at the same number of optimiser steps (as E5 did); the KL early stop, the step clip and the learning rate are
+   per optimiser step and unchanged; snapshot, SWA and resume cadences stay in game steps.
+4. **Tests.** K = 1 bit-identical (parameter hashes after two updates). The accumulated gradient against one
+   large minibatch on the same rows, equal to float tolerance, plain and per-side. K = 2 on 512 games against
+   E5's form (1,024 games, batch 32,768) over a short stretch from the same state: the same per-update KL, clip
+   fraction and losses within noise.
+
+## The sweep
+
+**Form, as E5:** from T1's 2,400M resume state, T1's flags, 1,600M to 4,000M; one arm per GPU slot.
+
+| arm | data per update | how |
+|:---|:---|:---|
+| T1 | 1x | exists |
+| E5 (R205) | 2x | exists (1,024 games in parallel), read to 5,600M |
+| D4 | 4x | 1,024 games, K = 2 (or 512 games, K = 4, if memory beside another trainer needs it) |
+| D8 | 8x | 1,024 games, K = 4 |
+| D16 | 16x | 1,024 games, K = 8 |
+
+Batch per optimiser step and `--ref-update-freq` scaled with the data, the rate unchanged (lr 3e-4), everything
+else T1's. D8 and D4 first, side by side; D16 after.
+
+**Reads**, at 3,200M and 4,000M (SWA of the last 80M, greedy, 2,000 deals a side): against T1's same window; each
+arm against its neighbour (D4 against E5, D8 against D4, D16 against D8); B6's soup beside each; the training
+means beside T1's and E5's (per-update KL, clip fraction, entropy, explained variance, sampled endings, the US's
+self-play win rate).
+
+**What the curve says.**
+
+* Strength per game keeps rising or holds as the data grows: updates are the cheap part, and N times the hardware
+  gives the same strength in a N-th of the time at least. The arm that is best per game runs on to 5,600M and
+  beyond beside E5.
+* Strength per game turns down at some multiple: there the run has too few updates per game. Before that
+  multiple is called the limit, the arm is repeated once with twice the rate (larger batches are usually run with
+  a larger step), since at a fixed rate sixteen times fewer updates also means the policy travels less.
+* One seed each: a trend across four points is the evidence, not any single difference.
+
+**The ceiling.** If P60's late twin (R185 at 19,200M on twice the data) lifts the level, the same multiples are
+run there (4x, 8x from R185's 19,200M state, the control's 800M of updates each); if it is level, they are not.
+Written here so the decision is made on that read, not approved in advance.
+
+## Cost
+
+1,600M a leg, about 7.5 to 9 hours in a shared slot: three arms in about 16 hours of the two slots.
+
+## What it does not show
+
+More data per update on one GPU is slower learning per hour than the same data on more hardware; the sweep
+measures per game. It is read between 2,400M and 4,000M at lr 3e-4.
