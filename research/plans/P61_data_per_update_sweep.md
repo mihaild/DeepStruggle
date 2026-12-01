@@ -110,6 +110,41 @@ self-play win rate).
 run there (4x, 8x from R185's 19,200M state, the control's 800M of updates each); if it is level, they are not.
 Written here so the decision is made on that read, not approved in advance.
 
+## The reach of credit: λ with the larger batch (owner, 2026-12-01)
+
+**Batch size and λ are established before the network's form is changed** (owner).
+
+λ sets how far an outcome is credited back: a higher λ leans on what happened later in the game and less on the
+critic's estimate -- less bias from the critic's errors, more noise from dice, deals and later play. A larger
+batch averages noise and leaves bias where it was, so the best λ rises with the data per update; four times the
+data pays for about four times the reach at the same gradient noise. Today credit reaches 25 to 50 of a side's
+~220 decisions a game (per-player λ 0.96, P50), so anything paid later -- a battleground held until its region is
+scored -- reaches the policy through the critic alone. P50 compared forms of the estimator at one reach; the
+reach itself has not been varied in training. And at the ceiling the noise of the update is not what binds (the
+late twin, [`../log/P60_recipe_branches.md`](../log/P60_recipe_branches.md)), which leaves the critic's short
+view as the candidate that more data could not test and a longer reach can.
+
+One flag, `--gae-lambda 0.98` (per player; about twice the reach; the critic's own targets move with it), all
+else the control's:
+
+| arm | form | control (exists when it runs) |
+|:---|:---|:---|
+| LL (late) | L5's form: R185 from its 19,200M state, 1,024 games, batch 32,768, `--ref-update-freq 400000`, squared error, to 20,800M | L5 (R206) at the same steps; R185 at 20,000M |
+| DL (early) | D4's form and loss: T1 from its 2,400M state, 2,048 games, four times the data, to 4,000M | D4 at the same steps |
+
+* **Reads.** LL at 20,000M and 20,800M against L5's SWA of the same window and against R185's 19,920-20,000M
+  (2,000 deals a side), J1's best, B6's soup and R181's best beside the last. DL at 3,200M and 4,000M against
+  D4's same window, T1's and B6's soup beside it. For both, over the leg beside the control: explained variance
+  and critic AUC (the targets get noisier, so explained variance is expected to fall; AUC is the fair read),
+  per-update KL, clip fraction, entropy, sampled endings.
+* **Bars.** LL at 53% or over against L5 at 20,800M: the ceiling moves with the reach of credit, and the next
+  step is the reach again (0.99) there. DL as P60's early bars against D4. Level in both: λ stays at 0.96.
+* **Order, each alone on the GPU:** B2, D4, **LL**, **DL**, then D8 and D16. LL comes before DL because it asks
+  about the ceiling and its control exists now. Whether D8 and D16 run is decided on D4's reads (if four times
+  the data is not ahead of twice, sixteen times is not expected to be).
+* Not planned: λ at T1's own batch (the interaction with the batch); it is run only if DL leads and the owner
+  wants to know whether the batch was needed for it.
+
 ## Cost
 
 1,600M a leg; alone, at the rate the benchmark gives (a 512-game trainer alone makes about 107k steps a second,
