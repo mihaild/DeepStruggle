@@ -1056,12 +1056,19 @@ schedule, gradient clip and convergence, the value heads of both copies frozen; 
 held-out state is kept per side. A `--ladder-side-heads` network (shared trunk) and `--policy-head-only` on a split
 network are refused. Every student trains with plain AdamW at one rate (`--policy-lr`): the init run's muP or
 policy-head multipliers are not applied, which `metadata.json` records (`optimizer`, with the init run's settings).
-Two forms grow onto `--warmup-checkpoint` at identity, per side copy, and fine-tune:
+Three forms grow onto `--warmup-checkpoint` at identity, per side copy, and fine-tune:
 `--policy-grow-tokens --ladder-token-layers N [--ladder-token-dim D] [--ladder-token-chunk R]` (A18's token
-attention) and `--policy-grow-region-attn --ladder-region-attn-dim D [--ladder-region-attn-heads H]` (A14's region
-attention). Before the fit starts the grown network's logits and values are compared with the original's on up to
-2,048 positions of the set (refused beyond 1e-4; recorded as `grown`). Region attention adds an exact zero; the
-token path enters through exact-zero columns, so it agrees to float rounding (exactly, for R185 on a CPU).
+attention beside the trunk); `--policy-grow-card-head --ladder-head-entities both [--identity-dim N]` (the per-card
+head on a `--ladder-head-entities country` network such as R185, whose 110 card logits otherwise come from the
+trunk vector alone: each card's logit is corrected from that card's raw row, the trunk context, its learned identity
+embedding -- without one, cards of one static signature, 110 cards in 46, get the same correction
+(`research/findings/training/forward_pass_trace.md`) -- and, grown together with the token layers, its own token after
+they have attended to the board; the head's output layer starts at zero, and the identity reaches the per-country
+head too, through zero columns); and `--policy-grow-region-attn --ladder-region-attn-dim D
+[--ladder-region-attn-heads H]` (A14's region attention, on the country logits only; alone). Before the fit starts
+the grown network's logits and values are compared with the original's on up to 2,048 positions of the set (refused
+beyond 1e-4; recorded as `grown`). Region attention and the per-card head add exact zeros; the token path and the
+identity enter through exact-zero columns, so they agree to float rounding (exactly, for R185 on a CPU).
 `--mode policy-fit` refuses every flag it does not read -- an architecture flag without its grow switch, an RL
 flag such as `--lr` -- rather than ignoring it.
 
@@ -1072,9 +1079,12 @@ F="--mode policy-fit --policy-dataset $D --policy-target r64 --warmup-checkpoint
 .venv/bin/python tools/train.py $F --policy-lr 1e-3 --run-name <S0> --description "..."              # S0
 .venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-grow-tokens --ladder-token-layers 2 \
     --ladder-token-dim 128 --ladder-token-chunk 4096 --run-name <S1> --description "..."             # S1
-.venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-grow-region-attn \
-    --ladder-region-attn-dim 64 --ladder-region-attn-heads 4 --run-name <S2> --description "..."     # S2
+.venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-grow-tokens --ladder-token-layers 2 \
+    --ladder-token-dim 128 --ladder-token-chunk 4096 --policy-grow-card-head --ladder-head-entities both \
+    --identity-dim 16 --run-name <S2> --description "..."                                           # S2
 .venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-reinit --run-name <S3> --description "..." # S3
+.venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-grow-card-head --ladder-head-entities both \
+    --identity-dim 16 --run-name <S4> --description "..."                                           # S4
 ```
 
 `tools/student_read.py` reads students against their targets file, per side (US, USSR, both). The root's move
@@ -1087,11 +1097,13 @@ self-agreement on the held-out rows searched twice (`worlds2_T` > 0), and two ba
 departures -- uniform over the other legal moves (1 / (legal - 1)) and the original network's second choice. Per
 side, the realised gain of the student's argmax as the root values it on the held-out games (both seeds' mean
 lead over the network's move, `ai.training.q_fit.judged_leads`), with its coverage and the student's departure
-rate, beside the root's own cross-seed gain (`judge_xseed_leads`). `--base` defaults to the set's checkpoint.
+rate, beside the root's own cross-seed gain (`judge_xseed_leads`). `--base` defaults to the set's checkpoint. A
+student loads from its weights alone (`ladder_config_from_state_dict`), so a grown one -- token layers, the per-card
+head and its identity embeddings -- is read like any other; `--token-chunk` applies to students with a token path.
 
 ```bash
 .venv/bin/python tools/student_read.py --dataset $D --target r64 --token-chunk 4096 \
-    --students S0=<S0 run dir> S1=<S1 run dir> S2=<S2 run dir> S3=<S3 run dir> \
+    --students S0=<S0 run dir> S1=<S1 run dir> S2=<S2 run dir> S3=<S3 run dir> S4=<S4 run dir> \
     --json read.json --markdown read.md
 ```
 

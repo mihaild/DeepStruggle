@@ -119,21 +119,58 @@ def grow_tokens_state_dict(saved: Mapping[str, torch.Tensor], target: Mapping[st
     per-entity heads (inputs [identity_dim, identity_dim + token_dim): each entity's token) read the new
     path. The zero weights take gradient at once, so the token path starts learning from the first step
     (the Cell A pattern)."""
+    return grow_heads_state_dict(saved, target, token_dim=token_dim, identity_dim=0, target_identity_dim=identity_dim,
+                                 card_head=False)
+
+
+#: The per-card head (and its --ladder-head-norm), absent from a `--ladder-head-entities country` network.
+CARD_HEAD: Tuple[str, ...] = ("pe_card.", "head_norms.pe_card.")
+#: Its output layer, which LadderNet builds at zero: the grown card logits are the dense head's, exactly.
+CARD_HEAD_OUT: Tuple[str, ...] = ("pe_card.2.weight", "pe_card.2.bias")
+#: The learned identity embeddings (--identity-dim), which the per-entity heads read beside each entity's raw row.
+IDENTITY: Tuple[str, ...] = ("card_identity.", "country_identity.")
+
+
+def grow_heads_state_dict(saved: Mapping[str, torch.Tensor], target: Mapping[str, torch.Tensor], *,
+                          token_dim: int, identity_dim: int, target_identity_dim: int,
+                          card_head: bool) -> Dict[str, torch.Tensor]:
+    """The state dict of `target` -- the saved network with any of token layers (`token_dim` > 0, their width), the
+    identity embeddings (`identity_dim` > 0: the saved network has none) and the per-card head (`card_head`: it has
+    only the per-country head) added -- that computes exactly what the saved network did (P62 S2 / S4).
+
+    Every saved tensor is kept; the new modules are as `target` initialised them; the per-card head's output layer
+    must be zero there (LadderNet builds it so), so every card logit stays the dense head's; and every saved layer
+    that reads a new input reads it through zero columns: the fusion layer's last `token_dim` inputs (the global
+    token), and the per-entity heads' first layers, whose input is (identity, token, raw slots, trunk context) --
+    the identity at [0, identity_dim) when it is new and the token at [target_identity_dim, + token_dim)."""
     if any(k.startswith("region_attn.") for k in target):
-        raise ValueError("growing token layers under region attention is not defined: its input widens too")
+        raise ValueError("growing token layers, identity or the per-card head under region attention is not defined: "
+                         "its input widens too")
     extra = sorted(set(saved) - set(target) - {"keep_idx"})
     if extra:
         raise ValueError(f"the saved state has tensors the grown network lacks: {extra[:5]}")
+    if card_head and any(k.startswith(CARD_HEAD) for k in saved):
+        raise ValueError("growing the per-card head: the saved network already has one")
+    if identity_dim and any(k.startswith(IDENTITY) for k in saved):
+        raise ValueError("growing identity embeddings: the saved network already has them")
     out: Dict[str, torch.Tensor] = {}
     for name, t in target.items():
         s = saved.get(name)
         if s is not None and s.shape == t.shape:
             out[name] = s.clone()
-        elif name == FUSION and s is not None and s.shape[1] + token_dim == t.shape[1]:
+        elif name == FUSION and token_dim and s is not None and s.shape[1] + token_dim == t.shape[1]:
             out[name] = _insert_zero_cols(s, s.shape[1], token_dim)
-        elif name in ENTITY_HEADS and s is not None and s.shape[1] + token_dim == t.shape[1]:
-            out[name] = _insert_zero_cols(s, identity_dim, token_dim)
-        elif s is None and name.startswith("tok_"):
+        elif name in ENTITY_HEADS and s is not None and s.shape[1] + identity_dim + token_dim == t.shape[1]:
+            w = _insert_zero_cols(s, 0, identity_dim) if identity_dim else s
+            out[name] = _insert_zero_cols(w, target_identity_dim, token_dim) if token_dim else w.clone()
+        elif s is None and token_dim and name.startswith("tok_"):
+            out[name] = t.clone()
+        elif s is None and identity_dim and name.startswith(IDENTITY):
+            out[name] = t.clone()
+        elif s is None and card_head and name.startswith(CARD_HEAD):
+            if name in CARD_HEAD_OUT and t.any():
+                raise ValueError(f"growing the per-card head: the new network's {name} is not zero, so the card "
+                                 "logits would change")
             out[name] = t.clone()
         else:
             raise ValueError(f"cannot grow {name}: saved {None if s is None else tuple(s.shape)}, "

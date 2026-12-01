@@ -511,8 +511,16 @@ def build_parser() -> argparse.ArgumentParser:
                          "form) onto --warmup-checkpoint at identity, per side copy, and fine-tune. "
                          "--ladder-token-chunk sets the rows per token pass (memory).")
     pf.add_argument("--policy-grow-region-attn", action="store_true", default=False,
-                    help="P62 S2: grow region attention on the per-country head (--ladder-region-attn-dim / "
-                         "--ladder-region-attn-heads; A14's form) onto --warmup-checkpoint at identity and fine-tune.")
+                    help="Grow region attention on the per-country head (--ladder-region-attn-dim / "
+                         "--ladder-region-attn-heads; A14's form) onto --warmup-checkpoint at identity and fine-tune. "
+                         "Alone.")
+    pf.add_argument("--policy-grow-card-head", action="store_true", default=False,
+                    help="P62 S2 / S4: grow the per-card head onto a --ladder-head-entities country network "
+                         "(--warmup-checkpoint) at identity, per side copy -- given as --ladder-head-entities both -- "
+                         "and fine-tune: each card's logit also read from that card's own input (its raw row, the "
+                         "trunk context, its identity embedding of width --identity-dim N and, with "
+                         "--policy-grow-tokens, its token after attention), through an output layer that starts at "
+                         "zero.")
     qf = parser.add_argument_group("action-value fit (--mode q-fit): the root's per-candidate leads as values")
     qf.add_argument("--q-dataset", type=str, default=None,
                     help="A tools/distill_targets.py .npz carrying a root teacher's candidate statistics (lead_T, lead_se_T).")
@@ -1634,12 +1642,18 @@ def check_policy_fit_flags(parser: argparse.ArgumentParser, args: argparse.Names
             parser.error("--policy-grow-region-attn needs --ladder-region-attn-dim D (and optionally "
                          "--ladder-region-attn-heads)")
         own |= {"ladder_region_attn_dim", "ladder_region_attn_heads"}
+    if args.policy_grow_card_head:
+        if args.ladder_head_entities != "both":
+            parser.error("--policy-grow-card-head grows a --ladder-head-entities country network to both: give "
+                         "--ladder-head-entities both (and --identity-dim N for the cards' identity embeddings)")
+        own |= {"ladder_head_entities", "identity_dim"}
     defaults = vars(build_parser().parse_args([]))
     ignored = sorted(next((o for o in a.option_strings if o.startswith("--")), a.dest) for a in parser._actions
                      if a.dest in defaults and a.dest not in own and getattr(args, a.dest) != defaults[a.dest])
     if ignored:
         parser.error(f"--mode policy-fit does not read {', '.join(ignored)} (refused rather than ignored; an "
-                     f"architecture flag takes its grow switch, --policy-grow-tokens or --policy-grow-region-attn)")
+                     f"architecture flag takes its grow switch, --policy-grow-tokens, --policy-grow-card-head or "
+                     f"--policy-grow-region-attn)")
     return own
 
 
@@ -2030,6 +2044,8 @@ def main():
                             grow_token_dim=args.ladder_token_dim, token_chunk=args.ladder_token_chunk,
                             grow_region_attn_dim=args.ladder_region_attn_dim if args.policy_grow_region_attn else 0,
                             grow_region_attn_heads=args.ladder_region_attn_heads,
+                            grow_card_head=args.policy_grow_card_head,
+                            grow_identity_dim=args.identity_dim if args.policy_grow_card_head else 0,
                             seed=args.seed if args.seed is not None else 44,
                             device=args.device),
             run_name=args.run_name, description=args.description, output_dir=args.output_dir,

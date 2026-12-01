@@ -29,6 +29,9 @@ network's move), over the rows where the root searched the move (`coverage`), wi
 argmax is not the network's) beside it, and the root's own cross-seed gain as the bar (`ai.training.q_fit`:
 `judged_leads`, `judge_xseed_leads`). The held-out rows read are those searched twice (`worlds2_T` > 0).
 
+A student's network is rebuilt from its weights alone (`ladder_config_from_state_dict`), so every grown form -- token
+layers (S1), the per-card head with its identity embeddings (S4) and both (S2) -- is read as it was fitted.
+
     PYTHONPATH=.:build/release .venv/bin/python tools/student_read.py --dataset targets.npz --target r64 \\
         --students S0=<run0> S1=<run1>/policy_fit_best_heldout.pt --token-chunk 4096 --json read.json
 """

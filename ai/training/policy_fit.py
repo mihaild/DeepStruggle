@@ -26,9 +26,11 @@ reading is also written per side (`*_us`, `*_ussr`), and the best held-out state
 --ladder-side-heads network (a shared trunk) is refused. Every student trains with plain AdamW at one rate: the
 init run's muP or policy-head rate multipliers are not applied (recorded in metadata.json, `optimizer`).
 
-**Grown students** (P62 S1 / S2): `grow_token_layers` grows A18's token attention, `grow_region_attn_dim` A14's
-region attention, onto the init network at identity (`grow_student`, per side copy); the fit checks that the grown
-network's logits and values equal the original's on the data before it starts and records the check (`grown`).
+**Grown students** (P62 S1 / S2 / S4): `grow_token_layers` grows A18's token attention, `grow_card_head` the per-card
+head (a `--ladder-head-entities country` network grown to `both`, with `grow_identity_dim` identity embeddings so it
+can tell cards of one static signature apart), together or alone, and `grow_region_attn_dim` A14's region attention
+alone, onto the init network at identity (`grow_student`, per side copy); the fit checks that the grown network's
+logits and values equal the original's on the data before it starts and records the check (`grown`).
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ import torch.nn.functional as F
 
 import ts_engine as ts
 from ai.models.coldwar_net_v2 import set_on_every_copy
-from ai.models.grow import grow_tokens_state_dict
+from ai.models.grow import grow_heads_state_dict
 from ai.models.head_registry import HEAD_NORMS, POLICY_HEADS, SIDE_NET_COPY, VALUE_HEADS, head_of
 from ai.models.hyperspherical import register_sphere_projection
 from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
@@ -98,9 +100,14 @@ class PolicyFitConfig:
     grow_token_dim: int = 128
     #: Rows per token-path pass (--ladder-token-chunk; memory only), for a student with a token path.
     token_chunk: int = 0
-    #: P62 S2: grow region attention on the per-country head (A14's form) at identity before the fit; 0 = off.
+    #: Region attention on the per-country head (A14's form) grown at identity before the fit; 0 = off. Alone.
     grow_region_attn_dim: int = 0
     grow_region_attn_heads: int = 4
+    #: P62 S2 / S4: grow the per-card head (--ladder-head-entities country -> both) at identity before the fit, with
+    #: token layers (S2) or alone (S4).
+    grow_card_head: bool = False
+    #: With `grow_card_head`: identity embeddings of this width (--identity-dim) grown with it; 0 = none.
+    grow_identity_dim: int = 0
     seed: int = 44
     device: str = "cuda"
     bf16: bool = True
@@ -170,35 +177,63 @@ def _join_sides(us: Dict[str, torch.Tensor], ussr: Dict[str, torch.Tensor]) -> D
 
 
 def grow_student(sd: Dict[str, torch.Tensor], lcfg: Dict[str, Any], dev: torch.device | str, *,
-                 token_layers: int = 0, token_dim: int = 128, region_attn_dim: int = 0,
-                 region_attn_heads: int = 4) -> Tuple[LadderNet, Dict[str, Any]]:
-    """The network of `sd` (ladder configuration `lcfg`) with one form grown onto it at identity -- it computes exactly
+                 token_layers: int = 0, token_dim: int = 128, card_head: bool = False, identity_dim: int = 0,
+                 region_attn_dim: int = 0, region_attn_heads: int = 4) -> Tuple[LadderNet, Dict[str, Any]]:
+    """The network of `sd` (ladder configuration `lcfg`) with forms grown onto it at identity -- it computes exactly
     what `sd` does until it trains (P62):
 
-    * `token_layers` -- A18's token attention beside the trunk (`grow_tokens_state_dict`: the token path at its fresh
-      initialisation, read by the fusion layer and the per-entity heads through zero weights);
+    * `token_layers` -- A18's token attention beside the trunk (the token path at its fresh initialisation, read by
+      the fusion layer and the per-entity heads through zero weights);
+    * `card_head` -- the per-card head (`--ladder-head-entities country` grown to `both`): each card's logit corrected
+      from that card's own input -- its identity and, with token layers, its token after attention, its raw row, the
+      trunk context -- through an output layer that starts at zero;
+    * `identity_dim` -- with `card_head`, the learned identity embeddings (`--identity-dim`) the per-entity heads read
+      beside each entity's raw row, which tell apart cards of one static signature (110 cards, 46 signatures); the
+      per-country head reads its countries' through zero columns;
     * `region_attn_dim` -- A14's region attention on the per-country head's inputs (its output projection starts at
-      zero, so the new keys load as built).
+      zero), alone.
 
-    A --ladder-side-nets network is grown per side copy (each copy's keys through the grower under their plain names);
-    both copies get the same fresh weights, as the side split itself starts its copies alike. Returns the model and its
-    ladder configuration."""
-    if bool(token_layers) == bool(region_attn_dim):
-        raise ValueError("grow_student grows exactly one form: token layers or region attention")
-    if token_layers:
-        if lcfg.get("token_layers"):
-            raise SystemExit("growing token layers: the network already has a token path")
+    Token layers, the per-card head and identity grow together (`grow.grow_heads_state_dict`). A --ladder-side-nets
+    network is grown per side copy (each copy's keys through the grower under their plain names); both copies get
+    the same fresh weights, as the side split itself starts its copies alike. Returns the model and its ladder
+    configuration."""
+    heads = bool(token_layers) or card_head
+    if heads == bool(region_attn_dim):
+        raise ValueError("grow_student grows token layers and / or the per-card head, or region attention alone")
+    if identity_dim and not card_head:
+        raise SystemExit("growing identity embeddings is for the per-card head (--policy-grow-card-head)")
+    if heads:
         if lcfg.get("region_attn_dim"):
-            raise SystemExit("growing token layers under region attention is not defined (its input widens too)")
-        new = {**lcfg, "token_layers": int(token_layers), "token_dim": int(token_dim)}
+            raise SystemExit("growing token layers or the per-card head under region attention is not defined (its "
+                             "input widens too)")
+        new = dict(lcfg)
+        if token_layers:
+            if lcfg.get("token_layers"):
+                raise SystemExit("growing token layers: the network already has a token path")
+            new |= {"token_layers": int(token_layers), "token_dim": int(token_dim)}
+        if card_head:
+            if lcfg.get("head_entities") != "country" or not lcfg.get("per_entity_heads"):
+                raise SystemExit(f"growing the per-card head: it grows a --ladder-head-entities country network to "
+                                 f"both; this one has head_entities={lcfg.get('head_entities')!r} and per-entity "
+                                 f"heads {lcfg.get('per_entity_heads')}")
+            new["head_entities"] = "both"
+        if identity_dim:
+            if lcfg.get("identity_dim"):
+                raise SystemExit(f"growing identity embeddings: the network already has them "
+                                 f"(width {lcfg.get('identity_dim')})")
+            new["identity_dim"] = int(identity_dim)
         model = create_ladder_net(dev, **new)
         target = model.state_dict()
-        t, ident = int(getattr(model, "token_dim")), int(getattr(model, "identity_dim"))
-        if lcfg.get("side_nets"):
-            grown = _join_sides(*(grow_tokens_state_dict(_side_keys(sd, s), _side_keys(target, s), t, ident)
-                                  for s in (0, 1)))
-        else:
-            grown = grow_tokens_state_dict(sd, target, t, ident)
+        kw = dict(token_dim=int(getattr(model, "token_dim")) if token_layers else 0, identity_dim=int(identity_dim),
+                  target_identity_dim=int(getattr(model, "identity_dim")), card_head=bool(card_head))
+        try:
+            if lcfg.get("side_nets"):
+                grown = _join_sides(*(grow_heads_state_dict(_side_keys(sd, s), _side_keys(target, s), **kw)
+                                      for s in (0, 1)))
+            else:
+                grown = grow_heads_state_dict(sd, target, **kw)
+        except ValueError as e:
+            raise SystemExit(f"growing the student: {e}") from e
         model.load_state_dict(grown, strict=True)
         return model, new
     if lcfg.get("region_attn_dim"):
@@ -283,10 +318,13 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
         raise SystemExit("policy fit: a --ladder-side-heads network shares its trunk between the sides, so one side's "
                          "rows would train the other's policy; only --ladder-side-nets networks are fitted per side")
     side_split = bool(lcfg.get("side_nets"))
-    grow = cfg.grow_token_layers > 0 or cfg.grow_region_attn_dim > 0
-    if cfg.grow_token_layers and cfg.grow_region_attn_dim:
-        raise SystemExit("grow token layers or region attention, not both (growing tokens under region attention "
-                         "is not defined)")
+    grow = cfg.grow_token_layers > 0 or cfg.grow_region_attn_dim > 0 or cfg.grow_card_head
+    if cfg.grow_region_attn_dim and (cfg.grow_token_layers or cfg.grow_card_head):
+        raise SystemExit("region attention grows alone, not both it and token layers or the per-card head (their "
+                         "inputs widen under it, which is not defined)")
+    if cfg.grow_identity_dim and not cfg.grow_card_head:
+        raise SystemExit("--identity-dim grows identity embeddings for the per-card head: it needs "
+                         "--policy-grow-card-head")
     if grow and (cfg.reinit or cfg.arch or cfg.head_only or cfg.reinit_heads):
         raise SystemExit("a grown student starts as --warmup-checkpoint's network exactly and fine-tunes it: not with "
                          "--policy-reinit, --policy-arch, --policy-head-only or --policy-reinit-heads")
@@ -305,6 +343,7 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
         original = create_ladder_net(dev, **lcfg)
         original.load_state_dict(sd, strict=True)
         model, lcfg = grow_student(sd, lcfg, dev, token_layers=cfg.grow_token_layers, token_dim=cfg.grow_token_dim,
+                                   card_head=cfg.grow_card_head, identity_dim=cfg.grow_identity_dim,
                                    region_attn_dim=cfg.grow_region_attn_dim,
                                    region_attn_heads=cfg.grow_region_attn_heads)
         model = model.to(dev)
@@ -412,7 +451,10 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
     if original is not None:
         probe = torch.from_numpy(np.concatenate([np.flatnonzero(is_us)[:1024], np.flatnonzero(~is_us)[:1024]])).to(dev)
         div = divergence(model, original, codes.decode(x_dev[probe]), m_dev[probe])
-        grown_meta = {"form": "token_layers" if cfg.grow_token_layers else "region_attn",
+        forms = ([f"token_layers({cfg.grow_token_layers}x{cfg.grow_token_dim})"] if cfg.grow_token_layers else []) + \
+            ([f"card_head(identity {cfg.grow_identity_dim})"] if cfg.grow_card_head else []) + \
+            ([f"region_attn({cfg.grow_region_attn_dim})"] if cfg.grow_region_attn_dim else [])
+        grown_meta = {"form": "+".join(forms),
                       "added_parameters": n_params - sum(p.numel() for p in original.parameters()),
                       "identity_rows": int(probe.numel()), **div}
         print(f"grown at identity ({grown_meta['form']}, +{grown_meta['added_parameters'] / 1e6:.3f}M parameters): "

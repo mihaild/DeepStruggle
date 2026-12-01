@@ -1,6 +1,7 @@
 """P62's policy fit on side-split networks and its grown students: each side's copy is fitted on its own rows only,
-both value paths frozen; token attention (A18's form) and region attention (A14's form) grown at identity per side
-copy start as the original exactly; the flags policy fit does not read are refused; and the per-side reading tool."""
+both value paths frozen; token attention (A18's form), the per-card head with identity embeddings (alone: S4; with
+token attention: S2) and region attention (A14's form) grown at identity per side copy start as the original
+exactly; the flags policy fit does not read are refused; and the per-side reading tool."""
 
 from __future__ import annotations
 
@@ -25,12 +26,33 @@ from tools import student_read
 from tools.lib.engine_fingerprint import fingerprint
 
 SPLIT: Dict[str, Any] = {**SHALLOW, "side_nets": True}
-#: The two grown forms at test size: (PolicyFitConfig fields, grow_student keywords, the new modules' name).
-FORMS: Dict[str, Tuple[Dict[str, int], Dict[str, int], str]] = {
-    "tokens": (dict(grow_token_layers=2, grow_token_dim=16), dict(token_layers=2, token_dim=16), "tok_"),
+#: The grown forms at test size: (PolicyFitConfig fields, grow_student keywords, the new modules' names).
+FORMS: Dict[str, Tuple[Dict[str, Any], Dict[str, Any], Tuple[str, ...]]] = {
+    "tokens": (dict(grow_token_layers=2, grow_token_dim=16), dict(token_layers=2, token_dim=16), ("tok_",)),
     "region": (dict(grow_region_attn_dim=16, grow_region_attn_heads=4), dict(region_attn_dim=16, region_attn_heads=4),
-               "region_attn."),
+               ("region_attn.",)),
+    # S4: the per-card head alone, with the cards' identity embeddings.
+    "card_head": (dict(grow_card_head=True, grow_identity_dim=8), dict(card_head=True, identity_dim=8),
+                  ("pe_card.", "card_identity.")),
+    # S2: the per-card head reading each card's token after the grown token layers.
+    "tokens_card_head": (dict(grow_token_layers=2, grow_token_dim=16, grow_card_head=True, grow_identity_dim=8),
+                         dict(token_layers=2, token_dim=16, card_head=True, identity_dim=8),
+                         ("tok_", "pe_card.", "card_identity.")),
 }
+#: A grown form's added widths: (token, identity).
+WIDTHS: Dict[str, Tuple[int, int]] = {"tokens": (16, 0), "region": (0, 0), "card_head": (0, 8),
+                                      "tokens_card_head": (16, 8)}
+
+
+def _widened(v: torch.Tensor, key: str, tok: int, ident: int) -> torch.Tensor:
+    """An original layer as the grown network must hold it: the fusion layer with `tok` zero columns appended (the
+    global token), a per-entity head's first layer with `ident` zero columns in front (the identity) and `tok` after
+    them (the entity's token)."""
+    def ins(w: torch.Tensor, at: int, n: int) -> torch.Tensor:
+        return torch.cat([w[:, :at], w.new_zeros(w.shape[0], n), w[:, at:]], 1)
+    if key.endswith("fusion_in.0.weight"):
+        return ins(v, v.shape[1], tok)
+    return ins(ins(v, 0, ident), ident, tok)
 
 
 def _trained_split(tmp: Path, seed: int = 0) -> str:
@@ -100,16 +122,21 @@ def test_a_grown_student_computes_the_original_exactly_on_both_sides(tmp_path: P
     assert cfg is not None
     grown, gcfg = grow_student(sd, cfg, "cpu", **FORMS[form][1])
     grown.eval()
-    new = FORMS[form][2]
     keys = grown.state_dict()
-    assert any(k.startswith(new) for k in keys) and any(k.startswith("ussr_net." + new) for k in keys)
+    for new in FORMS[form][2]:
+        assert any(k.startswith(new) for k in keys) and any(k.startswith("ussr_net." + new) for k in keys), new
     assert gcfg["side_nets"] is True
+    if "card_head" in form:
+        assert gcfg["head_entities"] == "both" and gcfg["identity_dim"] == 8
+        assert ladder_config_from_state_dict(dict(keys)) == gcfg
     # Region attention adds exactly zero (x + 0), so its student is bit-for-bit the original. The token student's
     # fusion layer and per-entity heads read the new path through exactly-zero columns, but a GEMM over the wider
     # input may sum in another order: it agrees to rounding (float32 1e-5, float64 1e-12; R185 on a CPU: exactly),
     # and the structure that makes it the same function is checked exactly below.
     legal = masks > 0
-    tol = {"region": (0.0, 0.0), "tokens": (1e-5, 1e-12)}[form]
+    # The per-card head adds an exact zero to every card logit (its output layer is zero), but the identity columns
+    # widen the per-country head's first layer: to rounding, as the token path.
+    tol = (0.0, 0.0) if form == "region" else (1e-5, 1e-12)
     for dtype, t in ((torch.float32, tol[0]), (torch.float64, tol[1])):
         with torch.no_grad():
             a, b = grown.to(dtype)(obs.to(dtype), masks), base.to(dtype)(obs.to(dtype), masks)
@@ -123,15 +150,16 @@ def test_a_grown_student_computes_the_original_exactly_on_both_sides(tmp_path: P
     div = divergence(grown, base, obs, masks)
     assert all(v <= tol[0] for v in div.values()), div
     gsd = grown.state_dict()
+    tok, ident = WIDTHS[form]
     for k, v in sd.items():                       # every original tensor kept, widened only by exact zeros
         g = gsd[k]
         if g.shape == v.shape:
             assert torch.equal(g, v), k
         else:
-            assert form == "tokens" and g.shape[1] == v.shape[1] + 16, k
-            ident = 0 if k.endswith("fusion_in.0.weight") else int(getattr(grown, "identity_dim"))
-            at = v.shape[1] if k.endswith("fusion_in.0.weight") else ident
-            assert not g[:, at:at + 16].any() and torch.equal(torch.cat([g[:, :at], g[:, at + 16:]], 1), v), k
+            assert torch.equal(g, _widened(v, k, tok, ident)), k
+    if "card_head" in form:
+        for pre in ("", "ussr_net."):             # the card logits are the dense head's: its output layer is zero
+            assert not gsd[pre + "pe_card.2.weight"].any() and not gsd[pre + "pe_card.2.bias"].any()
     if form == "region":
         for pre in ("", "ussr_net."):
             assert not gsd[pre + "region_attn.out.weight"].any() and not gsd[pre + "region_attn.out.bias"].any()
@@ -169,7 +197,8 @@ def test_a_per_side_fit_moves_only_that_side_s_copy_and_never_a_value_head(tmp_p
     assert all(mine(k) for k in moved), sorted(k for k in moved if not mine(k))[:5]
     assert not any(head_of(k) in VALUE_HEADS for k in moved)
     if form != "plain":
-        assert any(FORMS[form][2] in k for k in moved), "the grown layers did not train"
+        for new in FORMS[form][2]:
+            assert any(new in k for k in moved), f"the grown {new} did not train"
 
 
 def test_a_fit_on_both_sides_reads_each_side_and_moves_both_copies(tmp_path: Path) -> None:
@@ -204,10 +233,63 @@ def test_a_side_split_student_from_scratch_builds_and_trains(tmp_path: Path) -> 
     (dict(grow_token_layers=2, grow_region_attn_dim=16), "not both"),
     (dict(head_only=True), "one per side"),
     (dict(token_chunk=64), "no token path"),
+    (dict(grow_card_head=True, grow_region_attn_dim=16), "alone"),
+    (dict(grow_identity_dim=8), "needs --policy-grow-card-head"),
 ])
 def test_a_fit_refuses_what_it_cannot_do(tmp_path: Path, over: Dict[str, Any], match: str) -> None:
     with pytest.raises(SystemExit, match=match):
         _fit(_dataset(tmp_path), _trained_split(tmp_path), tmp_path, **over)
+
+
+def test_the_card_head_grows_only_onto_a_country_head_network(tmp_path: Path) -> None:
+    sd = torch.load(_trained_split(tmp_path), weights_only=True)
+    cfg = ladder_config_from_state_dict(sd)
+    assert cfg is not None
+    _, both = grow_student(sd, cfg, "cpu", card_head=True)
+    assert both["head_entities"] == "both" and both["identity_dim"] == 0
+    with pytest.raises(SystemExit, match="head_entities='both'"):
+        grow_student(grow_student(sd, cfg, "cpu", card_head=True)[0].state_dict(), both, "cpu", card_head=True)
+    with pytest.raises(SystemExit, match="already has them"):
+        grow_student(sd, {**cfg, "identity_dim": 8}, "cpu", card_head=True, identity_dim=8)
+
+
+def test_the_identity_tells_apart_the_cards_their_rows_do_not(tmp_path: Path) -> None:
+    """The point of the identity (forward_pass_trace: 110 cards, 46 static signatures): two cards with the same row get
+    the same per-card correction from a head without it, different ones with it. Read with the heads' output layers
+    made non-zero (as training makes them), on a position where two legal cards' rows coincide."""
+    ck = _trained_split(tmp_path)
+    sd = torch.load(ck, weights_only=True)
+    cfg = ladder_config_from_state_dict(sd)
+    assert cfg is not None
+    obs, masks, _ = _rows(_dataset(tmp_path), _load(ck))
+    found = None
+    for i in range(obs.shape[0]):
+        base = create_ladder_net("cpu", **cfg)
+        rows = obs[i, base.CARD_OFFSET:base.CARD_OFFSET + base.CARD_SIZE].view(110, -1)
+        legal = [c for c in range(110) if masks[i, c]]
+        pairs = [(a, b) for j, a in enumerate(legal) for b in legal[j + 1:] if torch.equal(rows[a], rows[b])]
+        if pairs:
+            found = (i, *pairs[0])
+            break
+    assert found is not None, "no position with two legal cards of one row"
+    i, a, b = found
+    corr = {}
+    for ident in (0, 8):
+        grown, _ = grow_student(sd, cfg, "cpu", card_head=True, identity_dim=ident)
+        torch.manual_seed(1)
+        with torch.no_grad():
+            for pre in ("", "ussr_net."):
+                out = grown.get_submodule(pre + "pe_card.2")
+                assert isinstance(out, torch.nn.Linear)
+                out.weight.normal_()
+        grown.eval()
+        with torch.no_grad():
+            logits = grown(obs[i:i + 1], masks[i:i + 1])[0][0]
+        corr[ident] = float(logits[a] - logits[b])
+    base_logits = _load(ck)(obs[i:i + 1], masks[i:i + 1])[0][0].detach()
+    dense = float(base_logits[a] - base_logits[b])
+    assert abs(corr[0] - dense) < 1e-5, "without an identity the two cards' corrections should be equal"
+    assert abs(corr[8] - dense) > 1e-4, "with an identity the two cards' corrections should differ"
 
 
 def test_a_side_heads_network_is_refused(tmp_path: Path) -> None:
@@ -228,6 +310,10 @@ BASE = ["--mode", "policy-fit", "--policy-dataset", "t.npz", "--warmup-checkpoin
     ["--lr", "1e-3"],                                               # the RL rate, not --policy-lr
     ["--policy-grow-tokens"],                                       # the switch without the layers
     ["--policy-grow-region-attn"],
+    ["--policy-grow-card-head"],                                    # the switch without --ladder-head-entities both
+    ["--policy-grow-card-head", "--ladder-head-entities", "country"],
+    ["--ladder-head-entities", "both"],                             # the form without its switch
+    ["--identity-dim", "16"],
 ])
 def test_flags_policy_fit_would_ignore_are_refused(extra: list) -> None:
     p = build_parser()
@@ -245,6 +331,10 @@ def test_the_grow_flags_are_read_behind_their_switches() -> None:
                                                          "--ladder-region-attn-heads", "4"]))
     assert {"ladder_region_attn_dim", "ladder_region_attn_heads"} <= own
     assert "ladder_token_layers" not in own
+    own = check_policy_fit_flags(p, p.parse_args(BASE + ["--policy-grow-card-head", "--ladder-head-entities", "both",
+                                                         "--identity-dim", "16", "--policy-grow-tokens",
+                                                         "--ladder-token-layers", "2"]))
+    assert {"policy_grow_card_head", "ladder_head_entities", "identity_dim", "ladder_token_layers"} <= own
 
 
 def test_the_judged_leads_average_the_seeds_that_have_the_move() -> None:
@@ -324,3 +414,19 @@ def test_the_reader_reads_a_student_per_side_against_both_departure_definitions(
         assert orig["gain"][side]["departure_rate"] == 0.0 and orig["gain"][side]["gain"] == 0.0
         assert "gain_judge_xseed" in r["bars"][side]
     assert set(r["students"]["S0"]["gain"]) == {"US", "USSR", "both"}
+
+
+@pytest.mark.parametrize("form", ["card_head", "tokens_card_head"])
+def test_the_reader_reads_a_card_head_student(tmp_path: Path, form: str) -> None:
+    """S4 and S2 (the per-card head, with identity, alone or with token layers) load from their weights alone."""
+    ck = _trained_split(tmp_path)
+    ds = _with_statistics(_dataset(tmp_path), _load(ck))
+    run = _fit(ds, ck, tmp_path, **FORMS[form][0])
+    out = tmp_path / "read.json"
+    assert student_read.main(["--dataset", ds, "--target", "16", "--base", ck, "--device", "cpu", "--token-chunk", "64",
+                              "--students", f"{form}={run}", "--json", str(out)]) == 0
+    r = json.load(open(out))
+    assert set(r["students"][form]["gain"]) == {"US", "USSR", "both"}
+    cfg = ladder_config_from_state_dict(torch.load(os.path.join(run, "policy_fit_last.pt"), weights_only=True))
+    assert cfg is not None and cfg["head_entities"] == "both" and cfg["identity_dim"] == 8
+    assert cfg["token_layers"] == (2 if form == "tokens_card_head" else 0)
