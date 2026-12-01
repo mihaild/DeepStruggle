@@ -1049,6 +1049,52 @@ fine-tune and `--policy-reinit`. With `--policy-kl-anchor` the anchor is the tra
 before the reset. `ai/eval/departure_probe.py --target <name>` asks
 whether the departures can be read from the trunk.
 
+**Per side and grown students (P62).** A `--ladder-side-nets` network (A39 / A40, R185) is fitted as the two
+independent models it is: each side's copy on its own side's rows only (routed by I_AM_US), with its own AdamW,
+schedule, gradient clip and convergence, the value heads of both copies frozen; every reading in
+`policy_fit_metrics.jsonl` is also written per side (`train_fit_us`, `held_agree_dep_ussr`, ...) and the best
+held-out state is kept per side. A `--ladder-side-heads` network (shared trunk) and `--policy-head-only` on a split
+network are refused. Every student trains with plain AdamW at one rate (`--policy-lr`): the init run's muP or
+policy-head multipliers are not applied, which `metadata.json` records (`optimizer`, with the init run's settings).
+Two forms grow onto `--warmup-checkpoint` at identity, per side copy, and fine-tune:
+`--policy-grow-tokens --ladder-token-layers N [--ladder-token-dim D] [--ladder-token-chunk R]` (A18's token
+attention) and `--policy-grow-region-attn --ladder-region-attn-dim D [--ladder-region-attn-heads H]` (A14's region
+attention). Before the fit starts the grown network's logits and values are compared with the original's on up to
+2,048 positions of the set (refused beyond 1e-4; recorded as `grown`). Region attention adds an exact zero; the
+token path enters through exact-zero columns, so it agrees to float rounding (exactly, for R185 on a CPU).
+`--mode policy-fit` refuses every flag it does not read -- an architecture flag without its grow switch, an RL
+flag such as `--lr` -- rather than ignoring it.
+
+```bash
+D=/workspace/data/datasets/p62/targets.npz
+CK=<R185 swa_19920-20000M.pt>
+F="--mode policy-fit --policy-dataset $D --policy-target r64 --warmup-checkpoint $CK --policy-epochs 60"
+.venv/bin/python tools/train.py $F --policy-lr 1e-3 --run-name <S0> --description "..."              # S0
+.venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-grow-tokens --ladder-token-layers 2 \
+    --ladder-token-dim 128 --ladder-token-chunk 4096 --run-name <S1> --description "..."             # S1
+.venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-grow-region-attn \
+    --ladder-region-attn-dim 64 --ladder-region-attn-heads 4 --run-name <S2> --description "..."     # S2
+.venv/bin/python tools/train.py $F --policy-lr 1e-3 --policy-reinit --run-name <S3> --description "..." # S3
+```
+
+`tools/student_read.py` reads students against their targets file, per side (US, USSR, both). The root's move
+has up to three definitions, each read where the file has its fields: `pick` -- (a) the z2 decision rule's pick
+(`pick_T`, second seed `pick2_T`); `top_q` -- (b) the wider one, the root's top-valued candidate (the largest
+`q_T` over `cand_T`; `q2_T` / `cand2_T`); `target_top` -- the improved policy's top move (`acts_T[:, 0]`), what
+policy-fit's own metrics read. A departure is a row where the root's move is not `net_argmax`. Per definition:
+the training fit on the training departures, the held-out agreement on departures and overall, the root's
+self-agreement on the held-out rows searched twice (`worlds2_T` > 0), and two baselines on the held-out
+departures -- uniform over the other legal moves (1 / (legal - 1)) and the original network's second choice. Per
+side, the realised gain of the student's argmax as the root values it on the held-out games (both seeds' mean
+lead over the network's move, `ai.training.q_fit.judged_leads`), with its coverage and the student's departure
+rate, beside the root's own cross-seed gain (`judge_xseed_leads`). `--base` defaults to the set's checkpoint.
+
+```bash
+.venv/bin/python tools/student_read.py --dataset $D --target r64 --token-chunk 4096 \
+    --students S0=<S0 run dir> S1=<S1 run dir> S2=<S2 run dir> S3=<S3 run dir> \
+    --json read.json --markdown read.md
+```
+
 `tools/train.py --mode q-fit --q-dataset <npz> --q-target <name> --warmup-checkpoint <pt>` fits
 those statistics instead: an action-value head on a copy of the network, so that each candidate's
 predicted value less the network's move's is its lead, weighted by 1 / SE^2 (`--q-weighting unit`

@@ -18,6 +18,17 @@ Three numbers per evaluation, the plan's cell readings:
    first, on the same departures: the ceiling (2) can reach.
 
 The z2 picks are read alike (`*_pick`): where the root's own decision departs from the network's move.
+
+**Per side** (P62, owner 2026-12-01): a --ladder-side-nets network (A39 / A40) is two independent models, so each
+side's copy is fitted on its own side's rows only (routed by I_AM_US, as the network routes them), with its own
+optimizer, schedule, gradient clip and convergence (a lane per side), the value heads of both copies frozen; every
+reading is also written per side (`*_us`, `*_ussr`), and the best held-out state is kept per side. A
+--ladder-side-heads network (a shared trunk) is refused. Every student trains with plain AdamW at one rate: the
+init run's muP or policy-head rate multipliers are not applied (recorded in metadata.json, `optimizer`).
+
+**Grown students** (P62 S1 / S2): `grow_token_layers` grows A18's token attention, `grow_region_attn_dim` A14's
+region attention, onto the init network at identity (`grow_student`, per side copy); the fit checks that the grown
+network's logits and values equal the original's on the data before it starts and records the check (`grown`).
 """
 
 from __future__ import annotations
@@ -29,7 +40,7 @@ import os
 import pathlib
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -38,9 +49,11 @@ from bindings.action_encoder import ActionEncoder
 import torch.nn.functional as F
 
 import ts_engine as ts
-from ai.models.head_registry import HEAD_NORMS, POLICY_HEADS, VALUE_HEADS, refuse_side_split
+from ai.models.coldwar_net_v2 import set_on_every_copy
+from ai.models.grow import grow_tokens_state_dict
+from ai.models.head_registry import HEAD_NORMS, POLICY_HEADS, SIDE_NET_COPY, VALUE_HEADS, head_of
 from ai.models.hyperspherical import register_sphere_projection
-from ai.models.ladder_net import create_ladder_net, ladder_config_from_state_dict
+from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
 from ai.training.generic_trainer import _resolve_run_dir
 from ai.training.npz_mmap import load_npz_mmap
 from ai.training.value_fit import Codes, _git
@@ -79,6 +92,15 @@ class PolicyFitConfig:
     #: Re-initialise the policy heads (the trunk kept): plasticity -- can fresh heads on the trained trunk read
     #: the corrections the fine-tuned ones do not?
     reinit_heads: bool = False
+    #: P62 S1: grow this many token-attention layers (A18's form, width `grow_token_dim`) onto the init network at
+    #: identity before the fit (`grow_student`); 0 = off.
+    grow_token_layers: int = 0
+    grow_token_dim: int = 128
+    #: Rows per token-path pass (--ladder-token-chunk; memory only), for a student with a token path.
+    token_chunk: int = 0
+    #: P62 S2: grow region attention on the per-country head (A14's form) at identity before the fit; 0 = off.
+    grow_region_attn_dim: int = 0
+    grow_region_attn_heads: int = 4
     seed: int = 44
     device: str = "cuda"
     bf16: bool = True
@@ -134,6 +156,117 @@ def masks_of(states: np.ndarray) -> np.ndarray:
     return out
 
 
+def _side_keys(sd: Dict[str, torch.Tensor], s: int) -> Dict[str, torch.Tensor]:
+    """One side's tensors of a --ladder-side-nets state under their plain names: the US copy's (no prefix) or the USSR
+    copy's (`ussr_net.` stripped)."""
+    pre = f"{SIDE_NET_COPY}."
+    if s == 0:
+        return {k: v for k, v in sd.items() if not k.startswith(pre)}
+    return {k[len(pre):]: v for k, v in sd.items() if k.startswith(pre)}
+
+
+def _join_sides(us: Dict[str, torch.Tensor], ussr: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    return dict(us) | {f"{SIDE_NET_COPY}.{k}": v for k, v in ussr.items()}
+
+
+def grow_student(sd: Dict[str, torch.Tensor], lcfg: Dict[str, Any], dev: torch.device | str, *,
+                 token_layers: int = 0, token_dim: int = 128, region_attn_dim: int = 0,
+                 region_attn_heads: int = 4) -> Tuple[LadderNet, Dict[str, Any]]:
+    """The network of `sd` (ladder configuration `lcfg`) with one form grown onto it at identity -- it computes exactly
+    what `sd` does until it trains (P62):
+
+    * `token_layers` -- A18's token attention beside the trunk (`grow_tokens_state_dict`: the token path at its fresh
+      initialisation, read by the fusion layer and the per-entity heads through zero weights);
+    * `region_attn_dim` -- A14's region attention on the per-country head's inputs (its output projection starts at
+      zero, so the new keys load as built).
+
+    A --ladder-side-nets network is grown per side copy (each copy's keys through the grower under their plain names);
+    both copies get the same fresh weights, as the side split itself starts its copies alike. Returns the model and its
+    ladder configuration."""
+    if bool(token_layers) == bool(region_attn_dim):
+        raise ValueError("grow_student grows exactly one form: token layers or region attention")
+    if token_layers:
+        if lcfg.get("token_layers"):
+            raise SystemExit("growing token layers: the network already has a token path")
+        if lcfg.get("region_attn_dim"):
+            raise SystemExit("growing token layers under region attention is not defined (its input widens too)")
+        new = {**lcfg, "token_layers": int(token_layers), "token_dim": int(token_dim)}
+        model = create_ladder_net(dev, **new)
+        target = model.state_dict()
+        t, ident = int(getattr(model, "token_dim")), int(getattr(model, "identity_dim"))
+        if lcfg.get("side_nets"):
+            grown = _join_sides(*(grow_tokens_state_dict(_side_keys(sd, s), _side_keys(target, s), t, ident)
+                                  for s in (0, 1)))
+        else:
+            grown = grow_tokens_state_dict(sd, target, t, ident)
+        model.load_state_dict(grown, strict=True)
+        return model, new
+    if lcfg.get("region_attn_dim"):
+        raise SystemExit("growing region attention: the network already has it")
+    new = {**lcfg, "region_attn_dim": int(region_attn_dim), "region_attn_heads": int(region_attn_heads)}
+    model = create_ladder_net(dev, **new)
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    added = {k for k in model.state_dict() if head_of(k) == "region_attn"}
+    if unexpected or set(missing) != added:
+        raise SystemExit(f"growing region attention: the state does not load as the network less its region "
+                         f"attention (missing {sorted(set(missing) - added)[:5]}, unexpected {list(unexpected)[:5]})")
+    return model, new
+
+
+@torch.no_grad()
+def divergence(a: nn.Module, b: nn.Module, obs: torch.Tensor, masks: torch.Tensor) -> Dict[str, float]:
+    """The largest difference between two networks' outputs on the same rows, in eval mode and fp32: the logits on
+    the legal moves and both value outputs, overall and per side (I_AM_US)."""
+    was = a.training, b.training
+    a.eval()
+    b.eval()
+    out_a, out_b = a(obs, masks), b(obs, masks)
+    a.train(was[0])
+    b.train(was[1])
+    legal = masks > 0
+    dl = (out_a[0].float() - out_b[0].float()).abs().masked_fill(~legal, 0.0).amax(-1)
+    dv = torch.stack([(x.float() - y.float()).abs().reshape(obs.shape[0], -1).amax(-1)
+                      for x, y in zip(out_a[1:], out_b[1:])]).amax(0)
+    us = getattr(a, "is_us")(obs)
+    res: Dict[str, float] = {}
+    for name, sel in (("", torch.ones_like(us)), ("_us", us), ("_ussr", ~us)):
+        res[f"max_logit_diff{name}"] = float(dl[sel].max()) if bool(sel.any()) else 0.0
+        res[f"max_value_diff{name}"] = float(dv[sel].max()) if bool(sel.any()) else 0.0
+    return res
+
+
+def _init_run_lr_multipliers(init: str) -> Dict[str, Any]:
+    """What the init network's run did to its rates per parameter (muP, the policy-head multiplier), from its run's
+    metadata.json, for the record: a policy fit uses plain AdamW at one rate and applies none of them."""
+    path = pathlib.Path(init).parent / "metadata.json"
+    if not path.exists():
+        return {"metadata": None}
+    meta = json.loads(path.read_text())
+    return {"metadata": str(path), "mup": meta.get("mup"), "policy_head_lr_mult": meta.get("policy_head_lr_mult"),
+            "lr": meta.get("lr")}
+
+
+@dataclass
+class _Lane:
+    """One independently trained network: the whole student, or under --ladder-side-nets one side's copy, with its own
+    rows, optimizer, schedule, clipping and convergence (sides are independent models)."""
+    suffix: str                     # "" (one network), "_us" or "_ussr" in the metrics' keys
+    keys: Tuple[str, ...]           # its state-dict keys (the best held-out state is kept per lane)
+    rows: np.ndarray                # its training rows
+    params: List[nn.Parameter]
+    opt: torch.optim.Optimizer
+    steps_per_epoch: int
+    max_steps: int
+    perm: np.ndarray
+    cursor: int = 0
+    step: int = 0
+    best_fit: float = -1.0
+    best_ce: float = math.inf
+    bad: int = 0
+    done: bool = False
+    loss: float = float("nan")
+
+
 def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: Optional[str],
                    output_dir: Optional[str] = None, cli: Optional[Dict[str, Any]] = None) -> str:
     """Fit to convergence, read the three numbers, keep the last and the best held-out; returns the run dir."""
@@ -146,7 +279,20 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
     if lcfg is None:
         raise SystemExit(f"{cfg.init}: policy fit takes a LadderNet checkpoint")
     refuse_macro(lcfg, "policy fit")
-    refuse_side_split(lcfg, "the policy fit")
+    if lcfg.get("side_heads"):
+        raise SystemExit("policy fit: a --ladder-side-heads network shares its trunk between the sides, so one side's "
+                         "rows would train the other's policy; only --ladder-side-nets networks are fitted per side")
+    side_split = bool(lcfg.get("side_nets"))
+    grow = cfg.grow_token_layers > 0 or cfg.grow_region_attn_dim > 0
+    if cfg.grow_token_layers and cfg.grow_region_attn_dim:
+        raise SystemExit("grow token layers or region attention, not both (growing tokens under region attention "
+                         "is not defined)")
+    if grow and (cfg.reinit or cfg.arch or cfg.head_only or cfg.reinit_heads):
+        raise SystemExit("a grown student starts as --warmup-checkpoint's network exactly and fine-tunes it: not with "
+                         "--policy-reinit, --policy-arch, --policy-head-only or --policy-reinit-heads")
+    if cfg.head_only and side_split:
+        raise SystemExit("--policy-head-only reads the trunk features of one network; a --ladder-side-nets network "
+                         "has one per side")
     if cfg.arch:
         if not cfg.reinit:
             raise SystemExit("a changed architecture (--policy-arch) trains from fresh weights: add --policy-reinit")
@@ -154,9 +300,24 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
         if unknown:
             raise SystemExit(f"--policy-arch: not ladder settings: {unknown}")
         lcfg = {**lcfg, **cfg.arch}
-    model = create_ladder_net(dev, **lcfg)
-    if not cfg.reinit:
-        model.load_state_dict(sd, strict=True)
+    original: Optional[nn.Module] = None
+    if grow:
+        original = create_ladder_net(dev, **lcfg)
+        original.load_state_dict(sd, strict=True)
+        model, lcfg = grow_student(sd, lcfg, dev, token_layers=cfg.grow_token_layers, token_dim=cfg.grow_token_dim,
+                                   region_attn_dim=cfg.grow_region_attn_dim,
+                                   region_attn_heads=cfg.grow_region_attn_heads)
+        model = model.to(dev)
+    else:
+        model = create_ladder_net(dev, **lcfg)
+        if not cfg.reinit:
+            model.load_state_dict(sd, strict=True)
+    if cfg.token_chunk:
+        if not getattr(model, "token_layers", 0):
+            raise SystemExit("--ladder-token-chunk: this student has no token path")
+        set_on_every_copy(model, "token_chunk", int(cfg.token_chunk))
+        if original is not None:
+            set_on_every_copy(original, "token_chunk", int(cfg.token_chunk))
     # The anchor is the initial network's policy, so it is copied before any head is re-initialised.
     anchor = None
     if cfg.kl_anchor > 0:
@@ -166,11 +327,12 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
     if cfg.reinit_heads:
         if cfg.reinit or cfg.head_only:
             raise SystemExit("--policy-reinit-heads keeps the trained trunk: not with --policy-reinit or --policy-head-only")
-        n_reset = reinit_policy_heads(model, create_ladder_net(dev, **lcfg))
+        fresh = create_ladder_net(dev, **lcfg)
+        n_reset = sum(reinit_policy_heads(m, f) for m, f in zip(_copies(model), _copies(fresh)))
         print(f"policy heads re-initialised: {n_reset / 1e6:.2f}M parameters", flush=True)
-    # The value path frozen: the student is read and trained on its policy only.
+    # The value path frozen, in every side copy: the student is read and trained on its policy only.
     for name, p in model.named_parameters():
-        if name.startswith(VALUE_HEADS):          # fix verification V-7.2: value_dist_head too
+        if head_of(name) in VALUE_HEADS:          # fix verification V-7.2: value_dist_head too
             p.requires_grad_(False)
     head: Optional[nn.Module] = None
     if cfg.head_only:
@@ -186,7 +348,6 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
         model.eval()
     else:
         model.train()
-    params = list(head.parameters()) if head is not None else [p for p in model.parameters() if p.requires_grad]
     n_params = sum(p.numel() for p in model.parameters()) + (sum(p.numel() for p in head.parameters()) if head is not None else 0)
 
     t0 = time.time()
@@ -215,26 +376,79 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
     dep_ho = ho[top[ho] != net[ho]]
     pdep_tr = tr[pick[tr] != net[tr]]
     pdep_ho = ho[pick[ho] != net[ho]]
-    ceiling = float((top2[dep_ho] == top[dep_ho]).mean()) if dep_ho.size else float("nan")
-    ceiling_all = float((top2[ho] == top[ho]).mean()) if ho.size else float("nan")
-    ceiling_pick = float((pick2[pdep_ho] == pick[pdep_ho]).mean()) if pdep_ho.size else float("nan")
-    print(f"policy fit to {w}: {tr.size:,} train / {ho.size:,} held-out positions; teacher departures "
-          f"{100 * dep_tr.size / max(1, tr.size):.1f}% / {100 * dep_ho.size / max(1, ho.size):.1f}%; the teacher's own "
-          f"held-out agreement {100 * ceiling:.1f}% on departures, {100 * ceiling_all:.1f}% overall, z2 picks "
-          f"{100 * ceiling_pick:.1f}%; {n_params / 1e6:.2f}M parameters; loaded in {time.time() - t0:.0f}s", flush=True)
+    pdep_sample = pdep_tr[:cfg.fit_sample]
 
     x_dev = torch.from_numpy(x_all).to(dev)
     m_dev = torch.from_numpy(m_all).to(dev)
     y_dev = torch.from_numpy(y_all).to(dev)
-    opt = register_sphere_projection(torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay), model)
-    steps_per_epoch = max(1, tr.size // cfg.batch)
-    max_steps = int(cfg.max_epochs * steps_per_epoch)
+    # Each row's side, as the network routes it (I_AM_US): the lanes' rows and the per-side readings.
+    with torch.no_grad():
+        is_us = np.concatenate([getattr(model, "is_us")(codes.decode(x_dev[lo:lo + 65536])).cpu().numpy()
+                                for lo in range(0, x_dev.shape[0], 65536)]) if x_dev.shape[0] else np.zeros(0, bool)
+    groups: List[Tuple[str, Optional[np.ndarray]]] = [("", None)]
+    if side_split:
+        groups += [("_us", is_us), ("_ussr", ~is_us)]
 
-    def lr_at(step: int) -> float:
-        if step < cfg.warmup_steps:
-            return cfg.lr * (step + 1) / cfg.warmup_steps
-        frac = (step - cfg.warmup_steps) / max(1, max_steps - cfg.warmup_steps)
+    def of(rows: np.ndarray, sel: Optional[np.ndarray]) -> np.ndarray:
+        return rows if sel is None else rows[sel[rows]]
+
+    def share(hit: np.ndarray) -> float:
+        return float(hit.mean()) if hit.size else float("nan")
+
+    ceilings: Dict[str, float] = {}
+    for sfx, sel in groups:
+        dh, h, ph = of(dep_ho, sel), of(ho, sel), of(pdep_ho, sel)
+        ceilings |= {f"ceiling_dep{sfx}": share(top2[dh] == top[dh]), f"ceiling_all{sfx}": share(top2[h] == top[h]),
+                     f"ceiling_pick{sfx}": share(pick2[ph] == pick[ph])}
+    ceiling, ceiling_all, ceiling_pick = ceilings["ceiling_dep"], ceilings["ceiling_all"], ceilings["ceiling_pick"]
+    print(f"policy fit to {w}: {tr.size:,} train / {ho.size:,} held-out positions; teacher departures "
+          f"{100 * dep_tr.size / max(1, tr.size):.1f}% / {100 * dep_ho.size / max(1, ho.size):.1f}%; the teacher's own "
+          f"held-out agreement {100 * ceiling:.1f}% on departures, {100 * ceiling_all:.1f}% overall, z2 picks "
+          f"{100 * ceiling_pick:.1f}%; {n_params / 1e6:.2f}M parameters; loaded in {time.time() - t0:.0f}s"
+          + (f"; per side, US {int(is_us[tr].sum()):,} / USSR {int((~is_us[tr]).sum()):,} training positions"
+             if side_split else ""), flush=True)
+
+    grown_meta: Optional[Dict[str, Any]] = None
+    if original is not None:
+        probe = torch.from_numpy(np.concatenate([np.flatnonzero(is_us)[:1024], np.flatnonzero(~is_us)[:1024]])).to(dev)
+        div = divergence(model, original, codes.decode(x_dev[probe]), m_dev[probe])
+        grown_meta = {"form": "token_layers" if cfg.grow_token_layers else "region_attn",
+                      "added_parameters": n_params - sum(p.numel() for p in original.parameters()),
+                      "identity_rows": int(probe.numel()), **div}
+        print(f"grown at identity ({grown_meta['form']}, +{grown_meta['added_parameters'] / 1e6:.3f}M parameters): "
+              f"max |dlogit| {div['max_logit_diff']:.3g}, max |dvalue| {div['max_value_diff']:.3g} against the "
+              f"original on {probe.numel():,} positions", flush=True)
+        if div["max_logit_diff"] > 1e-4 or div["max_value_diff"] > 1e-4:
+            raise SystemExit("the grown student does not start as the original network")
+        del original
+
+    def lr_at(lane: _Lane) -> float:
+        if lane.step < cfg.warmup_steps:
+            return cfg.lr * (lane.step + 1) / cfg.warmup_steps
+        frac = (lane.step - cfg.warmup_steps) / max(1, lane.max_steps - cfg.warmup_steps)
         return cfg.lr * (0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, frac))))
+
+    def make_lane(suffix: str, rows: np.ndarray, mine: Callable[[str], bool]) -> _Lane:
+        """A lane training the parameters whose names `mine` accepts (a side copy's, or every one)."""
+        if head is not None:
+            params = list(head.parameters())
+        else:
+            params = [p for n, p in model.named_parameters() if p.requires_grad and mine(n)]
+        keys = tuple(k for k in model.state_dict() if mine(k))
+        opt = register_sphere_projection(torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay), model)
+        spe = max(1, rows.size // cfg.batch)
+        return _Lane(suffix=suffix, keys=keys, rows=rows, params=params, opt=opt, steps_per_epoch=spe,
+                     max_steps=int(cfg.max_epochs * spe), perm=rng.permutation(rows))
+
+    if side_split:
+        ussr_pre = f"{SIDE_NET_COPY}."
+        lanes = [make_lane("_us", tr[is_us[tr]], lambda n: not n.startswith(ussr_pre)),
+                 make_lane("_ussr", tr[~is_us[tr]], lambda n: n.startswith(ussr_pre))]
+    else:
+        lanes = [make_lane("", tr, lambda n: True)]
+    for lane in lanes:
+        if lane.rows.size == 0:
+            lane.done = True
 
     def logits(rows: torch.Tensor) -> torch.Tensor:
         obs = codes.decode(x_dev[rows])
@@ -263,36 +477,48 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
         return np.concatenate(out) if out else np.zeros(0, np.int64)
 
     @torch.no_grad()
-    def held_ce() -> float:
+    def row_ce(rows: np.ndarray) -> np.ndarray:
         set_train(False)
-        tot, n = 0.0, 0
-        for lo in range(0, ho.size, 8192):
-            r = torch.from_numpy(ho[lo:lo + 8192]).to(dev)
+        out = []
+        for lo in range(0, rows.size, 8192):
+            r = torch.from_numpy(rows[lo:lo + 8192]).to(dev)
             lp = torch.log_softmax(logits(r), -1).nan_to_num(neginf=0.0)
-            tot += float(-(y_dev[r] * lp).sum().item())
-            n += int(r.numel())
+            out.append((-(y_dev[r] * lp).sum(-1)).cpu().numpy())
         set_train(True)
-        return tot / max(1, n)
+        return np.concatenate(out) if out else np.zeros(0, np.float32)
 
     def evaluate() -> Dict[str, float]:
-        out = {"held_ce": held_ce()}
-        if fit_rows.size:
-            out["train_fit"] = float((argmax_of(fit_rows) == top[fit_rows]).mean())
-        if dep_ho.size:
-            a_dep = argmax_of(dep_ho)
-            out["held_agree_dep"] = float((a_dep == top[dep_ho]).mean())
-            out["held_keep_dep"] = float((a_dep == net[dep_ho]).mean())     # still the network's own move
-        a_all = argmax_of(ho)
-        out["held_agree_all"] = float((a_all == top[ho]).mean())
-        agree_ho = top[ho] == net[ho]
-        if agree_ho.any():
-            out["held_leave_agree"] = float((a_all[agree_ho] != net[ho][agree_ho]).mean())   # damage
-        if pdep_ho.size:
-            out["held_agree_pick"] = float((argmax_of(pdep_ho) == pick[pdep_ho]).mean())
-        if pdep_tr.size:
-            sample = pdep_tr[:cfg.fit_sample]
-            out["train_fit_pick"] = float((argmax_of(sample) == pick[sample]).mean())
-        out.update(ceiling_dep=ceiling, ceiling_all=ceiling_all, ceiling_pick=ceiling_pick)
+        """The readings over every row, and under --ladder-side-nets over each side's rows (`*_us`, `*_ussr`)."""
+        n_all = top.size
+        amax = np.full(n_all, -1, dtype=np.int64)
+        for rows in (fit_rows, ho, pdep_sample):
+            if rows.size:
+                amax[rows] = argmax_of(rows)
+        ce = np.full(n_all, np.nan, dtype=np.float64)
+        ce[ho] = row_ce(ho)
+        out: Dict[str, float] = {}
+        for sfx, sel in groups:
+            h = of(ho, sel)
+            out[f"held_ce{sfx}"] = float(ce[h].mean()) if h.size else float("nan")
+            fr = of(fit_rows, sel)
+            if fr.size:
+                out[f"train_fit{sfx}"] = float((amax[fr] == top[fr]).mean())
+            dh = of(dep_ho, sel)
+            if dh.size:
+                out[f"held_agree_dep{sfx}"] = float((amax[dh] == top[dh]).mean())
+                out[f"held_keep_dep{sfx}"] = float((amax[dh] == net[dh]).mean())     # still the network's own move
+            if h.size:
+                out[f"held_agree_all{sfx}"] = float((amax[h] == top[h]).mean())
+                agree_h = h[top[h] == net[h]]
+                if agree_h.size:
+                    out[f"held_leave_agree{sfx}"] = float((amax[agree_h] != net[agree_h]).mean())   # damage
+            ph = of(pdep_ho, sel)
+            if ph.size:
+                out[f"held_agree_pick{sfx}"] = float((amax[ph] == pick[ph]).mean())
+            ps = of(pdep_sample, sel)
+            if ps.size:
+                out[f"train_fit_pick{sfx}"] = float((amax[ps] == pick[ps]).mean())
+        out.update(ceilings)
         return out
 
     run_dir = _resolve_run_dir(output_dir, run_name, "policyfit", time.strftime("%Y%m%d_%H%M%S"))
@@ -306,6 +532,12 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
              "dataset": cfg.dataset, "dataset_meta": json.loads(pathlib.Path(cfg.dataset + ".meta.json").read_text())
              if pathlib.Path(cfg.dataset + ".meta.json").exists() else None,
              "init": cfg.init, "config": asdict(cfg), "ladder_config": lcfg, "parameters": n_params,
+             "per_side": side_split, "grown": grown_meta,
+             "optimizer": {"kind": "AdamW", "per_parameter_lr_multipliers": None,
+                           "note": "plain AdamW at one rate for every trained parameter (one optimizer per side "
+                                   "under --ladder-side-nets); the init run's muP / policy-head rate multipliers are "
+                                   "NOT applied",
+                           "init_run": _init_run_lr_multipliers(cfg.init)},
              "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (pathlib.Path(run_dir) / "metadata.json").write_text(json.dumps(meta, indent=2, default=str) + "\n")
     log = open(os.path.join(run_dir, "policy_fit_metrics.jsonl"), "a", encoding="utf-8")
@@ -314,60 +546,97 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
     print("  step 0:", {k: round(v, 4) for k, v in first.items()}, flush=True)
     log.write(json.dumps(first) + "\n")
     log.flush()
-    best_fit, best_ce, bad, step, cursor = -1.0, math.inf, 0, 0, 0
-    perm = rng.permutation(tr)
+    best_state: Dict[str, torch.Tensor] = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    saved_best = False
+    step = 0
     t_fit = time.time()
     last: Dict[str, float] = first
-    while step < max_steps:
-        if cursor + cfg.batch > perm.size:
-            perm, cursor = rng.permutation(tr), 0
-        idx = torch.from_numpy(np.sort(perm[cursor:cursor + cfg.batch])).to(dev)
-        cursor += cfg.batch
-        for g in opt.param_groups:
-            g["lr"] = lr_at(step)
-        lp = torch.log_softmax(logits(idx), -1).nan_to_num(neginf=0.0)
-        loss = -(y_dev[idx] * lp).sum(-1).mean()
-        if anchor is not None:
-            with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=cfg.bf16 and dev.type == "cuda"):
-                la = anchor(codes.decode(x_dev[idx]), m_dev[idx])[0]
-            pa = torch.softmax(la.float().masked_fill(m_dev[idx] == 0, float("-inf")), -1)
-            kl = (pa * (torch.log(pa.clamp(min=1e-12)) - lp)).sum(-1).mean()
-            loss = loss + cfg.kl_anchor * kl
-        opt.zero_grad(set_to_none=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(params, 1.0)
-        opt.step()
+    while not all(lane.done for lane in lanes):
+        for lane in lanes:
+            if lane.done:
+                continue
+            if lane.cursor + cfg.batch > lane.perm.size:
+                lane.perm, lane.cursor = rng.permutation(lane.rows), 0
+            idx = torch.from_numpy(np.sort(lane.perm[lane.cursor:lane.cursor + cfg.batch])).to(dev)
+            lane.cursor += cfg.batch
+            for g in lane.opt.param_groups:
+                g["lr"] = lr_at(lane)
+            lp = torch.log_softmax(logits(idx), -1).nan_to_num(neginf=0.0)
+            loss = -(y_dev[idx] * lp).sum(-1).mean()
+            if anchor is not None:
+                with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=cfg.bf16 and dev.type == "cuda"):
+                    la = anchor(codes.decode(x_dev[idx]), m_dev[idx])[0]
+                pa = torch.softmax(la.float().masked_fill(m_dev[idx] == 0, float("-inf")), -1)
+                kl = (pa * (torch.log(pa.clamp(min=1e-12)) - lp)).sum(-1).mean()
+                loss = loss + cfg.kl_anchor * kl
+            lane.opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(lane.params, 1.0)
+            lane.opt.step()
+            lane.step += 1
+            lane.loss = float(loss.item())
+            if lane.step >= lane.max_steps:
+                lane.done = True
         step += 1
-        if step % cfg.eval_every == 0 or step == max_steps:
+        if step % cfg.eval_every == 0 or all(lane.done for lane in lanes):
             ev = evaluate()
-            ev.update(step=step, epoch=round(step / steps_per_epoch, 2), lr=lr_at(step), train_ce=float(loss.item()),
+            ev.update(step=step, epoch=round(max(lane.step / lane.steps_per_epoch for lane in lanes), 2),
                       seconds=round(time.time() - t_fit, 1))
+            for lane in lanes:
+                ev |= {f"lr{lane.suffix}": lr_at(lane), f"train_ce{lane.suffix}": lane.loss,
+                       f"steps{lane.suffix}": float(lane.step)}
+                if lane.suffix:
+                    ev[f"epoch{lane.suffix}"] = round(lane.step / lane.steps_per_epoch, 2)
             log.write(json.dumps(ev) + "\n")
             log.flush()
             last = ev
-            print(f"  step {step} epoch {ev['epoch']}: train fit {100 * ev.get('train_fit', float('nan')):.1f}%  held-out "
-                  f"{100 * ev.get('held_agree_dep', float('nan')):.1f}% on departures (teacher {100 * ceiling:.1f}%), "
-                  f"{100 * ev['held_agree_all']:.1f}% overall (teacher {100 * ceiling_all:.1f}%)  held-out CE "
-                  f"{ev['held_ce']:.4f}", flush=True)
-            if ev["held_ce"] < best_ce:
-                best_ce = ev["held_ce"]
-                torch.save(model.state_dict(), os.path.join(run_dir, "policy_fit_best_heldout.pt"))
-            if ev.get("train_fit", 0.0) > best_fit + cfg.min_gain:
-                best_fit, bad = ev.get("train_fit", 0.0), 0
-            else:
-                bad += 1
-                if bad >= cfg.patience:
-                    print(f"  converged: the training fit has not risen by {cfg.min_gain} in {bad} evaluations", flush=True)
-                    break
+            for sfx, _sel in groups:
+                if sfx == "" and side_split:
+                    continue
+                print(f"  step {step} epoch {ev.get('epoch' + sfx, ev['epoch'])}{' ' + sfx[1:].upper() if sfx else ''}: "
+                      f"train fit {100 * ev.get('train_fit' + sfx, float('nan')):.1f}%  held-out "
+                      f"{100 * ev.get('held_agree_dep' + sfx, float('nan')):.1f}% on departures (teacher "
+                      f"{100 * ceilings['ceiling_dep' + sfx]:.1f}%), {100 * ev.get('held_agree_all' + sfx, float('nan')):.1f}% "
+                      f"overall (teacher {100 * ceilings['ceiling_all' + sfx]:.1f}%)  held-out CE "
+                      f"{ev['held_ce' + sfx]:.4f}", flush=True)
+            for lane in lanes:
+                if lane.rows.size == 0:
+                    continue
+                if ev[f"held_ce{lane.suffix}"] < lane.best_ce:
+                    lane.best_ce = ev[f"held_ce{lane.suffix}"]
+                    cur = model.state_dict()
+                    best_state |= {k: cur[k].detach().cpu().clone() for k in lane.keys}
+                    saved_best = True
+                fit = ev.get(f"train_fit{lane.suffix}", 0.0)
+                if lane.done:
+                    continue
+                if fit > lane.best_fit + cfg.min_gain:
+                    lane.best_fit, lane.bad = fit, 0
+                else:
+                    lane.bad += 1
+                    if lane.bad >= cfg.patience:
+                        lane.done = True
+                        print(f"  converged{' (' + lane.suffix[1:].upper() + ')' if lane.suffix else ''}: the training "
+                              f"fit has not risen by {cfg.min_gain} in {lane.bad} evaluations", flush=True)
+            if saved_best:
+                torch.save(best_state, os.path.join(run_dir, "policy_fit_best_heldout.pt"))
+                saved_best = False
     torch.save(model.state_dict(), os.path.join(run_dir, "policy_fit_last.pt"))
     if head is not None:
         torch.save(head.state_dict(), os.path.join(run_dir, "policy_fit_head_last.pt"))
-    meta.update(finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), steps=step, initial=first, final=last)
+    meta.update(finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), steps=step,
+                lane_steps={lane.suffix[1:] or "all": lane.step for lane in lanes}, initial=first, final=last)
     (pathlib.Path(run_dir) / "metadata.json").write_text(json.dumps(meta, indent=2, default=str) + "\n")
     log.close()
     print(f"policy fit done at step {step}: train fit {100 * last.get('train_fit', float('nan')):.1f}%, held-out "
           f"{100 * last.get('held_agree_dep', float('nan')):.1f}% (teacher {100 * ceiling:.1f}%) -> {run_dir}")
     return run_dir
+
+
+def _copies(model: nn.Module) -> List[nn.Module]:
+    """The independent networks inside `model`: itself, and under --ladder-side-nets its USSR copy."""
+    twin = getattr(model, SIDE_NET_COPY, None)
+    return [model] + ([twin] if isinstance(twin, nn.Module) else [])
 
 
 def counts(model_cfg: Dict[str, Any]) -> Tuple[int, int]:

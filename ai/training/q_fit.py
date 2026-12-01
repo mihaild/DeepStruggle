@@ -55,7 +55,7 @@ import os
 import pathlib
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -137,6 +137,38 @@ def _match(cand: np.ndarray, other_cand: np.ndarray, other_lead: np.ndarray) -> 
         hit = (cand == other_cand[:, j:j + 1]) & (cand >= 0)
         out = np.where(hit, other_lead[:, j:j + 1], out)
     return out
+
+
+def judged_leads(d: Mapping[str, np.ndarray], judge: str, rows: np.ndarray, moves: np.ndarray, net_moves: np.ndarray,
+                 seeds: Sequence[Tuple[str, str]]) -> np.ndarray:
+    """Per row of `rows`: the judge's lead of `moves` over the network's move (`net_moves`), averaged over the seeds
+    named by their (candidates, leads) keys -- ("cand", "lead") the first, ("cand2", "lead2") the second -- that have the
+    move; 0 where the move is the network's; NaN where no seed searched it. A function of moves, not of a network: any
+    player's moves are judged alike (a side-split student's too)."""
+    vals = [_match(moves[:, None], d[f"{c}_{judge}"][rows].astype(np.int64), d[f"{k}_{judge}"][rows].astype(np.float32))[:, 0]
+            for c, k in seeds]
+    stack = np.stack(vals)
+    seen = np.isfinite(stack).sum(0)
+    v = np.where(seen > 0, np.nansum(stack, 0) / np.maximum(seen, 1), np.nan)   # a mean over the seeds that have it
+    return np.where(moves == net_moves, 0.0, v)
+
+
+def gain_summary(v: np.ndarray) -> Dict[str, float]:
+    """`judged_leads`' values read as a gain: their mean over the rows the judge covers, and that coverage."""
+    have = np.isfinite(v)
+    return {"gain": float(v[have].mean()) if have.any() else float("nan"),
+            "coverage": float(have.mean()) if v.size else float("nan")}
+
+
+def judge_xseed_leads(d: Mapping[str, np.ndarray], judge: str, rows: np.ndarray,
+                      net_moves: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """The judge's own root as a bar, without the winner's curse: per row, its first seed's pick valued by its second
+    seed, and its second seed's pick valued by its first (`judged_leads`). `gain_judge_xseed` is the mean of the two
+    gains."""
+    pick = d[f"pick_{judge}"][rows].astype(np.int64)
+    pick2 = d[f"pick2_{judge}"][rows].astype(np.int64)
+    return (judged_leads(d, judge, rows, pick, net_moves, [("cand2", "lead2")]),
+            judged_leads(d, judge, rows, pick2, net_moves, [("cand", "lead")]))
 
 
 def run_q_fit(cfg: QFitConfig, run_name: Optional[str], description: Optional[str],
@@ -364,14 +396,8 @@ def run_q_fit(cfg: QFitConfig, run_name: Optional[str], description: Optional[st
     def gain_of(moves: np.ndarray, cands: List[str], leads_: List[str]) -> Tuple[Dict[str, float], np.ndarray]:
         """The judge's lead (averaged over the seeds named) of each held-out row's `moves`, the network's move 0,
         over the rows where the judge has the move; and those rows."""
-        vals = [_match(moves[:, None], d[f"{c}_{jt}"][ho].astype(np.int64), d[f"{k}_{jt}"][ho].astype(np.float32))[:, 0]
-                for c, k in zip(cands, leads_)]
-        stack = np.stack(vals)
-        seen = np.isfinite(stack).sum(0)
-        v = np.where(seen > 0, np.nansum(stack, 0) / np.maximum(seen, 1), np.nan)   # a mean over the seeds that have it
-        v = np.where(moves == net[ho], 0.0, v)
-        have = np.isfinite(v)
-        return {"gain": float(v[have].mean()) if have.any() else float("nan"), "coverage": float(have.mean())}, have
+        v = judged_leads(d, jt, ho, moves, net[ho], list(zip(cands, leads_)))
+        return gain_summary(v), np.isfinite(v)
 
     lg_ho = base_logits(ho)
     fixed: Dict[str, float] = {"reliability_single": r12, "reliability_mean": rel, "reliability_within": rel_within,
@@ -381,7 +407,8 @@ def run_q_fit(cfg: QFitConfig, run_name: Optional[str], description: Optional[st
     # and the baseline teacher's pick valued by both of the judge's seeds (independent searches).
     # A bar's rows: where it has a value. With coverage below 1 the Q root is also read on those rows alone.
     bar_rows: Dict[str, np.ndarray] = {}
-    (xs1, have1), (xs2, have2) = gain_of(pick[ho], ["cand2"], ["lead2"]), gain_of(pick2[ho], ["cand"], ["lead"])
+    v1, v2 = judge_xseed_leads(d, jt, ho, net[ho])
+    (xs1, have1), (xs2, have2) = (gain_summary(v1), np.isfinite(v1)), (gain_summary(v2), np.isfinite(v2))
     fixed["gain_judge_xseed"] = 0.5 * (xs1["gain"] + xs2["gain"])
     fixed["gain_judge_xseed_coverage"] = 0.5 * (xs1["coverage"] + xs2["coverage"])
     if not (have1 & have2).all():

@@ -7,6 +7,8 @@ import argparse
 import os
 import sys
 import time
+from typing import Set
+
 import torch
 
 from ai.training.generic_trainer import (train_pipeline, run_behavioral_cloning_warmup, obs_feature_bits,
@@ -504,6 +506,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Use this share of the training games (whole games): the data-scaling cells.")
     pf.add_argument("--policy-patience", type=int, default=10,
                     help="Stop when the training fit has not risen by 0.2 points in this many evaluations (convergence).")
+    pf.add_argument("--policy-grow-tokens", action="store_true", default=False,
+                    help="P62 S1: grow --ladder-token-layers token-attention layers (width --ladder-token-dim; A18's "
+                         "form) onto --warmup-checkpoint at identity, per side copy, and fine-tune. "
+                         "--ladder-token-chunk sets the rows per token pass (memory).")
+    pf.add_argument("--policy-grow-region-attn", action="store_true", default=False,
+                    help="P62 S2: grow region attention on the per-country head (--ladder-region-attn-dim / "
+                         "--ladder-region-attn-heads; A14's form) onto --warmup-checkpoint at identity and fine-tune.")
     qf = parser.add_argument_group("action-value fit (--mode q-fit): the root's per-candidate leads as values")
     qf.add_argument("--q-dataset", type=str, default=None,
                     help="A tools/distill_targets.py .npz carrying a root teacher's candidate statistics (lead_T, lead_se_T).")
@@ -1606,6 +1615,34 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: The flags every supervised fit reads besides its own group's.
+_FIT_COMMON = ("mode", "warmup_checkpoint", "seed", "device", "run_name", "description", "output_dir")
+
+
+def check_policy_fit_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Set[str]:
+    """--mode policy-fit reads its own group's flags, the fits' common ones and, behind a grow switch, the grown form's
+    architecture flags; any other flag given would be silently ignored, so it is refused (P62: an architecture flag
+    without its grow switch built the plain network). Returns the flags it reads (recorded in metadata.json)."""
+    group = next(g for g in parser._action_groups if (g.title or "").startswith("policy fit"))
+    own = {a.dest for a in group._group_actions} | set(_FIT_COMMON) | {"ladder_token_chunk"}
+    if args.policy_grow_tokens:
+        if int(args.ladder_token_layers) <= 0:
+            parser.error("--policy-grow-tokens needs --ladder-token-layers N (and optionally --ladder-token-dim)")
+        own |= {"ladder_token_layers", "ladder_token_dim"}
+    if args.policy_grow_region_attn:
+        if int(args.ladder_region_attn_dim) <= 0:
+            parser.error("--policy-grow-region-attn needs --ladder-region-attn-dim D (and optionally "
+                         "--ladder-region-attn-heads)")
+        own |= {"ladder_region_attn_dim", "ladder_region_attn_heads"}
+    defaults = vars(build_parser().parse_args([]))
+    ignored = sorted(next((o for o in a.option_strings if o.startswith("--")), a.dest) for a in parser._actions
+                     if a.dest in defaults and a.dest not in own and getattr(args, a.dest) != defaults[a.dest])
+    if ignored:
+        parser.error(f"--mode policy-fit does not read {', '.join(ignored)} (refused rather than ignored; an "
+                     f"architecture flag takes its grow switch, --policy-grow-tokens or --policy-grow-region-attn)")
+    return own
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -1981,6 +2018,7 @@ def main():
         if not args.policy_dataset or not args.warmup_checkpoint:
             raise SystemExit("--mode policy-fit needs --policy-dataset and --warmup-checkpoint (the weights to "
                              "fine-tune, or with --policy-reinit the shape to train from scratch)")
+        pf_flags = check_policy_fit_flags(parser, args)
         run_policy_fit(
             PolicyFitConfig(dataset=args.policy_dataset, worlds=args.policy_worlds, init=args.warmup_checkpoint,
                             reinit=args.policy_reinit, arch=parse_arch(args.policy_arch), batch=args.policy_batch,
@@ -1988,11 +2026,14 @@ def main():
                             patience=args.policy_patience, train_fraction=args.policy_train_fraction,
                             head_only=args.policy_head_only, kl_anchor=args.policy_kl_anchor,
                             target=args.policy_target, reinit_heads=args.policy_reinit_heads,
+                            grow_token_layers=args.ladder_token_layers if args.policy_grow_tokens else 0,
+                            grow_token_dim=args.ladder_token_dim, token_chunk=args.ladder_token_chunk,
+                            grow_region_attn_dim=args.ladder_region_attn_dim if args.policy_grow_region_attn else 0,
+                            grow_region_attn_heads=args.ladder_region_attn_heads,
                             seed=args.seed if args.seed is not None else 44,
                             device=args.device),
             run_name=args.run_name, description=args.description, output_dir=args.output_dir,
-            cli={k: v for k, v in vars(args).items()
-                 if k.startswith("policy_") or k in ("mode", "warmup_checkpoint", "seed")})
+            cli={k: v for k, v in vars(args).items() if k in pf_flags})
     elif args.mode == "online-distill":
         if not args.distill_teacher or args.arch != "ladder":
             raise SystemExit("--mode online-distill needs --distill-teacher and --arch ladder (the student's shape)")
