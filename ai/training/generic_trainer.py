@@ -4266,6 +4266,10 @@ def train_pipeline(
             "loss": iteration_metrics["loss"],
             "policy_loss": iteration_metrics["policy_loss"],
             "value_loss": iteration_metrics["val_loss"],
+            # Under --win-value-loss bce value_loss is the cross-entropy; this is the win value's squared error on the
+            # same rows, the number value_loss is under mse.
+            **({"win_value_mse": float(iteration_metrics["win_value_mse"])}
+               if "win_value_mse" in iteration_metrics else {}),
             # P33's pre-deal critic: its value loss on the turn-end park rows, and how many it had.
             **({"predeal_value_loss": float(iteration_metrics["predeal_value_loss"]),
                 "predeal_rows": int(iteration_metrics["predeal_rows"])}
