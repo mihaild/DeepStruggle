@@ -4416,6 +4416,31 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R206": {
+   "description": "R185's recipe with twice the data per update (--num-envs 1024 --batch-size 32768, the same 16 optimiser steps an iteration; --ref-update-freq 400,000 keeps the reference at R185's 64 optimiser steps) -- P60 L5, the late twin of E5, a branch of R185 from 19,200M to 20,800M (owner, 2026-11-30).",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R206_20261201_121530",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.003,
+    "side_independent_update": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -4840,7 +4865,8 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R201_20261130_110313": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R201",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R202_20261130_110422": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R202",
   "E9-A39-R169-S45@1600M+R170@2400M+R203_20261130_154822": "E9-A39-R169-S45@1600M+R170@2400M+R203",
-  "E9-A39-R169-S45@1600M+R170@2400M+R205_20261130_155022": "E9-A39-R169-S45@1600M+R170@2400M+R205"
+  "E9-A39-R169-S45@1600M+R170@2400M+R205_20261130_155022": "E9-A39-R169-S45@1600M+R170@2400M+R205",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R206_20261201_121530": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R206"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
