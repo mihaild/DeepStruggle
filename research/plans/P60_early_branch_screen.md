@@ -45,7 +45,10 @@ token transformer), so the early read is the lead at two points and its directio
 | E4 | `--ref-update-freq 5000000` | stability |
 | E5 | **twice the data per update:** `--num-envs 1024 --batch-size 32768`, everything else T1's (the same 64 optimiser steps an iteration, the same rate), run to 5,600M | does compute convert |
 
-* **E1 and E2 first, side by side.** E2 groups two corrections on one side of the network to halve the cost; if
+* **E2 is dropped for now (owner, 2026-12-01), not run:** its late form (R201) left the win head unchanged to
+  three decimals, and the GPU goes to P61's sweep. The cross-entropy on the win head (`--win-value-loss bce`)
+  stays built and untested.
+* **As first planned -- E1 and E2 first, side by side.** E2 groups two corrections on one side of the network to halve the cost; if
   it wins, the two are split afterwards.
 * **E3 and E4 after**, and only if the late branches leave the question open: R200 (entropy off at 19,200M) is
   read -- no level shift, the policy sharper; R202 (slow reference) is running.
