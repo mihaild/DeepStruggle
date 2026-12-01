@@ -4,7 +4,7 @@
 against T1 at 4,000M on the same number of games (half the updates), up from 49.4% at 3,200M, and 56.1% at the
 same number of updates. Everything else is level: at the ceiling, the entropy bonus off 51.2%, the value-loss
 rows weighted by their share 50.2% and a reference refreshed every 5 million steps 49.6% (each ± 0.8 against R185
-at 20,000M), each doing what it was meant to do to the training; early, the advantage filter 51.1% at 3,200M.
+at 20,000M), each doing what it was meant to do to the training; early, the advantage filter 51.1% at 3,200M and 50.1% at 4,000M.
 The late twin of the data arm (the ceiling) and the early critic arm are still to run.
 
 Plan: [`../plans/P60_early_branch_screen.md`](../plans/P60_early_branch_screen.md); the audit the changes come
@@ -73,13 +73,15 @@ SWAs of the last 80M, greedy; against T1's SWA 2,000 deals a side (per seat raw)
 | E5 (R205) | `--num-envs 1024 --batch-size 32768` (`--ref-update-freq 400000`) | 3,200M | 49.4% ± 0.8 (44.0 / 53.8) | | 35.9% / 37.5% |
 | | | 4,000M | **53.2% ± 0.8** (48.0 / 56.9) | **56.1% ± 0.8** (52.0 / 58.2), T1 at 3,200M | 42.4% / 40.6% |
 | E1 (R203) | `--adv-filter-quantile 0.5 --adv-filter-scope side` | 3,200M | 51.1% ± 0.8 (45.0 / 55.5) | | 36.5% / 37.5% |
+| | | 4,000M | 50.1% ± 0.8 (46.0 / 52.6) | | 40.6% / 40.6% |
 
 * **E5:** level after 800M of games on half the updates, ahead by 3.2 after 1,600M: an update on twice the data
   is worth more than two updates on half of it. Against the soup it stands where T1's curve would be some 400M
   later. GPU memory 11.3 GB; 67-76k steps a second beside another trainer (a 512-game trainer 45-66k).
 * **E1:** over 2,400-3,200M beside T1 -- entropy 0.949 against 1.132, KL to the reference 0.0036 against 0.0032,
   clip fraction 4.9% against 4.4%, DEFCON-1 endings 15.1% against 20.9%; half of each seat's rows kept, their
-  mean normalised advantage 1.12. A sharper policy at the same update size; no sign of the claimed speed.
+  mean normalised advantage 1.12. A sharper policy at the same update size; level at 4,000M, the 3,200M lead not
+  held: no gain in learning speed.
 
 **Reading.** What the audit found is true of the recipe and does not hold the ceiling down: three of its changes,
 each confirmed to act, are level within one standard error. By the plasticity probe
