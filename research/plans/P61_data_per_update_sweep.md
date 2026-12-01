@@ -46,18 +46,26 @@ today:
 
 ## The sweep
 
-**Form, as E5:** from T1's 2,400M resume state, T1's flags, 1,600M to 4,000M; one arm per GPU slot.
+**Form, as E5:** from T1's 2,400M resume state, T1's flags, 1,600M to 4,000M.
+
+**One arm at a time, alone on the GPU, with as many games in parallel as it holds (owner, 2026-12-01).** There is
+one GPU, not two slots: two trainers side by side make about what one makes alone, and a large-batch trainer
+uses the card better the more of it it has. So each arm runs alone, takes as much of its data per update as fits
+in parallel on the device (the forward batches of play grow with the games, and rows on the device are not
+copied in for every pass) and takes only the rest as rollouts before the update. Before the first arm, on the
+idle GPU and for a few minutes each: steps a second and memory at 1,024, 2,048 and 4,096 games (K chosen to make
+4x), and the split the timings favour is the one all three arms use.
 
 | arm | data per update | how |
 |:---|:---|:---|
 | T1 | 1x | exists |
 | E5 (R205) | 2x | exists (1,024 games in parallel), read to 5,600M |
-| D4 | 4x | 1,024 games, K = 2 (or 512 games, K = 4, if memory beside another trainer needs it) |
-| D8 | 8x | 1,024 games, K = 4 |
-| D16 | 16x | 1,024 games, K = 8 |
+| D4 | 4x | the largest number of parallel games the idle GPU favours (2,048 if it fits), K for the rest |
+| D8 | 8x | the same games, twice the K |
+| D16 | 16x | the same games, four times the K |
 
 Batch per optimiser step and `--ref-update-freq` scaled with the data, the rate unchanged (lr 3e-4), everything
-else T1's. D8 and D4 first, side by side; D16 after.
+else T1's. D4, D8, D16 in that order, each alone; each one's reads are in hand before the next ends.
 
 **Reads**, at 3,200M and 4,000M (SWA of the last 80M, greedy, 2,000 deals a side): against T1's same window; each
 arm against its neighbour (D4 against E5, D8 against D4, D16 against D8); B6's soup beside each; the training
@@ -80,7 +88,8 @@ Written here so the decision is made on that read, not approved in advance.
 
 ## Cost
 
-1,600M a leg, about 7.5 to 9 hours in a shared slot: three arms in about 16 hours of the two slots.
+1,600M a leg; alone, at the rate the benchmark gives (a 512-game trainer alone makes about 107k steps a second,
+or 4 hours a leg; the large-batch arms to be measured).
 
 ## What it does not show
 
