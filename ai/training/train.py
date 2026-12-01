@@ -687,6 +687,26 @@ def build_parser() -> argparse.ArgumentParser:
     # RL Hyperparameters
     parser.add_argument("--num-envs", type=int, default=512, help="Number of parallel vectorized game environments")
     parser.add_argument("--buffer-size", type=int, default=128, help="Rollout buffer size per environment")
+    parser.add_argument("--rollouts-per-update", type=int, default=1,
+                        help="P61 (owner, 2026-12-01): K consecutive rollouts of --buffer-size steps from the same "
+                             "--num-envs games, under the networks frozen between updates (the games continue across "
+                             "them), before each update: K times the data per update at one rollout's device memory. "
+                             "Each rollout's returns and advantages are computed as a single rollout's (bootstrapped at "
+                             "its own end, per-player GAE, the afterstate advantage, its own pre-deal and afterstate "
+                             "rows); the rows wait on the host (pinned, ~21 KB a decision with its extra rows) and the "
+                             "advantages are normalised over all K rollouts' rows. The update takes as many optimiser "
+                             "steps as with K = 1 (epochs x ceil(rows / (K x --batch-size)), the same count), each on "
+                             "K x --batch-size rows: the gradient accumulated over K chunks of --batch-size rows, every "
+                             "mean of the loss (per side under --side-independent-update), the advantage filter's "
+                             "thresholds and the --target-kl stop taken over the whole K-chunk minibatch, then one "
+                             "step; grad clip, the KL stop and the rate are per optimiser step as before. An iteration "
+                             "(one metrics row, one reference-refresh check) is one update. --ref-update-freq, the "
+                             "snapshot, SWA and resume cadences stay in game steps (scale --ref-update-freq by K to "
+                             "keep the reference at the same number of optimiser steps). 1 (the default) is the update "
+                             "as it was, bit for bit. Refused with the options whose per-row targets or minibatch "
+                             "statistics the chunked update does not carry (search, teacher, the auxiliary heads, "
+                             "--defcon-coef, --logit-gap-coef, the critic prior, WoLF, --adv-norm-floor, the per-rollout "
+                             "entropy controllers, --play-mode-floor, --value-*-only, --inject-every). A recipe flag.")
     parser.add_argument("--batch-size", type=int, default=4096, help="Mini-batch size for SGD updates")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate")
     parser.add_argument("--weight-decay", type=float, default=1e-4,
@@ -1610,6 +1630,9 @@ def main():
         os.environ.setdefault("CUBLASLT_WORKSPACE_SIZE", "0")
         print(f"[cuda graphs] token path: cuBLASLt workspace {os.environ['CUBLASLT_WORKSPACE_SIZE']} (graph-eviction safety)")
 
+    if args.rollouts_per_update != 1 and args.mode not in ("train", "curriculum"):
+        parser.error(f"--rollouts-per-update {args.rollouts_per_update} is the NashPG collection's and update's "
+                     f"(--mode train / curriculum)")
     if args.win_value_loss != "mse" and args.mode not in ("train", "curriculum"):
         parser.error(f"--win-value-loss {args.win_value_loss} is the NashPG update's (--mode train / curriculum); "
                      f"--mode {args.mode} fits its values its own way")
@@ -1883,6 +1906,7 @@ def main():
             side_independent_update=args.side_independent_update,
             win_value_loss=args.win_value_loss,
             adv_filter_scope=args.adv_filter_scope,
+            rollouts_per_update=args.rollouts_per_update,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),

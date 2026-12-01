@@ -97,6 +97,9 @@ TB_TAGS: Dict[str, str] = {
     "iteration": "progress/iteration",
     "steps_per_sec": "progress/steps_per_sec",
     "steps_per_sec_avg": "progress/steps_per_sec_avg",
+    "rollout_time": "progress/rollout_seconds",
+    "update_time": "progress/update_seconds",
+    "rollout_store_time": "progress/rollout_store_seconds",
 
     # --- internal: the optimiser's own view. Nothing here says whether the agent plays well,
     # only whether the update is sane and the critic is learning. -------------------------
@@ -2421,6 +2424,7 @@ def train_pipeline(
     side_independent_update: Optional[bool] = None,
     win_value_loss: str = "mse",
     adv_filter_scope: str = "pooled",
+    rollouts_per_update: int = 1,
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2538,6 +2542,11 @@ def train_pipeline(
     if setup_block_lambda and block_lambda not in ("off", "setup"):
         raise ValueError(f"--setup-block-lambda is --block-lambda setup; it conflicts with "
                          f"--block-lambda {block_lambda}.")
+    if int(rollouts_per_update) < 1:
+        raise ValueError(f"--rollouts-per-update must be >= 1, got {rollouts_per_update}")
+    if int(rollouts_per_update) > 1 and inject_dataset and inject_every > 0:
+        raise ValueError("--inject-every counts iterations, and with --rollouts-per-update > 1 an iteration is K "
+                         "rollouts: the injection would run K times rarer per game; not defined together")
     if inject_setup_only and not (inject_dataset and inject_every > 0):
         raise ValueError("--inject-setup-only filters --inject-dataset; give it a dataset and "
                          "--inject-every.")
@@ -2966,6 +2975,8 @@ def train_pipeline(
         "win_value_loss": str(win_value_loss),
         # 2026-11-30: --adv-filter-quantile's threshold over both seats ("pooled", every run before) or each seat's own.
         "adv_filter_scope": str(adv_filter_scope),
+        # P61 (2026-12-01): rollouts collected before each update (1 every run before).
+        "rollouts_per_update": int(rollouts_per_update),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3458,6 +3469,7 @@ def train_pipeline(
         setup_block_lambda=setup_block_lambda,
         block_lambda=block_lambda,
         phase_lock_path=phase_lock,
+        rollouts_per_update=int(rollouts_per_update),
         cuda_graphs=cuda_graphs,
         device=dev,
     )
@@ -4247,6 +4259,10 @@ def train_pipeline(
             # throughput is looking at. The lifetime figure is kept beside it, named for what it is.
             "steps_per_sec": int((total_env_steps - prev_steps) / max(1e-6, elapsed - prev_elapsed)),
             "steps_per_sec_avg": int(total_env_steps / max(1.0, elapsed)),
+            # Where an iteration's time goes (P61): its rollouts' (stepping the games and the rollout forwards), its
+            # update's, and under --rollouts-per-update > 1 the store's (the extra rows' targets, copies to the host).
+            **{_tk: float(iteration_metrics[_tk]) for _tk in ("rollout_time", "update_time", "rollout_store_time")
+               if _tk in iteration_metrics},
             "loss": iteration_metrics["loss"],
             "policy_loss": iteration_metrics["policy_loss"],
             "value_loss": iteration_metrics["val_loss"],

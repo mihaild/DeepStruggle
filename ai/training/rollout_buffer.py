@@ -1,6 +1,6 @@
 """Vectorized Rollout Buffer for Masked Multi-Agent Twilight Struggle Training with GAE Credit Slicing."""
 
-from typing import Any, Dict, Generator, Tuple, Optional
+from typing import Any, Dict, Generator, List, Tuple, Optional
 import torch
 
 from bindings.ts_env import obs_size
@@ -179,6 +179,9 @@ class RolloutBuffer:
         self._gae_graph: Optional[Any] = None
         self._gae_graph_key: Optional[Tuple[Any, ...]] = None
         self._gae_static: Dict[str, torch.Tensor] = {}
+        #: --rollouts-per-update K > 1 (P61): compute_gae leaves the advantages raw; they are normalised once over
+        #: the K rollouts' rows together (`RolloutStore.finalize`), as a single rollout's are over its own.
+        self.defer_normalise = False
 
     def block_mode(self) -> str:
         """The effective --block-lambda mode (setup_block_lambda alone means "setup")."""
@@ -373,7 +376,8 @@ class RolloutBuffer:
                 # targets (returns_win) stay as computed above.
                 self.advantages = node_adv
 
-        self.normalise_advantages()
+        if not self.defer_normalise:
+            self.normalise_advantages()
 
     def _gae_backward(self, key: Tuple[Any, ...], last_v_win: torch.Tensor,
                       last_v_vp: torch.Tensor, last_players: torch.Tensor) -> None:
@@ -902,6 +906,22 @@ class RolloutBuffer:
             return torch.randperm(total_steps, device=self.device)
         return torch.multinomial(weights, total_steps, replacement=True)
 
+    def batch_index_parts(self, batch_size: int, priority_alpha: float = 0.0, rows: Optional[torch.Tensor] = None,
+                          num_batches: Optional[int] = None) -> List[torch.Tensor]:
+        """The flat row indices of each of `get_batches`' minibatches, in order: the sampling order
+        (`priority_indices`), less the held rows and those `rows` leaves out, cut into `batch_size`-row parts -- or,
+        given `num_batches`, into that many near-equal parts."""
+        total_steps = self.buffer_size * self.num_envs
+        indices = self.priority_indices(priority_alpha)
+        if self.uses_hold:
+            # Held rows enter no loss: each repeats the following row of its env.
+            indices = indices[~self.held.view(total_steps).index_select(0, indices)]
+        if rows is not None:
+            indices = indices[rows.view(total_steps).index_select(0, indices)]
+        n_rows = int(indices.numel())
+        return (list(torch.tensor_split(indices, max(1, int(num_batches)))) if num_batches is not None
+                else [indices[i : i + batch_size] for i in range(0, n_rows, batch_size)])
+
     def get_batches(
         self, batch_size: int, priority_alpha: float = 0.0, rows: Optional[torch.Tensor] = None,
         num_batches: Optional[int] = None,
@@ -926,13 +946,7 @@ class RolloutBuffer:
         ``batch_size``-row ones.
         """
         total_steps = self.buffer_size * self.num_envs
-        indices = self.priority_indices(priority_alpha)
-        if self.uses_hold:
-            # Held rows enter no loss: each repeats the following row of its env.
-            indices = indices[~self.held.view(total_steps).index_select(0, indices)]
-        if rows is not None:
-            indices = indices[rows.view(total_steps).index_select(0, indices)]
-        n_rows = int(indices.numel())
+        parts = self.batch_index_parts(batch_size, priority_alpha, rows, num_batches)
 
         flat_obs = self.obs.view(total_steps, self.obs_dim)
         flat_masks = self.masks.view(total_steps, self.action_dim)
@@ -947,8 +961,6 @@ class RolloutBuffer:
         flat_has_search = self.has_search.view(total_steps)
         flat_players = self.players.view(total_steps)
 
-        parts = (list(torch.tensor_split(indices, max(1, int(num_batches)))) if num_batches is not None
-                 else [indices[i : i + batch_size] for i in range(0, n_rows, batch_size)])
         for batch_idx in parts:
             if not batch_idx.numel():
                 continue

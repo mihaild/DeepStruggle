@@ -18,7 +18,7 @@ import fcntl
 import os
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Mapping, Optional, Any, Sequence, Tuple, cast
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Any, Sequence, Tuple, cast
 import numpy as np
 import torch
 import torch.nn as nn
@@ -49,6 +49,7 @@ from tools.lib.openings import FORCED_OPENINGS_US, FORCED_OPENINGS_USSR, NODE_OF
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
 from bindings.action_encoder import ActionEncoder
 from .rollout_buffer import RolloutBuffer, setup_phase_slot
+from .rollout_store import ChunkLoader, Fields, RolloutStore
 
 from bindings.action_encoder import ActionEncoder as _AE
 
@@ -90,6 +91,73 @@ class PredealRows:
     envs: np.ndarray
     us: torch.Tensor
     ussr: torch.Tensor
+
+
+@dataclass
+class UpdateChunk:
+    """One chunk of an optimiser step's rows on the device: get_batches' 13 fields (`batch`); under
+    --rollouts-per-update K > 1 also the rows' pi_ref log-probabilities and the step's share of the pre-deal and
+    afterstate rows (with K = 1 those are read from the whole-buffer tensors, as before)."""
+    batch: Tuple[torch.Tensor, ...]
+    ref_log_p: Optional[torch.Tensor] = None
+    pd_obs: Optional[torch.Tensor] = None
+    pd_tgt: Optional[torch.Tensor] = None
+    as_obs: Optional[torch.Tensor] = None
+    as_tgt: Optional[torch.Tensor] = None
+    as_kind: Optional[torch.Tensor] = None
+
+
+@dataclass
+class StepDen:
+    """--rollouts-per-update K > 1: what an optimiser step's loss divides by, counted over its whole (K x
+    --batch-size row) minibatch before any of its chunks is computed, so each chunk adds its rows' sums over these and
+    the K chunks' gradients add up to the gradient of the loss on the whole minibatch -- every mean taken over the large
+    minibatch as the K = 1 update takes it over its own, per side where the update is per side (clamped at 1, as there).
+    `thr` the advantage filter's thresholds, taken over the large minibatch's learner rows; `k3_*` each seat's
+    approximate-KL sums, gathered over the chunks."""
+    n: torch.Tensor                                   # rows
+    own: torch.Tensor                                 # learner rows
+    keep: torch.Tensor                                # rows in the surrogate (learner rows, after the filter)
+    side_rows: Tuple[torch.Tensor, torch.Tensor]      # per side (US, USSR): rows
+    side_own: Tuple[torch.Tensor, torch.Tensor]       # learner rows
+    side_keep: Tuple[torch.Tensor, torch.Tensor]      # surrogate rows
+    filter_on: bool
+    thr: Optional[List[Optional[torch.Tensor]]]
+    pd_n: torch.Tensor                                # the step's pre-deal rows
+    pd_side: Tuple[torch.Tensor, torch.Tensor]
+    as_n: torch.Tensor                                # the step's afterstate rows
+    as_side: Tuple[torch.Tensor, torch.Tensor]
+    k3_sum: Dict[int, torch.Tensor]
+    k3_cnt: Dict[int, torch.Tensor]
+
+
+def rows_mean(x: torch.Tensor, den: Optional[StepDen]) -> torch.Tensor:
+    """The mean of `x` over the minibatch's rows: x.mean(), or under --rollouts-per-update K > 1 this chunk's share of
+    the large minibatch's mean, x.sum() / its row count."""
+    return x.mean() if den is None else x.sum() / den.n
+
+
+def combine_rollout_metrics(parts: Sequence[Dict[str, Any]], diagnostics: Dict[str, float]) -> Dict[str, Any]:
+    """--rollouts-per-update K > 1: one iteration's rollout metrics from its K rollouts' (`parts`). The finished games
+    are joined; the steps, the rollout time and the per-rollout counts (afterstate/*, side_rewards/*, the random
+    setups) summed; the per-rollout rates (the learner's entropy by seat, the play-mode event share, the setup
+    entropy) averaged; every other figure, a state read at the rollout's end (the critic tracker, the pool), is the
+    last rollout's. The advantage and critic diagnostics are the K rollouts' together (`diagnostics`: the store's,
+    after the advantages were normalised over all of them)."""
+    out: Dict[str, Any] = dict(parts[-1])
+    keys = {k for p in parts for k in p}
+    for k in keys:
+        vals = [p[k] for p in parts if k in p]
+        if k in ("completed_episodes", "opponent_episodes"):
+            out[k] = [e for v in vals for e in v]
+        elif k in ("steps", "rollout_time", "setup_random_forced", "setup_random_games") or k.startswith(
+                ("afterstate/", "side_rewards/")):
+            out[k] = sum(vals)
+        elif k in ("entropy_us", "entropy_ussr", "play_mode_event_frac", "entropy_setup"):
+            out[k] = float(np.mean(vals))
+    out["fps"] = float(out["steps"]) / max(float(out["rollout_time"]), 1e-6)
+    out.update(diagnostics)
+    return out
 
 
 @dataclass(frozen=True)
@@ -627,6 +695,7 @@ class BaseNashPGTrainer:
         setup_block_lambda: bool = False,
         block_lambda: str = "off",
         phase_lock_path: Optional[str] = None,
+        rollouts_per_update: int = 1,  # P61: K consecutive rollouts before each update (1: one, as always)
         device: torch.device | str = "cuda",
     ):
         #: Two arms on one machine take turns: the rollout under `<path>.rollout`, the update under
@@ -1490,6 +1559,121 @@ class BaseNashPGTrainer:
         # Frozen entropy probe, filled from the very first rollout and never resampled.
         self.entropy_probe = FixedEntropyProbe(size=ENTROPY_PROBE_SIZE)
         self.entropy_probe_interval = ENTROPY_PROBE_INTERVAL
+
+        #: --rollouts-per-update (P61, owner 2026-12-01): K consecutive rollouts of buffer_size steps from the same
+        #: num_envs games, under the networks frozen between updates, before each update. Each is collected and its
+        #: returns and advantages computed exactly as a single rollout's (bootstrapped at its own end); the rows wait
+        #: on the host (`RolloutStore`), and the advantages are normalised over all K rollouts' rows together. The
+        #: update takes as many optimiser steps as with K = 1, each on K x batch_size rows: the gradient accumulated
+        #: over K chunks of batch_size rows whose every mean is the large minibatch's (`StepDen`), then one step.
+        #: 1 (the default) is the update as it was, bit for bit.
+        if int(rollouts_per_update) < 1:
+            raise ValueError(f"--rollouts-per-update must be >= 1, got {rollouts_per_update}")
+        self.rollouts_per_update = int(rollouts_per_update)
+        self._store: Optional[RolloutStore] = None
+        self._loader: Optional[ChunkLoader] = None
+        if self.rollouts_per_update > 1:
+            self._check_rollouts_per_update(adv_norm_floor=float(adv_norm_floor))
+            self.buffer.defer_normalise = True
+
+    def _check_rollouts_per_update(self, adv_norm_floor: float = 0.0) -> None:
+        """--rollouts-per-update K > 1: refuse every option whose rows or loss terms the K-rollout store and the
+        chunked update do not carry (per-row targets kept beside the buffer, losses with their own minibatch
+        statistics), and every per-rollout controller that would then move K times per update. Called at
+        construction and again before each collection (the pipeline sets some of these after construction)."""
+        refused = [name for name, on in (
+            ("--search-ce-coef / --search-value-beta (search targets per row)",
+             self.search_ce_coef > 0.0 or self.search_value_beta > 0.0 or self._searcher is not None),
+            ("--searched-games-workers", self.searched_games_workers > 0),
+            ("--teacher-coef", self.teacher_net is not None),
+            ("--mode-cf-coef", self.mode_cf is not None),
+            ("--turn-credit-coef", self.turn_credit is not None),
+            ("--defcon-coef (its positive weight is a minibatch statistic)", self.defcon_coef > 0.0),
+            ("--logit-gap-coef", self.logit_gap_coef > 0.0),
+            ("--critic-prior-window", self.critic_prior),
+            ("--wolf-seat-weight", self.wolf_seat_weight),
+            ("--adv-norm-floor", adv_norm_floor > 0.0 or self.buffer.adv_norm_floor > 0.0),
+            ("--entropy-ceiling (a per-rollout controller)", self.entropy_ceiling > 0.0),
+            ("--setup-entropy-floor (a per-rollout controller)", self.setup_entropy_floor > 0.0),
+            ("--setup-mc-credit", self.setup_mc_credit),
+            ("--aux-ownership / --aux-vp-margin", self.aux_targets),
+            ("--aux-card-events", self.aux_card_coef > 0.0),
+            ("--aux-opp-legality", self.aux_opp_legality > 0.0),
+            ("--aux-opp-card / --aux-opp-hand", self._opp_targets is not None),
+            ("--play-mode-floor (behaviour weights per row)", self.play_mode_floor > 0.0),
+            ("--value-selfplay-only / --value-learner-only (value rows per row)",
+             self.value_selfplay_only or self.value_learner_only),
+            ("--active-search-spec", self.active_search is not None),
+            ("a searched opponent (held rows)", self.searched_opp is not None or self.buffer.uses_hold),
+        ) if on]
+        if refused:
+            raise ValueError("--rollouts-per-update > 1 is built for the PPO update's own terms (per side or pooled, "
+                             "the advantage filter, the KL stop, the zero-avoiding term, the pre-deal and afterstate "
+                             "critics); not defined with " + "; ".join(refused))
+
+    def _is_us_rows(self, obs: torch.Tensor) -> Optional[torch.Tensor]:
+        """Under --side-independent-update, which of these rows the US network reads (its I_AM_US); else None."""
+        if not self.side_independent_update:
+            return None
+        return cast(LadderNet, self.active_net).is_us(obs)
+
+    def _stash_rollout(self, k: int) -> None:
+        """--rollouts-per-update K > 1: rollout `k`, just collected into the device buffer with its returns and raw
+        advantages, moved to the store with its pre-deal and afterstate rows -- their targets built from this rollout
+        alone, as the K = 1 update builds them from its one."""
+        assert self._store is not None
+        if self.side_independent_update:
+            self._check_side_rows()
+        self._build_predeal_targets()
+        pd = None
+        if self._pd_obs is not None and self._pd_tgt is not None:
+            pd = (self._pd_obs, self._pd_tgt, self._is_us_rows(self._pd_obs))
+        self._pd_obs = self._pd_tgt = None
+        self._pd_prior = None
+        after = None
+        if self._as_rows:
+            _rows, self._as_rows = self._as_rows, []
+            a_obs, a_tgt, a_kind, _a_prior = build_afterstate_targets(
+                _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
+                self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
+                self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
+                side_rewards=self.buffer.side_rewards)
+            if a_obs is not None and a_tgt is not None and a_kind is not None:
+                after = (a_obs, a_tgt, a_kind, self._is_us_rows(a_obs))
+        self._store.put(k, self.buffer, pd, after)
+
+    def _collect_rollouts_k(self) -> Dict[str, Any]:
+        """--rollouts-per-update K > 1: K rollouts into the store, then their advantages normalised together."""
+        self._check_rollouts_per_update()
+        k_roll = self.rollouts_per_update
+        if self._store is None:
+            self._store = RolloutStore(k_roll, self.buffer_size, self.num_envs, self.buffer.obs_dim,
+                                       self.buffer.action_dim, pin=self.device.type == "cuda",
+                                       old_log_p=self.update_bf16)
+            self._loader = ChunkLoader(self.device)
+            _gb = (self._store.host_rows * self.buffer.obs_dim * 4
+                   + self._store.rows * (self.buffer.action_dim * 5 + 40)) / 1e9
+            print(f"[rollouts per update] {k_roll} rollouts of {self.buffer_size} steps x {self.num_envs} games per "
+                  f"update ({self._store.rows:,} rows, ~{_gb:.1f} GB on the host, pre-deal and afterstate rows "
+                  f"beside); {k_roll} chunks of {self.batch_size:,} rows per optimiser step", flush=True)
+        st = self._store
+        st.per_seat_adv_norm = self.buffer.per_seat_adv_norm
+        st.adv_norm_learner_only = self.buffer.adv_norm_learner_only
+        st.side_independent = self.buffer.side_independent
+        st.clear()
+        parts: List[Dict[str, Any]] = []
+        t0 = time.time()
+        for k in range(k_roll):
+            parts.append(self.collect_rollouts())
+            self._stash_rollout(k)
+        st.finalize()
+        st.diag_learner_only = self.buffer.diag_learner_only
+        out = combine_rollout_metrics(parts, st.diagnostics())
+        out["rollouts_per_update"] = k_roll
+        # The time the store took beyond the K rollouts themselves: building each one's extra rows' targets, the copies
+        # to the host, the joint normalisation.
+        out["rollout_store_time"] = time.time() - t0 - float(out["rollout_time"])
+        return out
 
     def _check_side_independent(self, per_player_gae: bool, adv_norm_floor: float) -> None:
         """--side-independent-update: refuse every option that would decide one quantity from both sides' rows, or step
@@ -3044,6 +3228,9 @@ class BaseNashPGTrainer:
     def train_step(self) -> Dict[str, float]:
         raise NotImplementedError("Subclasses must implement train_step")
 
+    def _build_predeal_targets(self) -> None:
+        raise NotImplementedError("Subclasses that train the pre-deal critic implement _build_predeal_targets")
+
     def _flush_mode_cf(self) -> None:
         """P31 1c: price the queued decisions' options and file them against their buffer rows."""
         assert self.mode_cf is not None
@@ -3318,20 +3505,27 @@ class BaseNashPGTrainer:
         self.search_targets_produced = getattr(self, "search_targets_produced", 0) + len(flag_t)
 
     def train_iteration(self) -> Dict[str, Any]:
-        """Runs one full training iteration (rollout collection + inner SGD epochs + reference check)."""
+        """Runs one full training iteration (rollout collection + inner SGD epochs + reference check). Under
+        --rollouts-per-update K > 1 the collection is K rollouts and the iteration one update on all of them."""
         self.total_iterations += 1
+        _collect = self._collect_rollouts_k if self.rollouts_per_update > 1 else self.collect_rollouts
         if self.phase_lock_path:
             with phase_lock(self.phase_lock_path + ".rollout") as wait_rollout:
-                rollout_metrics = self.collect_rollouts()
+                rollout_metrics = _collect()
             with phase_lock(self.phase_lock_path + ".update") as wait_update:
+                _t_update = time.time()
                 train_metrics = self.train_step()
                 if self.device.type == "cuda":
                     torch.cuda.synchronize(self.device)   # the update's kernels finish under the lock
+                train_metrics["update_time"] = time.time() - _t_update
             rollout_metrics["phase_lock_wait_rollout"] = wait_rollout
             rollout_metrics["phase_lock_wait_update"] = wait_update
         else:
-            rollout_metrics = self.collect_rollouts()
+            rollout_metrics = _collect()
+            # The update's wall time (it ends reading its logs back from the device, so its kernels have run).
+            _t_update = time.time()
             train_metrics = self.train_step()
+            train_metrics["update_time"] = time.time() - _t_update
 
         if self.steps_since_ref_update >= self.ref_update_freq:
             self.update_reference_policy()
@@ -3403,16 +3597,19 @@ def side_parameters(net: nn.Module) -> Tuple[List[nn.Parameter], List[nn.Paramet
     return us, ussr
 
 
-def side_mean(x: torch.Tensor, w: torch.Tensor, sides: Optional[Tuple[torch.Tensor, torch.Tensor]]) -> torch.Tensor:
+def side_mean(x: torch.Tensor, w: torch.Tensor, sides: Optional[Tuple[torch.Tensor, torch.Tensor]],
+              den: Optional[Tuple[torch.Tensor, torch.Tensor]] = None) -> torch.Tensor:
     """The `w`-weighted mean of `x` over the rows, sum(x w) / max(1, sum w) -- or, given `sides` (per-row float masks
     of the two side networks' rows: --side-independent-update), the sum over the sides of that mean over each side's
-    rows alone: each side's term, and so its gradient, is its own rows' mean, whatever the other side's rows are."""
+    rows alone: each side's term, and so its gradient, is its own rows' mean, whatever the other side's rows are.
+    `den` (--rollouts-per-update K > 1, with `sides`): each side's divisor taken over the whole large minibatch, of
+    which these rows are one chunk."""
     if sides is None:
         return (x * w).sum() / w.sum().clamp(min=1.0)
     total = x.new_zeros(())
-    for f in sides:
+    for i, f in enumerate(sides):
         wf = w * f.to(w.dtype)
-        total = total + (x * wf).sum() / wf.sum().clamp(min=1.0)
+        total = total + (x * wf).sum() / (wf.sum().clamp(min=1.0) if den is None else den[i])
     return total
 
 
@@ -3488,12 +3685,25 @@ def zero_avoid_kl(logits: torch.Tensor, mask: torch.Tensor, weight: torch.Tensor
     """P41 J1: the weighted mean over rows of KL(uniform || pi) on each row's legal moves,
     -mean_{legal a} log pi(a) - log|legal|: 0 at the uniform policy and at a forced move, growing without bound as
     any legal move's probability goes to zero. `weight` selects rows (the learner's own)."""
+    kl = zero_avoid_rows(logits, mask)
+    w = weight.to(kl.dtype)
+    return (kl * w).sum() / w.sum().clamp(min=1.0)
+
+
+def zero_avoid_rows(logits: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Each row's KL(uniform || pi) on its legal moves (`zero_avoid_kl`'s rows)."""
     legal = mask.bool()
     n = legal.sum(dim=-1).clamp(min=1).to(torch.float32)
     log_p = F.log_softmax(logits.float(), dim=-1).masked_fill(~legal, 0.0)
-    kl = -log_p.sum(dim=-1) / n - torch.log(n)
-    w = weight.to(kl.dtype)
-    return (kl * w).sum() / w.sum().clamp(min=1.0)
+    return -log_p.sum(dim=-1) / n - torch.log(n)
+
+
+def zero_avoid_sum(logits: torch.Tensor, mask: torch.Tensor, own: torch.Tensor, obs: torch.Tensor,
+                   scope: str) -> torch.Tensor:
+    """`zero_avoid_loss`'s numerator: KL(uniform || pi) summed over the rows `scope` covers. --rollouts-per-update
+    K > 1 divides it by the large minibatch's learner rows, as `zero_avoid_loss` divides by its own."""
+    kl = zero_avoid_rows(logits, mask)
+    return (kl * zero_avoid_weight(own, obs, scope).to(kl.dtype)).sum()
 
 
 def zero_avoid_weight(own: torch.Tensor, obs: torch.Tensor, scope: str) -> torch.Tensor:
@@ -3669,21 +3879,324 @@ class NashPGTrainer(BaseNashPGTrainer):
         return ((rows * self._win_rows(cur_v_win, b_ret_win)).sum()
                 + self.vp_coef * (rows * (cur_v_vp - b_ret_vp) ** 2).sum()) / n
 
+    def _value_loss_sum(self, cur_v_win: torch.Tensor, cur_v_vp: torch.Tensor, b_ret_win: torch.Tensor,
+                        b_ret_vp: torch.Tensor, value_logits: Optional[torch.Tensor]) -> torch.Tensor:
+        """`_value_loss`'s numerator over these rows (every term a sum, not a mean): --rollouts-per-update K > 1 divides
+        it by the large minibatch's row count."""
+        s = self._win_rows(cur_v_win, b_ret_win).sum()
+        if value_logits is None:
+            return s + self.vp_coef * ((cur_v_vp - b_ret_vp) ** 2).sum()
+        two_hot = getattr(self.active_net, "two_hot")
+        target = two_hot(b_ret_vp.detach() * float(VP_LIMIT))
+        return s + self.value_dist_coef * (-(target * F.log_softmax(value_logits, dim=-1)).sum(dim=-1)).sum()
+
     def _value_loss_sides(self, cur_v_win: torch.Tensor, cur_v_vp: torch.Tensor, b_ret_win: torch.Tensor,
                           b_ret_vp: torch.Tensor, value_logits: Optional[torch.Tensor], rows: Optional[torch.Tensor],
-                          sides: Tuple[torch.Tensor, torch.Tensor]) -> torch.Tensor:
+                          sides: Tuple[torch.Tensor, torch.Tensor],
+                          den: Optional[Tuple[torch.Tensor, torch.Tensor]] = None) -> torch.Tensor:
         """--side-independent-update: `_value_loss` (or `_value_loss_rows` over the rows `rows` marks) as the sum over the
-        two sides of each side's own mean."""
+        two sides of each side's own mean (`den`: each side's divisor over the large minibatch, `side_mean`)."""
         if value_logits is not None and rows is not None:
             raise ValueError("--value-selfplay-only is built for the scalar value heads, not --categorical-value")
         w = torch.ones_like(cur_v_win) if rows is None else rows.to(cur_v_win.dtype)
         se_win = self._win_rows(cur_v_win, b_ret_win)
         if value_logits is None:
-            return side_mean(se_win + self.vp_coef * (cur_v_vp - b_ret_vp) ** 2, w, sides)
+            return side_mean(se_win + self.vp_coef * (cur_v_vp - b_ret_vp) ** 2, w, sides, den)
         two_hot = getattr(self.active_net, "two_hot")
         target = two_hot(b_ret_vp.detach() * float(VP_LIMIT))
         cross_entropy = -(target * F.log_softmax(value_logits, dim=-1)).sum(dim=-1)
-        return side_mean(se_win + self.value_dist_coef * cross_entropy, w, sides)
+        return side_mean(se_win + self.value_dist_coef * cross_entropy, w, sides, den)
+
+    def _adv_filter(self, keep: torch.Tensor, b_adv: torch.Tensor, b_players: torch.Tensor,
+                    sides: Optional[Tuple[torch.Tensor, torch.Tensor]], b_has_search: torch.Tensor,
+                    thr: Optional[List[Optional[torch.Tensor]]] = None
+                    ) -> Tuple[torch.Tensor, List[Optional[torch.Tensor]]]:
+        """--adv-filter-quantile: `keep` cut, for the surrogate, to the rows with |A| >= the quantile of the kept rows'
+        |A| -- each side's own (the rows its network reads under --side-independent-update, else the acting seat, under
+        --adv-filter-scope side), else both seats' together -- searched decisions exempt. The thresholds are taken here
+        over these rows, or given (`thr`: under --rollouts-per-update K > 1, taken over the step's whole minibatch, of
+        which these rows are a chunk). Returns the cut `keep` and the thresholds (None where too few rows had one)."""
+        if sides is not None or self.adv_filter_scope == "side":
+            # Each side's threshold from its own kept rows only: the rows its network reads under
+            # --side-independent-update (which _check_side_rows holds to the acting seat), else the acting seat.
+            _seat_rows = ([_f > 0.5 for _f in sides] if sides is not None
+                          else [b_players == 1, b_players == -1])
+            _kept = torch.zeros_like(keep)
+            out: List[Optional[torch.Tensor]] = []
+            for _i, _sr in enumerate(_seat_rows):
+                _ks = keep & _sr
+                thresh: Optional[torch.Tensor] = None
+                if thr is None:
+                    own_adv = b_adv.abs()[_ks]
+                    if own_adv.numel() > 1:
+                        thresh = torch.quantile(own_adv.float(), self.adv_filter_quantile)
+                else:
+                    thresh = thr[_i]
+                if thresh is not None:
+                    _ks = _ks & ((b_adv.abs() >= thresh) | (b_has_search > 0.5))
+                _kept = _kept | _ks
+                out.append(thresh)
+            return _kept, out
+        # Keep the samples the policy can actually learn from. The threshold is a
+        # quantile of this minibatch rather than a fixed |A|, so it adapts as the
+        # advantage scale shrinks over training instead of silently dropping
+        # everything late on. Taken over the learner's own samples, so a mixed
+        # batch does not move the threshold with transitions it will discard.
+        thresh = None
+        if thr is None:
+            own_adv = b_adv.abs()[keep]
+            if own_adv.numel() > 1:
+                thresh = torch.quantile(own_adv.float(), self.adv_filter_quantile)
+        else:
+            thresh = thr[0]
+        if thresh is not None:
+            # A searched decision is exempt: X4b exists to put gradient on
+            # exactly these states, and the filter would drop the ones whose
+            # outcome-advantage is small -- which late in a run is most of them.
+            keep = keep & ((b_adv.abs() >= thresh) | (b_has_search > 0.5))
+        return keep, [thresh]
+
+    @staticmethod
+    def _filter_stats(keep_pre: torch.Tensor, keep: torch.Tensor, b_adv: torch.Tensor, b_players: torch.Tensor,
+                      filt: Dict[str, Dict[int, torch.Tensor]]) -> None:
+        """--adv-filter-quantile's logs, per seat, of one optimiser step's minibatch: the share of its eligible learner
+        rows kept and the kept rows' mean |A|, added to the update's sums (`filt`: frac, n, abs, abs_n)."""
+        with torch.no_grad():
+            _absa = b_adv.detach().abs().double()
+            for _code in (1, -1):
+                _in = keep_pre & (b_players == _code)
+                _n_in = _in.double().sum()
+                _kp = (keep & (b_players == _code)).double()
+                _n_kp = _kp.sum()
+                filt["frac"][_code] += _n_kp / _n_in.clamp(min=1.0)
+                filt["n"][_code] += (_n_in > 0).double()
+                filt["abs"][_code] += (_absa * _kp).sum() / _n_kp.clamp(min=1.0)
+                filt["abs_n"][_code] += (_n_kp > 0).double()
+
+    # --- --rollouts-per-update K > 1: the update read from the store -------------------------------------------------
+
+    def _store_passes(self, store: RolloutStore, upd_rows: Optional[torch.Tensor], ref_fwd: Callable[..., Any],
+                      act_fwd: Callable[..., Any]) -> None:
+        """pi_ref's log-probabilities of every row the update reads, and under --update-bf16 the old log-probabilities
+        from the update's own forward (in eval mode, as the K = 1 pass), into the store: the K = 1 update's passes over
+        its buffer, once per update, in --batch-size chunks."""
+        assert self._loader is not None
+        rows = torch.arange(store.rows) if upd_rows is None else torch.nonzero(upd_rows).squeeze(1)
+        parts = [store.split_rows(rows[i:i + self.batch_size]) for i in range(0, int(rows.numel()), self.batch_size)]
+        obs, masks, acts = store.flat("obs"), store.flat("masks"), store.flat("actions")
+
+        def reqs(with_acts: bool) -> List[Fields]:
+            return [[(obs, ih, int(dr.numel())), (masks, p, 0)] + ([(acts, p, 0)] if with_acts else [])
+                    for p, ih, dr in parts]
+        with torch.no_grad(), self._amp():
+            for (p, ih, dr), got in zip(parts, self._loader.iterate(reqs(False))):
+                o = self._fill_dev_obs(store, got[0], int(ih.numel()), dr)
+                store.ref_log_p.index_copy_(0, p, F.log_softmax(ref_fwd(o, got[1])[0].float(), dim=-1).cpu())
+        if store.old_log_p_amp is not None:
+            old = store.old_log_p_amp
+            self.active_net.eval()
+            try:
+                with torch.no_grad(), self._amp():
+                    for (p, ih, dr), got in zip(parts, self._loader.iterate(reqs(True))):
+                        o = self._fill_dev_obs(store, got[0], int(ih.numel()), dr)
+                        old.index_copy_(0, p, F.log_softmax(act_fwd(o, got[1])[0].float(), dim=-1)
+                                        .gather(1, got[2].unsqueeze(1)).squeeze(1).cpu())
+            finally:
+                self.active_net.train()
+
+    def _fill_dev_obs(self, store: RolloutStore, obs: torch.Tensor, n_host: int, dev_rows: torch.Tensor
+                      ) -> torch.Tensor:
+        """A chunk's observations: the loader brought its host rows into the first `n_host` rows of `obs`; the rest
+        are the last rollout's, gathered here from the device buffer (`dev_rows`) into the rows left free."""
+        if dev_rows.numel():
+            assert store.dev_obs is not None
+            torch.index_select(store.dev_obs, 0, dev_rows.to(store.dev_obs.device), out=obs[n_host:])
+        return obs
+
+    @staticmethod
+    def _store_extras(store: RolloutStore, pd_idx: Optional[torch.Tensor], as_idx: Optional[torch.Tensor]
+                      ) -> Tuple[bool, bool]:
+        """Whether a chunk carries pre-deal rows and afterstate rows."""
+        return (pd_idx is not None and store.pd_obs is not None and store.pd_tgt is not None,
+                as_idx is not None and store.as_obs is not None and store.as_tgt is not None
+                and store.as_kind is not None)
+
+    def _store_fields(self, store: RolloutStore, idx: torch.Tensor, pd_idx: Optional[torch.Tensor],
+                      as_idx: Optional[torch.Tensor], policy: bool = False) -> Fields:
+        """What one chunk reads from the store: its rows' fields (only those the KL pre-pass needs, `policy`), and its
+        share of the step's pre-deal and afterstate rows. `_store_chunk` unpacks it in the same order."""
+        # `idx` reordered host rows first (`split_rows`, as `_store_chunk` reads it); the observation's other rows are
+        # left free for the device buffer's.
+        idx, idx_h, dev_rows = store.split_rows(idx)
+        f: List[Tuple[torch.Tensor, torch.Tensor, int]] = [(store.flat("obs"), idx_h, int(dev_rows.numel()))]
+        f += [(store.flat(n), idx, 0) for n in ("masks", "actions", "log_probs", "learner", "players")]
+        if store.old_log_p_amp is not None:
+            f.append((store.old_log_p_amp, idx, 0))
+        if policy:
+            return f
+        f += [(store.flat(n), idx, 0) for n in ("advantages", "returns_win", "returns_vp", "defcon_risk_target")]
+        f.append((store.ref_log_p, idx, 0))
+        has_pd, has_as = self._store_extras(store, pd_idx, as_idx)
+        if has_pd:
+            assert pd_idx is not None and store.pd_obs is not None and store.pd_tgt is not None
+            f += [(store.pd_obs, pd_idx, 0), (store.pd_tgt, pd_idx, 0)]
+        if has_as:
+            assert as_idx is not None and store.as_obs is not None and store.as_tgt is not None \
+                and store.as_kind is not None
+            f += [(store.as_obs, as_idx, 0), (store.as_tgt, as_idx, 0), (store.as_kind, as_idx, 0)]
+        return f
+
+    def _store_chunk(self, store: RolloutStore, got: Sequence[torch.Tensor], dev_rows: torch.Tensor,
+                     policy: bool = False, has_pd: bool = False, has_as: bool = False) -> UpdateChunk:
+        """A chunk the loader brought (`_store_fields`' order) as the update reads it; `dev_rows` its rows of the last
+        rollout, whose observations are gathered from the device buffer."""
+        b_mask, b_act, b_old_lp, b_learner, b_players = got[1:6]
+        b_obs = self._fill_dev_obs(store, got[0], int(got[0].shape[0]) - int(dev_rows.numel()), dev_rows)
+        i = 6
+        if store.old_log_p_amp is not None:
+            # --update-bf16: the learner's rows take the update's own forward's old log-probs (the K = 1 rule).
+            b_old_lp = torch.where(b_learner > 0.5, got[6].to(b_old_lp.dtype), b_old_lp)
+            i = 7
+        n = int(b_obs.shape[0])
+        zeros = torch.zeros(n, device=b_obs.device)
+        no_idx = torch.zeros(0, dtype=torch.long)
+        if policy:
+            return UpdateChunk((b_obs, b_mask, b_act, b_old_lp, zeros, zeros, zeros, zeros, b_learner,
+                                b_obs.new_zeros((n, 0)), zeros, b_players, no_idx))
+        b_adv, b_ret_win, b_ret_vp, b_risk, ref = got[i:i + 5]
+        i += 5
+        ch = UpdateChunk((b_obs, b_mask, b_act, b_old_lp, b_adv, b_ret_win, b_ret_vp, b_risk, b_learner,
+                          b_obs.new_zeros((n, 0)), zeros, b_players, no_idx), ref_log_p=ref)
+        if has_pd:
+            ch.pd_obs, ch.pd_tgt = got[i], got[i + 1]
+            i += 2
+        if has_as:
+            ch.as_obs, ch.as_tgt, ch.as_kind = got[i], got[i + 1], got[i + 2]
+        return ch
+
+    def _step_den(self, store: RolloutStore, big: torch.Tensor, pd_j: Optional[torch.Tensor],
+                  as_j: Optional[torch.Tensor], filt: Optional[Dict[str, Dict[int, torch.Tensor]]]) -> StepDen:
+        """The step's denominators over its whole minibatch `big` (store rows) and its pre-deal / afterstate rows,
+        counted from the stored fields before any chunk's forward (`StepDen`): the side of a row its acting seat, which
+        `_check_side_rows` holds equal to the network it is routed to under --side-independent-update."""
+        dev = self.device
+        lrn = store.flat("learner").index_select(0, big) > 0.5
+        pl = store.flat("players").index_select(0, big)
+        us, ussr = pl == 1, pl == -1
+        n = int(big.numel())
+        keep = lrn
+        filter_on = self.adv_filter_quantile > 0.0 and n > 1
+        thr: Optional[List[Optional[torch.Tensor]]] = None
+        if filter_on:
+            adv = store.flat("advantages").index_select(0, big)
+            sides = (us.float(), ussr.float()) if self.side_independent_update else None
+            keep, thr = self._adv_filter(lrn, adv, pl, sides, torch.zeros(n), None)
+            if filt is not None:
+                self._filter_stats(lrn, keep, adv, pl, filt)
+
+        def c(x: torch.Tensor) -> torch.Tensor:
+            return x.float().sum().clamp(min=1.0).to(dev)
+
+        def extra(sel: Optional[torch.Tensor], is_us: Optional[torch.Tensor]
+                  ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+            m = 0 if sel is None else int(sel.numel())
+            tot = torch.tensor(float(max(1, m)), device=dev)
+            if sel is None or is_us is None:
+                return tot, (tot, tot)
+            u = is_us.index_select(0, sel)
+            return tot, (c(u), c(~u))
+
+        pd_n, pd_side = extra(pd_j, store.pd_us)
+        as_n, as_side = extra(as_j, store.as_us)
+        z = {1: torch.zeros((), dtype=torch.float64, device=dev), -1: torch.zeros((), dtype=torch.float64, device=dev)}
+        return StepDen(n=torch.tensor(float(n), device=dev), own=c(lrn), keep=c(keep), side_rows=(c(us), c(ussr)),
+                       side_own=(c(lrn & us), c(lrn & ussr)), side_keep=(c(keep & us), c(keep & ussr)),
+                       filter_on=filter_on, thr=None if thr is None else [None if t is None else t.to(dev) for t in thr],
+                       pd_n=pd_n, pd_side=pd_side, as_n=as_n, as_side=as_side,
+                       k3_sum=dict(z), k3_cnt={k: v.clone() for k, v in z.items()})
+
+    def _seat_kl_step(self, sums: Dict[int, torch.Tensor], cnts: Dict[int, torch.Tensor],
+                      seat: Dict[str, Dict[int, torch.Tensor]]) -> None:
+        """One step's per-seat approximate KL from the rollout policy (`sums` / `cnts` over the step's learner rows of
+        each seat) into the update's logs, and under --target-kl the seat stopped from this step on if it is over: the
+        K = 1 update's rule, per optimiser step."""
+        for _code in (1, -1):
+            _cnt = cnts[_code]
+            _kl_s = sums[_code] / _cnt.clamp(min=1.0)
+            _has = (_cnt > 0).double()
+            seat["kl_sum"][_code] += _kl_s * _has
+            seat["kl_cnt"][_code] += _has
+            if self.target_kl > 0.0:
+                _over = ((_kl_s > self.target_kl) & (_cnt > 0)).double()
+                seat["act"][_code] = seat["act"][_code] * (1.0 - _over)
+                seat["stopped"][_code] += 1.0 - seat["act"][_code]
+
+    def _kl_prepass(self, store: RolloutStore, chunks: Iterator[List[torch.Tensor]], dev_rows: List[torch.Tensor],
+                    act_fwd: Callable[..., Any], seat: Dict[str, Dict[int, torch.Tensor]]) -> None:
+        """--target-kl with K > 1: the step's per-seat KL from the rollout policy over its whole minibatch, measured
+        before the step as the K = 1 update measures it on its minibatch -- a forward without gradient over the K
+        chunks -- so the stop applies to every chunk of the step that crosses it."""
+        z = {1: torch.zeros((), dtype=torch.float64, device=self.device),
+             -1: torch.zeros((), dtype=torch.float64, device=self.device)}
+        sums, cnts = dict(z), {k: v.clone() for k, v in z.items()}
+        for c in range(self.rollouts_per_update):
+            ch = self._store_chunk(store, next(chunks), dev_rows[c], policy=True)
+            b_obs, b_mask, b_act, b_old_lp = ch.batch[:4]
+            b_learner, b_players = ch.batch[8], ch.batch[11]
+            with torch.no_grad():
+                with self._amp():
+                    logits = act_fwd(b_obs, b_mask)[0]
+                if self.update_bf16:
+                    logits = logits.float()
+                cur_lp = torch.distributions.Categorical(logits=logits, validate_args=False).log_prob(b_act)
+                log_ratio = cur_lp - b_old_lp
+                ratio = torch.exp(torch.clamp(log_ratio, -20.0, 20.0))
+                k3 = ((ratio - 1.0) - torch.clamp(log_ratio, -20.0, 20.0)).double()
+                own = b_learner > 0.5
+                for _code in (1, -1):
+                    sel = (own & (b_players == _code)).double()
+                    sums[_code] = sums[_code] + (k3 * sel).sum()
+                    cnts[_code] = cnts[_code] + sel.sum()
+        self._seat_kl_step(sums, cnts, seat)
+
+    def _store_steps(self, store: RolloutStore, pd_chunks: List[torch.Tensor], as_chunks: List[torch.Tensor],
+                     upd_rows: Optional[torch.Tensor], n_mb: int, act_fwd: Callable[..., Any],
+                     seat: Dict[str, Dict[int, torch.Tensor]], filt: Optional[Dict[str, Dict[int, torch.Tensor]]]
+                     ) -> Iterator[Tuple[UpdateChunk, Optional[StepDen], int, bool]]:
+        """An epoch of the K > 1 update: its minibatches of K x --batch-size store rows (the K = 1 sampling and
+        split: `batch_index_parts`), each with its share of the pre-deal and afterstate rows, as K chunks brought to the
+        device one ahead (`ChunkLoader`); before a step's first chunk its denominators (`_step_den`) and under
+        --target-kl its KL stop (`_kl_prepass`), after its last the per-seat KL logs."""
+        k_roll = self.rollouts_per_update
+        assert self._loader is not None
+        parts = [p for p in store.batch_index_parts(self.batch_size * k_roll, self.priority_alpha, rows=upd_rows,
+                                                    num_batches=None if upd_rows is None else n_mb) if p.numel()]
+        reqs: List[Fields] = []
+        plan: List[Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], List[Tuple[bool, bool]],
+                         List[torch.Tensor]]] = []
+        for j, big in enumerate(parts):
+            subs = list(torch.tensor_split(big, k_roll))
+            pd_j = pd_chunks[j] if j < len(pd_chunks) else None
+            as_j = as_chunks[j] if j < len(as_chunks) else None
+            pd_s: List[Optional[torch.Tensor]] = (list(torch.tensor_split(pd_j, k_roll)) if pd_j is not None
+                                                  else [None] * k_roll)
+            as_s: List[Optional[torch.Tensor]] = (list(torch.tensor_split(as_j, k_roll)) if as_j is not None
+                                                  else [None] * k_roll)
+            if self.target_kl > 0.0:
+                reqs.extend(self._store_fields(store, sub, None, None, policy=True) for sub in subs)
+            reqs.extend(self._store_fields(store, sub, pd_s[c], as_s[c]) for c, sub in enumerate(subs))
+            plan.append((big, pd_j, as_j, [self._store_extras(store, pd_s[c], as_s[c]) for c in range(k_roll)],
+                         [store.split_rows(sub)[2] for sub in subs]))
+        chunks = self._loader.iterate(reqs)
+        for big, pd_j, as_j, extras, dev_rows in plan:
+            den = self._step_den(store, big, pd_j, as_j, filt)
+            if self.target_kl > 0.0:
+                self._kl_prepass(store, chunks, dev_rows, act_fwd, seat)
+            for c in range(k_roll):
+                yield (self._store_chunk(store, next(chunks), dev_rows[c], False, *extras[c]), den, c,
+                       c == k_roll - 1)
+            if self.target_kl <= 0.0:
+                self._seat_kl_step(den.k3_sum, den.k3_cnt, seat)
 
     def train_step(self) -> Dict[str, float]:
         # --win-value-loss bce: the active network's forwards in the update give the win head's pre-tanh x (`_win_in`
@@ -3799,82 +4312,104 @@ class NashPGTrainer(BaseNashPGTrainer):
         # and the rollout data does not change across epochs -- so recomputing them for every
         # minibatch of every epoch did num_epochs times the work for the same numbers. Chunked at
         # the minibatch size, so each forward has the shape the per-minibatch one had.
-        _n_all = self.buffer.buffer_size * self.num_envs
-        _all_obs = self.buffer.obs.view(_n_all, self.buffer.obs_dim)
-        _all_masks = self.buffer.masks.view(_n_all, self.buffer.action_dim)
         _ref_fwd = self._update_net(self.reference_net)
         _act_fwd = self._update_net(self.active_net)
-        if self.side_independent_update:
-            self._check_side_rows()
-        # --update-learner-rows-only: the rows the update reads (the learner's), and the passes over the whole buffer
-        # below evaluated on those rows only (the others are never gathered: no minibatch holds them).
+        # --rollouts-per-update K > 1: the K rollouts' rows wait in the store on the host (their pre-deal and afterstate
+        # rows with targets built rollout by rollout, `_stash_rollout`); the passes over every row run on it in chunks
+        # and each minibatch is read a chunk at a time (`_store_steps`). K = 1: the device buffer, as before.
+        _store = self._store if self.rollouts_per_update > 1 else None
         _upd_rows: Optional[torch.Tensor] = None
-        _upd_idx: Optional[torch.Tensor] = None
-        if self.update_learner_rows_only:
-            _upd_rows = self.buffer.learner.view(_n_all) > 0.5
-            _upd_idx = torch.nonzero(_upd_rows).squeeze(1)
-
-        def _rows_pass(f: Callable[[Any], torch.Tensor], tail: Tuple[int, ...]) -> torch.Tensor:
-            """`f(sel)` over the buffer in --batch-size chunks (`sel` a slice, or an index tensor of the update's rows),
-            as one (rows, *tail) tensor indexed by buffer row; rows the update does not read stay 0."""
-            if _upd_idx is None:
-                return torch.cat([f(slice(i, i + self.batch_size)) for i in range(0, _n_all, self.batch_size)])
-            full = torch.zeros((_n_all, *tail), device=self.device)
-            n_sel = int(_upd_idx.numel())
-            if n_sel:
-                full.index_copy_(0, _upd_idx, torch.cat([f(_upd_idx[i:i + self.batch_size])
-                                                         for i in range(0, n_sel, self.batch_size)]).float())
-            return full
-
-        with torch.no_grad(), self._amp():
-            ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(
-                _ref_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1), (self.buffer.action_dim,))
-
-        # Audit M-7: under --update-bf16 the new log-probs come from a bf16 forward, so the old ones are taken from the
-        # same forward of the same (not yet updated) network, once, rather than from the fp32 rollout: otherwise the
-        # precision gap alone moves the ratio before any step. The learner's stored log-prob is the active network's
-        # own at temperature 1 (the floor stores log pi too), so it is replaced on learner rows only; other rows keep
-        # theirs (an opponent's, never in the policy loss). Off by default, which leaves the stored log-probs as they
-        # are.
         old_lp_amp_all: Optional[torch.Tensor] = None
-        if self.update_bf16:
-            _all_acts = self.buffer.actions.view(_n_all)
-            # Fix verification V-6.1 (2026-11-22): in eval mode, as the rollout that sampled the actions ran -- the old
-            # log-probs are the behaviour policy's. In train mode every dropout layer drew a mask of its own here (one
-            # no minibatch shares) and moved torch's global stream, which the rollout samples from.
-            self.active_net.eval()
-            try:
-                with torch.no_grad(), self._amp():
-                    old_lp_amp_all = _rows_pass(lambda sel: F.log_softmax(
-                        _act_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1)
-                        .gather(1, _all_acts[sel].unsqueeze(1)).squeeze(1), ())
-            finally:
-                self.active_net.train()
-
         teacher_log_p_all: Optional[torch.Tensor] = None
-        if self.teacher_net is not None:
-            _teach_fwd = self._update_net(self.teacher_net)
-            with torch.no_grad():
-                teacher_log_p_all = _rows_pass(lambda sel: F.log_softmax(
-                    _teach_fwd(_all_obs[sel], _all_masks[sel])[0], dim=-1), (self.buffer.action_dim,))
+        _as_kind_all: Optional[torch.Tensor] = None
+        if _store is not None:
+            _n_all = _store.rows
+            if self.update_learner_rows_only:
+                _upd_rows = _store.flat("learner") > 0.5
+            self._store_passes(_store, _upd_rows, _ref_fwd, _act_fwd)
+            ref_log_p_all = _store.ref_log_p
+            old_lp_amp_all = _store.old_log_p_amp
+            self._pd_obs = self._pd_tgt = None
+            self._pd_prior = None
+            self._as_obs = self._as_tgt = self._as_kind = None
+            self._as_prior = None
+            _pd_rows = 0 if _store.pd_tgt is None else int(_store.pd_tgt.shape[0])
+            _as_rows_n = 0 if _store.as_tgt is None else int(_store.as_tgt.shape[0])
+            _as_kind_all = _store.as_kind
+        else:
+            _n_all = self.buffer.buffer_size * self.num_envs
+            _all_obs = self.buffer.obs.view(_n_all, self.buffer.obs_dim)
+            _all_masks = self.buffer.masks.view(_n_all, self.buffer.action_dim)
+            if self.side_independent_update:
+                self._check_side_rows()
+            # --update-learner-rows-only: the rows the update reads (the learner's), and the passes over the whole buffer
+            # below evaluated on those rows only (the others are never gathered: no minibatch holds them).
+            _upd_idx: Optional[torch.Tensor] = None
+            if self.update_learner_rows_only:
+                _upd_rows = self.buffer.learner.view(_n_all) > 0.5
+                _upd_idx = torch.nonzero(_upd_rows).squeeze(1)
+
+            def _rows_pass(f: Callable[[Any], torch.Tensor], tail: Tuple[int, ...]) -> torch.Tensor:
+                """`f(sel)` over the buffer in --batch-size chunks (`sel` a slice, or an index tensor of the update's rows),
+                as one (rows, *tail) tensor indexed by buffer row; rows the update does not read stay 0."""
+                if _upd_idx is None:
+                    return torch.cat([f(slice(i, i + self.batch_size)) for i in range(0, _n_all, self.batch_size)])
+                full = torch.zeros((_n_all, *tail), device=self.device)
+                n_sel = int(_upd_idx.numel())
+                if n_sel:
+                    full.index_copy_(0, _upd_idx, torch.cat([f(_upd_idx[i:i + self.batch_size])
+                                                             for i in range(0, n_sel, self.batch_size)]).float())
+                return full
+
+            with torch.no_grad(), self._amp():
+                ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(
+                    _ref_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1), (self.buffer.action_dim,))
+
+            # Audit M-7: under --update-bf16 the new log-probs come from a bf16 forward, so the old ones are taken from the
+            # same forward of the same (not yet updated) network, once, rather than from the fp32 rollout: otherwise the
+            # precision gap alone moves the ratio before any step. The learner's stored log-prob is the active network's
+            # own at temperature 1 (the floor stores log pi too), so it is replaced on learner rows only; other rows keep
+            # theirs (an opponent's, never in the policy loss). Off by default, which leaves the stored log-probs as they
+            # are.
+            if self.update_bf16:
+                _all_acts = self.buffer.actions.view(_n_all)
+                # Fix verification V-6.1 (2026-11-22): in eval mode, as the rollout that sampled the actions ran -- the old
+                # log-probs are the behaviour policy's. In train mode every dropout layer drew a mask of its own here (one
+                # no minibatch shares) and moved torch's global stream, which the rollout samples from.
+                self.active_net.eval()
+                try:
+                    with torch.no_grad(), self._amp():
+                        old_lp_amp_all = _rows_pass(lambda sel: F.log_softmax(
+                            _act_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1)
+                            .gather(1, _all_acts[sel].unsqueeze(1)).squeeze(1), ())
+                finally:
+                    self.active_net.train()
+
+            if self.teacher_net is not None:
+                _teach_fwd = self._update_net(self.teacher_net)
+                with torch.no_grad():
+                    teacher_log_p_all = _rows_pass(lambda sel: F.log_softmax(
+                        _teach_fwd(_all_obs[sel], _all_masks[sel])[0], dim=-1), (self.buffer.action_dim,))
+            self._build_predeal_targets()
+            # The afterstate rows of this rollout with their targets (the pre-deal rule, one side each).
+            self._as_obs = self._as_tgt = self._as_kind = None
+            self._as_prior = None
+            if self._as_rows:
+                _rows, self._as_rows = self._as_rows, []
+                self._as_obs, self._as_tgt, self._as_kind, self._as_prior = build_afterstate_targets(
+                    _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
+                    self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
+                    self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
+                    side_rewards=self.buffer.side_rewards)
+            _pd_rows = 0 if self._pd_tgt is None else int(self._pd_tgt.shape[0])
+            _as_rows_n = 0 if self._as_tgt is None else int(self._as_tgt.shape[0])
+            _as_kind_all = self._as_kind
         teacher_kl_t, teacher_rows_t = _z(), _z()
-        self._build_predeal_targets()
         pd_loss_t, pd_batches = _z(), 0
-        # The afterstate rows of this rollout with their targets (the pre-deal rule, one side each).
-        self._as_obs = self._as_tgt = self._as_kind = None
-        self._as_prior = None
-        if self._as_rows:
-            _rows, self._as_rows = self._as_rows, []
-            self._as_obs, self._as_tgt, self._as_kind, self._as_prior = build_afterstate_targets(
-                _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
-                self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
-                self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
-                side_rewards=self.buffer.side_rewards)
-        _as_rows_n = 0 if self._as_tgt is None else int(self._as_tgt.shape[0])
         # The rows trained on, by kind (the capture's afterstate/rows_* count what was recorded; under
         # --afterstate-advantage the before-roll rows wait on a die and are never trained on).
-        _as_trained = ([0] * len(AFTERSTATE_KINDS) if self._as_kind is None else
-                       [int(c) for c in torch.bincount(self._as_kind.detach().cpu(), minlength=len(AFTERSTATE_KINDS))])
+        _as_trained = ([0] * len(AFTERSTATE_KINDS) if _as_kind_all is None else
+                       [int(c) for c in torch.bincount(_as_kind_all.detach().cpu(), minlength=len(AFTERSTATE_KINDS))])
         as_se_kind = torch.zeros(len(AFTERSTATE_KINDS), device=self.device)
         as_n_kind = torch.zeros(len(AFTERSTATE_KINDS), device=self.device)
         sg_added = self._ingest_searched_games()
@@ -3882,23 +4417,40 @@ class NashPGTrainer(BaseNashPGTrainer):
         # P59's opponent heads: each buffer row's targets, and the sums their logs are read from.
         _opp_t = self._opp_targets.tensors(self.device) if self._opp_targets is not None else None
         _opp_sums: Dict[str, torch.Tensor] = {}
-        _pd_rows = 0 if self._pd_tgt is None else int(self._pd_tgt.shape[0])
+        # K x --batch-size rows an optimiser step (K = 1: --batch-size), so as many steps an epoch as with K = 1.
+        _n_mb = max(1, -(-_n_all // (self.batch_size * self.rollouts_per_update)))
+        _idx_dev = self.device if _store is None else torch.device("cpu")
+        _seat_state = {"act": seat_act, "kl_sum": seat_kl_sum, "kl_cnt": seat_kl_cnt, "stopped": seat_stopped}
+        _filt = {"frac": filt_frac_t, "n": filt_n_t, "abs": filt_abs_t, "abs_n": filt_abs_n_t}
+
+        def _steps(_pd_chunks: List[torch.Tensor], _as_chunks: List[torch.Tensor]
+                   ) -> Iterator[Tuple[UpdateChunk, Optional[StepDen], int, bool]]:
+            """The update's chunks in order: (chunk, the step's denominators, its index in the step, whether it is the
+            step's last). K = 1: each minibatch of get_batches is a step of one chunk, as before."""
+            if _store is None:
+                for _b in self.buffer.get_batches(self.batch_size, self.priority_alpha, rows=_upd_rows,
+                                                  num_batches=None if _upd_rows is None else _n_mb):
+                    yield UpdateChunk(_b), None, 0, True
+                return
+            yield from self._store_steps(_store, _pd_chunks, _as_chunks, _upd_rows, _n_mb, _act_fwd, _seat_state,
+                                         _filt if _filt_on else None)
+
 
         for _ in range(self.num_epochs):
             # Each minibatch of an epoch takes its share of the pre-deal rows, each row once an epoch.
             _pd_chunks: List[torch.Tensor] = (
-                list(torch.tensor_split(torch.randperm(_pd_rows, device=self.device),
-                                        max(1, -(-_n_all // self.batch_size)))) if _pd_rows else [])
+                list(torch.tensor_split(torch.randperm(_pd_rows, device=_idx_dev), _n_mb)) if _pd_rows else [])
             _as_chunks: List[torch.Tensor] = (
-                list(torch.tensor_split(torch.randperm(_as_rows_n, device=self.device),
-                                        max(1, -(-_n_all // self.batch_size)))) if _as_rows_n else [])
+                list(torch.tensor_split(torch.randperm(_as_rows_n, device=_idx_dev), _n_mb)) if _as_rows_n else [])
             _mb = 0
-            for (b_obs, b_mask, b_act, b_old_lp, b_adv, b_ret_win, b_ret_vp,
+            # One optimiser step per minibatch: its gradient accumulated over the step's chunks (K = 1: one) before it.
+            for _chunk, _den, _ci, _last in _steps(_pd_chunks, _as_chunks):
+                (b_obs, b_mask, b_act, b_old_lp, b_adv, b_ret_win, b_ret_vp,
                  b_defcon_risk, b_learner, b_search_pi, b_has_search,
-                 b_players, b_idx) in self.buffer.get_batches(
-                     self.batch_size, self.priority_alpha, rows=_upd_rows,
-                     num_batches=None if _upd_rows is None else max(1, -(-_n_all // self.batch_size))):
-                if old_lp_amp_all is not None:
+                 b_players, b_idx) = _chunk.batch
+                if _ci == 0:
+                    self.optimizer.zero_grad()
+                if old_lp_amp_all is not None and _den is None:
                     b_old_lp = torch.where(b_learner > 0.5, old_lp_amp_all.index_select(0, b_idx).to(b_old_lp.dtype),
                                            b_old_lp)
                 use_risk = self.defcon_coef > 0.0
@@ -3985,6 +4537,13 @@ class NashPGTrainer(BaseNashPGTrainer):
                     for _code in (1, -1):
                         _sel = (_own_b & (b_players == _code)).double()
                         _cnt = _sel.sum()
+                        if _den is not None:
+                            # K > 1: the step's KL over its whole minibatch -- the stop decided before its first chunk
+                            # (`_kl_prepass`), or without --target-kl gathered here and read after its last.
+                            if self.target_kl <= 0.0:
+                                _den.k3_sum[_code] += (_k3 * _sel).sum()
+                                _den.k3_cnt[_code] += _cnt
+                            continue
                         _has = (_cnt > 0).double()
                         _kl_s = (_k3 * _sel).sum() / _cnt.clamp(min=1.0)
                         seat_kl_sum[_code] += _kl_s * _has
@@ -4014,46 +4573,12 @@ class NashPGTrainer(BaseNashPGTrainer):
                     # (_setup_mc_update); the lambda-return reaching them is the critic's.
                     keep = keep & (b_obs[:, setup_phase_slot()] >= (0.5 / 6.0))
                 _keep_pre = keep
-                if self.adv_filter_quantile > 0.0 and surrogate.numel() > 1 and (
-                        _sides is not None or self.adv_filter_scope == "side"):
-                    # Each side's threshold from its own kept rows only: the rows its network reads under
-                    # --side-independent-update (which _check_side_rows holds to the acting seat), else the acting seat.
-                    _seat_rows = ([_f > 0.5 for _f in _sides] if _sides is not None
-                                  else [b_players == 1, b_players == -1])
-                    _kept = torch.zeros_like(keep)
-                    for _sr in _seat_rows:
-                        _ks = keep & _sr
-                        own_adv = b_adv.abs()[_ks]
-                        if own_adv.numel() > 1:
-                            thresh = torch.quantile(own_adv.float(), self.adv_filter_quantile)
-                            _ks = _ks & ((b_adv.abs() >= thresh) | (b_has_search > 0.5))
-                        _kept = _kept | _ks
-                    keep = _kept
-                elif self.adv_filter_quantile > 0.0 and surrogate.numel() > 1:
-                    # Keep the samples the policy can actually learn from. The threshold is a
-                    # quantile of this minibatch rather than a fixed |A|, so it adapts as the
-                    # advantage scale shrinks over training instead of silently dropping
-                    # everything late on. Taken over the learner's own samples, so a mixed
-                    # batch does not move the threshold with transitions it will discard.
-                    own_adv = b_adv.abs()[keep]
-                    if own_adv.numel() > 1:
-                        thresh = torch.quantile(own_adv.float(), self.adv_filter_quantile)
-                        # A searched decision is exempt: X4b exists to put gradient on
-                        # exactly these states, and the filter would drop the ones whose
-                        # outcome-advantage is small -- which late in a run is most of them.
-                        keep = keep & ((b_adv.abs() >= thresh) | (b_has_search > 0.5))
-                if _filt_on:
-                    with torch.no_grad():
-                        _absa = b_adv.detach().abs().double()
-                        for _code in (1, -1):
-                            _in = _keep_pre & (b_players == _code)
-                            _n_in = _in.double().sum()
-                            _kp = (keep & (b_players == _code)).double()
-                            _n_kp = _kp.sum()
-                            filt_frac_t[_code] += _n_kp / _n_in.clamp(min=1.0)
-                            filt_n_t[_code] += (_n_in > 0).double()
-                            filt_abs_t[_code] += (_absa * _kp).sum() / _n_kp.clamp(min=1.0)
-                            filt_abs_n_t[_code] += (_n_kp > 0).double()
+                # The thresholds over this minibatch's rows, or under K > 1 over the step's whole minibatch.
+                if (self.adv_filter_quantile > 0.0 and surrogate.numel() > 1) if _den is None else _den.filter_on:
+                    keep, _ = self._adv_filter(keep, b_adv, b_players, _sides, b_has_search,
+                                               None if _den is None else _den.thr)
+                if _filt_on and _den is None:
+                    self._filter_stats(_keep_pre, keep, b_adv, b_players, _filt)
                 # Mean over the kept samples as sum / count, which needs no host round trip; with
                 # nothing kept it is 0, as before.
                 _keep_f = keep.to(surrogate.dtype)
@@ -4061,32 +4586,33 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _surr = surrogate
                     if self.target_kl > 0.0:
                         _surr = surrogate * torch.where(b_players == 1, seat_act[1], seat_act[-1]).to(surrogate.dtype)
-                    ppo_loss = side_mean(_surr, _keep_f, _sides)
+                    ppo_loss = side_mean(_surr, _keep_f, _sides, None if _den is None else _den.side_keep)
                 elif self.target_kl > 0.0:
                     # A stopped seat's samples leave the numerator only: the denominator stays the
                     # full count, so stopping one seat does not speed up the other.
                     _seat_w = torch.where(b_players == 1, seat_act[1], seat_act[-1]).to(surrogate.dtype)
                     ppo_loss = ((surrogate * _keep_f * _seat_w).sum()
-                                / _keep_f.sum().clamp(min=1.0))
+                                / (_keep_f.sum().clamp(min=1.0) if _den is None else _den.keep))
                 else:
-                    ppo_loss = (surrogate * _keep_f).sum() / _keep_f.sum().clamp(min=1.0)
+                    ppo_loss = (surrogate * _keep_f).sum() / (_keep_f.sum().clamp(min=1.0) if _den is None
+                                                              else _den.keep)
 
                 with torch.no_grad():
                     _clipped = (ratio < 1.0 - self.clip_eps) | (ratio > 1.0 + self.clip_eps)
-                    clip_frac_t += _clipped.float().mean()
+                    clip_frac_t += rows_mean(_clipped.float(), _den)
 
-                ref_log_p = ref_log_p_all.index_select(0, b_idx)
+                ref_log_p = ref_log_p_all.index_select(0, b_idx) if _chunk.ref_log_p is None else _chunk.ref_log_p
 
                 cur_p = F.softmax(cur_logits, dim=-1)
                 cur_log_p = F.log_softmax(cur_logits, dim=-1)
                 kl_per = torch.sum(cur_p * (cur_log_p - ref_log_p), dim=-1)
-                kl_div = kl_per.mean()
+                kl_div = rows_mean(kl_per, _den)
 
                 # Entropy over the learner's own actions only, for the same reason as the
                 # surrogate: an entropy bonus on a frozen opponent's choices would push
                 # the learner's policy toward states it did not choose to be in.
                 _own_f = (b_learner > 0.5).to(cur_entropy.dtype)
-                _own_n = _own_f.sum().clamp(min=1.0)
+                _own_n = _own_f.sum().clamp(min=1.0) if _den is None else _den.own
                 # The entropy the bonus rewards: raw, or as a fraction of each decision's maximum.
                 # The logged entropy stays raw (cur_entropy.mean() below).
                 ent_b = bonus_entropy(cur_entropy, b_mask, self.entropy_normalize)
@@ -4156,7 +4682,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                 ent_loss = self.ent_coef * ent_term
                 if self.target_kl > 0.0:
                     _sw = torch.where(b_players == 1, seat_act[1], seat_act[-1]).to(kl_per.dtype)
-                    kl_term = (kl_per * _sw).mean()
+                    kl_term = rows_mean(kl_per * _sw, _den)
                     ent_term = (ent_b * _own_f * _sw).sum() / _own_n
                     ent_loss = self.ent_coef * ent_term
                 if self.entropy_ceiling > 0.0:
@@ -4176,13 +4702,15 @@ class NashPGTrainer(BaseNashPGTrainer):
                     # over its learner rows), summed over the sides. A stopped seat (--target-kl) weighs 0.
                     _sa = (torch.where(b_players == 1, seat_act[1], seat_act[-1]).to(kl_per.dtype)
                            if self.target_kl > 0.0 else torch.ones_like(kl_per))
-                    kl_term = side_mean(kl_per * _sa, torch.ones_like(kl_per), _sides)
+                    kl_term = side_mean(kl_per * _sa, torch.ones_like(kl_per), _sides,
+                                        None if _den is None else _den.side_rows)
                     _c = (torch.where(b_players == 1, ent_c_us, ent_c_ussr).to(cur_entropy.dtype)
                           if self.entropy_ceiling > 0.0 else self.ent_coef)
-                    ent_loss = side_mean(ent_b * _c * _sa, _own_f, _sides)
+                    ent_loss = side_mean(ent_b * _c * _sa, _own_f, _sides, None if _den is None else _den.side_own)
                     if setup_c > 0.0:
                         _setup_fs = (b_obs[:, _setup_slot_u] < (0.5 / 6.0)).to(cur_entropy.dtype)
-                        ent_loss = ent_loss + setup_c * side_mean(cur_entropy * _setup_fs, _own_f, _sides)
+                        ent_loss = ent_loss + setup_c * side_mean(cur_entropy * _setup_fs, _own_f, _sides,
+                                                                  None if _den is None else _den.side_own)
                 policy_loss = (ppo_loss + self.eta * kl_term - ent_loss
                                + self.search_ce_coef * search_ce)
                 if teacher_log_p_all is not None:
@@ -4214,8 +4742,9 @@ class NashPGTrainer(BaseNashPGTrainer):
                 # exactly nothing): the level the z-loss holds down.
                 lse = torch.logsumexp(cur_logits.float(), dim=-1)
                 if self.z_loss_coef > 0.0:
-                    z_loss = self.z_loss_coef * ((lse * lse).mean() if _sides is None
-                                                 else side_mean(lse * lse, torch.ones_like(lse), _sides))
+                    z_loss = self.z_loss_coef * (rows_mean(lse * lse, _den) if _sides is None
+                                                 else side_mean(lse * lse, torch.ones_like(lse), _sides,
+                                                                None if _den is None else _den.side_rows))
                     policy_loss = policy_loss + z_loss
                     z_loss_t += z_loss.detach()
                 if self.logit_gap_coef > 0.0:
@@ -4236,7 +4765,15 @@ class NashPGTrainer(BaseNashPGTrainer):
                 if self.zero_avoid_coef > 0.0:
                     # Over the learner's own rows, as the entropy bonus: the opponent's choices are the
                     # environment. Masked logits are -1e9, so their log-probabilities are zeroed out, not summed.
-                    if _sides is not None:
+                    if _den is not None:
+                        # K > 1: the covered rows' sum over the step's learner rows (each side's own), as below.
+                        _za_loss = (sum((zero_avoid_sum(cur_logits, b_mask, _own_f * _f.to(_own_f.dtype), b_obs,
+                                                        self.zero_avoid_scope) / _d
+                                         for _f, _d in zip(_sides, _den.side_own)),
+                                        cur_logits.new_zeros((), dtype=torch.float32)) if _sides is not None
+                                    else zero_avoid_sum(cur_logits, b_mask, _own_f, b_obs, self.zero_avoid_scope)
+                                    / _den.own)
+                    elif _sides is not None:
                         _za_loss = sum((zero_avoid_loss(cur_logits, b_mask, _own_f * _f.to(_own_f.dtype), b_obs,
                                                         self.zero_avoid_scope) for _f in _sides),
                                        cur_logits.new_zeros((), dtype=torch.float32))
@@ -4246,22 +4783,25 @@ class NashPGTrainer(BaseNashPGTrainer):
                     with torch.no_grad():
                         za_loss_t += _za_loss.detach().double()
                 with torch.no_grad():
-                    lse_sum_t += lse.mean().double()
+                    lse_sum_t += rows_mean(lse, _den).double()
                     lse_absmax_t = torch.maximum(lse_absmax_t, lse.abs().max().double())
                 if _sides is not None:
                     _vrows = (self._value_rows.view(-1).index_select(0, b_idx)
                               if (self.value_selfplay_only or self.value_learner_only) and self._value_rows is not None
                               else None)
                     val_loss = self._value_loss_sides(cur_v_win, cur_v_vp, b_ret_win, b_ret_vp, cur_value_logits,
-                                                      _vrows, _sides)
+                                                      _vrows, _sides, None if _den is None else _den.side_rows)
                 elif (self.value_selfplay_only or self.value_learner_only) and self._value_rows is not None:
                     val_loss = self._value_loss_rows(cur_v_win, cur_v_vp, b_ret_win, b_ret_vp, cur_value_logits,
                                                      self._value_rows.view(-1).index_select(0, b_idx))
+                elif _den is not None:
+                    val_loss = self._value_loss_sum(cur_v_win, cur_v_vp, b_ret_win, b_ret_vp, cur_value_logits) / _den.n
                 else:
                     val_loss = self._value_loss(cur_v_win, cur_v_vp, b_ret_win, b_ret_vp,
                                                 cur_value_logits)
                 loss = policy_loss + self.vf_coef * val_loss
-                if self._head_l2_pairs:
+                if self._head_l2_pairs and _ci == 0:
+                    # (once an optimiser step: it is a function of the weights alone)
                     # P44: L2 toward the initial weights on the policy and value heads (head_l2.py).
                     _hl2 = head_l2_to_init(self._head_l2_pairs)
                     loss = loss + self.head_l2_init_coef * _hl2
@@ -4291,7 +4831,19 @@ class NashPGTrainer(BaseNashPGTrainer):
                     loss = loss + self.defcon_coef * risk_loss
                     risk_loss_t += risk_loss.detach()
 
-                if _mb < len(_pd_chunks) and _pd_chunks[_mb].numel() and self._pd_obs is not None \
+                if _den is not None and _chunk.pd_obs is not None and _chunk.pd_tgt is not None \
+                        and _chunk.pd_obs.shape[0]:
+                    # K > 1: this chunk's share of the step's pre-deal rows, over all of the step's (per side).
+                    with self._amp():
+                        _pd_v = self._win_in(_value_only(self.active_net, _chunk.pd_obs).squeeze(-1).float())
+                    _pd_se = self._win_rows(_pd_v.float(), _chunk.pd_tgt)
+                    _pd_loss = (_pd_se.sum() / _den.pd_n if _sides is None else
+                                side_mean(_pd_se, torch.ones_like(_pd_se), self._side_rows(_chunk.pd_obs), _den.pd_side))
+                    loss = loss + self.vf_coef * self.predeal_value_coef * _pd_loss
+                    pd_loss_t += _pd_loss.detach()
+                    if _ci == 0:
+                        pd_batches += 1
+                elif _den is None and _mb < len(_pd_chunks) and _pd_chunks[_mb].numel() and self._pd_obs is not None \
                         and self._pd_tgt is not None:
                     _sel = _pd_chunks[_mb]
                     with self._amp():
@@ -4311,7 +4863,20 @@ class NashPGTrainer(BaseNashPGTrainer):
                     loss = loss + self.vf_coef * self.predeal_value_coef * _pd_loss
                     pd_loss_t += _pd_loss.detach()
                     pd_batches += 1
-                if _mb < len(_as_chunks) and _as_chunks[_mb].numel() and self._as_obs is not None \
+                if _den is not None and _chunk.as_obs is not None and _chunk.as_tgt is not None \
+                        and _chunk.as_kind is not None and _chunk.as_obs.shape[0]:
+                    # K > 1: likewise the step's afterstate rows.
+                    with self._amp():
+                        _as_v = self._win_in(_value_only(self.active_net, _chunk.as_obs).squeeze(-1).float())
+                    _as_se = self._win_rows(_as_v, _chunk.as_tgt)
+                    _as_l = (_as_se.sum() / _den.as_n if _sides is None else
+                             side_mean(_as_se, torch.ones_like(_as_se), self._side_rows(_chunk.as_obs), _den.as_side))
+                    loss = loss + self.vf_coef * self.afterstate_value_coef * _as_l
+                    if self.win_bce:
+                        _as_se = (torch.tanh(0.5 * _as_v.detach()) - _chunk.as_tgt) ** 2
+                    as_se_kind.index_add_(0, _chunk.as_kind, _as_se.detach())
+                    as_n_kind.index_add_(0, _chunk.as_kind, torch.ones_like(_as_se))
+                elif _den is None and _mb < len(_as_chunks) and _as_chunks[_mb].numel() and self._as_obs is not None \
                         and self._as_tgt is not None and self._as_kind is not None:
                     _sel = _as_chunks[_mb]
                     with self._amp():
@@ -4332,7 +4897,8 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _k = self._as_kind.index_select(0, _sel)
                     as_se_kind.index_add_(0, _k, _as_se.detach())
                     as_n_kind.index_add_(0, _k, torch.ones_like(_as_se))
-                _mb += 1
+                if _last:
+                    _mb += 1
                 if _opp_t is not None:
                     # P59 J2 / J3: one trunk pass on the learner's rows that carry a target, each side's mean.
                     _net = cast(LadderNet, self.active_net)
@@ -4360,7 +4926,6 @@ class NashPGTrainer(BaseNashPGTrainer):
                     sg_loss_t += _sl.detach()
                     sg_batches += 1
 
-                self.optimizer.zero_grad()
                 if self.search_ce_coef > 0.0 and float(search_ce) != 0.0:
                     # One extra backward on the CE term alone, retaining the graph, to see what
                     # share of the update it is claiming. Only while the term is active.
@@ -4393,9 +4958,6 @@ class NashPGTrainer(BaseNashPGTrainer):
                     # terms are growing past it. Logging both norms separates those in one look.
                     ce_norm_accum += float(ce_norm)
                     total_norm_accum += float(total_norm)
-                self._clip_grads()
-                self.optimizer.step()
-
                 loss_t += loss.detach()
                 # NOTE: this is the PPO surrogate ALONE, not the assembled policy_loss. Kept as
                 # it is so the series stays comparable across every run ever logged; the
@@ -4407,9 +4969,9 @@ class NashPGTrainer(BaseNashPGTrainer):
                 val_loss_t += val_loss.detach()
                 if self.win_bce:
                     with torch.no_grad():
-                        win_mse_t += ((torch.tanh(0.5 * cur_v_win) - b_ret_win) ** 2).mean().double()
+                        win_mse_t += rows_mean((torch.tanh(0.5 * cur_v_win) - b_ret_win) ** 2, _den).double()
                 kl_t += kl_div.detach()
-                entropy_t += cur_entropy.mean().detach()
+                entropy_t += rows_mean(cur_entropy, _den).detach()
                 if _seat_diag:
                     with torch.no_grad():
                         _lrn = b_learner > 0.5
@@ -4419,7 +4981,11 @@ class NashPGTrainer(BaseNashPGTrainer):
                             seat_clip_t[_code] += (_clipped.double() * _sel).sum()
                             seat_klref_t[_code] += (kl_per.detach().double() * _sel).sum()
                             seat_ent_t[_code] += (cur_entropy.detach().double() * _sel).sum()
-                num_updates += 1
+                if _last:
+                    # The step, on the gradient of the whole minibatch (K = 1: of its one chunk).
+                    self._clip_grads()
+                    self.optimizer.step()
+                    num_updates += 1
 
         # One host read for everything accumulated on the device.
         (total_loss_accum, policy_loss_accum, policy_loss_total_accum, val_loss_accum, kl_accum,

@@ -113,6 +113,8 @@ graph TD
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR
 │   │                           # copy under ussr_heads. / ussr_net., rows routed by I_AM_US)
 │   ├── training/               # train.py (CLI behind tools/train.py), nash_pg.py, rollout_buffer.py,
+│   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
+│   │                           # host, read back a chunk at a time by ChunkLoader),
 │   │                           # opponent_pool.py, behavioral_cloning.py, warmup_dataset_loader.py,
 │   │                           # human_corpus_dataset.py, search_workers.py, start_pool.py,
 │   │                           # restart_pool.py (P48b: restarts from the run's own positions),
@@ -247,6 +249,17 @@ network exploited by an E8.1 learner). Under `--per-player-gae --update-learner-
 row in the set of the seat it is read for, so each network reads its own view, and those two flags guarantee no
 learner target reads the learner's critic at the opponent's rows (`OpponentPool.opponent_own_view`; NashPGTrainer
 refuses it otherwise, and `seat_env` re-reads the first step's rows after the env is re-seated).
+**One iteration is one update.** By default it collects one rollout (`--num-envs` x `--buffer-size` steps) and
+updates on it. `--rollouts-per-update K` (P61, 2026-12-01) collects K consecutive rollouts from the same games under the
+frozen networks first -- each GAE'd exactly as a single rollout, its rows then copied to the host
+(`ai/training/rollout_store.py`; the last one's observations stay in the device buffer) -- normalises the advantages
+over all K rollouts' rows, and takes K = 1's number of optimiser steps, each on K x `--batch-size` rows accumulated
+over K chunks with every mean, filter threshold and KL-stop decision taken over the whole K-chunk minibatch (`StepDen`
+in `nash_pg.py`; `tests/training/test_rollouts_per_update.py` holds the accumulated gradient to the one-minibatch
+gradient). Everything counted in iterations then counts updates (metrics rows, the fixed-probe entropy interval, the
+reference-refresh check); everything counted in env steps (`--ref-update-freq`, snapshots, SWA windows, the resume
+grid, the pool cadence, the lr schedule) is unchanged, so a run scales `--ref-update-freq` by K itself to keep the
+reference at the same number of optimiser steps.
 Every `training_metrics.jsonl` metric is mirrored to `<run-dir>/tb` for TensorBoard
 (`.venv/bin/python -m tensorboard.main --logdir <run-dir>/tb`; `--no-tensorboard` to skip).
 How to run and rate an arm, and how to record it: `research/method/running_experiments.md`,

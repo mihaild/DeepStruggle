@@ -192,6 +192,8 @@ _BEFORE_RECORDED = {
     "win_value_loss": lambda meta: "mse",
     # 2026-11-30: every run before --adv-filter-scope took the advantage filter's threshold over both seats' rows
     "adv_filter_scope": lambda meta: "pooled",
+    # P61 (2026-12-01): every run before --rollouts-per-update collected one rollout per update
+    "rollouts_per_update": lambda meta: 1,
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,
