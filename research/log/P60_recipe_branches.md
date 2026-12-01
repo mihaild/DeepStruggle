@@ -5,8 +5,9 @@ against T1 at 4,000M on the same number of games (half the updates), up from 49.
 same number of updates. Everything else is level: at the ceiling, the entropy bonus off 51.2%, the value-loss
 rows weighted by their share 50.2% and a reference refreshed every 5 million steps 49.6% (each ± 0.8 against R185
 at 20,000M), each doing what it was meant to do to the training; early, the advantage filter 51.1% at 3,200M and 50.1% at 4,000M.
-It kept a lead of 2 to 3 points on the same games to 5,600M. Its late twin (the ceiling) is level after 800M
-of games, with its deciding read at 20,800M to come; the early critic arm was dropped.
+It kept a lead of 2 to 3 points on the same games to 5,600M. **Its late twin does not lift the ceiling:** R185
+from 19,200M on twice the data is 49.1% ± 0.8 against R185 at the same number of updates. The early critic arm
+was dropped.
 
 Plan: [`../plans/P60_early_branch_screen.md`](../plans/P60_early_branch_screen.md); the audit the changes come
 from: [`E9_training_audit_checked.md`](E9_training_audit_checked.md). Runs and reads by the running session.
@@ -99,12 +100,18 @@ updates). SWAs of the last 80M, greedy, 2,000 deals a side.
 | L5's window | against R185, same updates | against R185, same games |
 |:---|---:|---:|
 | 20,000M (800M of games) | 50.9% ± 0.8, R185 at 19,600M (50.0 / 50.3) | 50.8% ± 0.8 (50.6 / 49.9) |
+| 20,800M (1,600M of games) | **49.1% ± 0.8**, R185 at 20,000M (48.1 / 48.9) | |
 
-* Level after 800M of games, as E5 was at the same point of its leg (49.4%); the 20,800M read is the comparable
-  one.
+* **The ceiling does not lift.** Level after 800M of games and level after 1,600M, where E5 had its lead. At
+  20,800M against the references: J1's best 67.7%, B6's soup 61.4%, R181's best 56.1% -- R185's own and the other
+  late branches' numbers.
+* Where the line still climbs (lr 3e-4, 2,400M) twice the data is worth 2 to 3 points; where it has flattened (lr
+  1e-4, 19,200M) it is worth nothing. The rate cut at 10,400M had already bought what cleaner updates buy; the
+  level at 20 billion steps is not held down by the noise of the update.
 
 **Reading.** What the audit found is true of the recipe and does not hold the ceiling down: three of its changes,
-each confirmed to act, are level within one standard error. By the plasticity probe
+each confirmed to act, are level within one standard error, and so is twice the data per update. More data per
+update makes the climb cheaper (E5) without moving where it ends. By the plasticity probe
 ([`E9_plasticity_probe.md`](E9_plasticity_probe.md)) the network there can still learn, so these are statements
 about the ceiling. They say nothing yet about learning speed, which the early branches measure.
 
