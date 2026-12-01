@@ -142,6 +142,10 @@ and it knows the US holds Defectors at one headline in 55, about one game in six
   mine committed and revealed carries both (it is public) and a known card does not lose its mark during the
   headline. While the other side is still picking, a committed card keeps its hand location, so nothing of the
   first pick is shown.
+  **Built (the owner's word to the running session, 2026-11-30), not run:** `obs_features` bit 15, `own_known`,
+  no width, not in the default set; with the bit off every observation and digest is unchanged. It also marks my
+  headline once it is shown early to an opponent with the space-race lead (the same rule: that opponent knows the
+  card). The next from-scratch arm passes `own_known`.
 * **With it, check the search at the headline:** the rollout root plays the opponent from the raw policy, and
   where a card is known the two roots answer models the other does not follow (searched US 16% Defectors against
   a searched USSR dumping a US card 36%). Whether that survives a US policy that can see the mark is read on the
