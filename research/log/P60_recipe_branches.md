@@ -5,7 +5,8 @@ against T1 at 4,000M on the same number of games (half the updates), up from 49.
 same number of updates. Everything else is level: at the ceiling, the entropy bonus off 51.2%, the value-loss
 rows weighted by their share 50.2% and a reference refreshed every 5 million steps 49.6% (each ± 0.8 against R185
 at 20,000M), each doing what it was meant to do to the training; early, the advantage filter 51.1% at 3,200M and 50.1% at 4,000M.
-The late twin of the data arm (the ceiling) and the early critic arm are still to run.
+It kept a lead of 2 to 3 points on the same games to 5,600M. Its late twin (the ceiling) is level after 800M
+of games, with its deciding read at 20,800M to come; the early critic arm was dropped.
 
 Plan: [`../plans/P60_early_branch_screen.md`](../plans/P60_early_branch_screen.md); the audit the changes come
 from: [`E9_training_audit_checked.md`](E9_training_audit_checked.md). Runs and reads by the running session.
@@ -72,16 +73,35 @@ SWAs of the last 80M, greedy; against T1's SWA 2,000 deals a side (per seat raw)
 |:---|:---|:---|---:|---:|---:|
 | E5 (R205) | `--num-envs 1024 --batch-size 32768` (`--ref-update-freq 400000`) | 3,200M | 49.4% ± 0.8 (44.0 / 53.8) | | 35.9% / 37.5% |
 | | | 4,000M | **53.2% ± 0.8** (48.0 / 56.9) | **56.1% ± 0.8** (52.0 / 58.2), T1 at 3,200M | 42.4% / 40.6% |
+| | | 4,800M | 52.1% ± 0.8 (47.9 / 55.2) | | 45.6% / 41.3% |
+| | | 5,600M | 52.1% ± 0.8 (49.4 / 53.2) | 56.6% ± 0.8 (54.4 / 57.4), T1 at 4,000M | 46.0% / 43.4% |
 | E1 (R203) | `--adv-filter-quantile 0.5 --adv-filter-scope side` | 3,200M | 51.1% ± 0.8 (45.0 / 55.5) | | 36.5% / 37.5% |
 | | | 4,000M | 50.1% ± 0.8 (46.0 / 52.6) | | 40.6% / 40.6% |
 
-* **E5:** level after 800M of games on half the updates, ahead by 3.2 after 1,600M: an update on twice the data
+* **E5 keeps its lead to the end of its leg:** 2 to 3 points on the same games from 4,000M to 5,600M (49.4 /
+  53.2 / 52.1 / 52.1), 6 to 6.5 on the same updates, and against the soup 1.8 to 4.3 over T1 at the same step. The
+  lead appeared between 800M and 1,600M of games and then held; it did not keep widening. Over the leg beside T1:
+  per-update KL 0.0008 against 0.0009-0.0010, clip fraction 3.3% against 4.2-4.4%, explained variance 0.861
+  against 0.855, the US's self-play win rate 0.434 against 0.458 (the gain is mostly the USSR's).
+* **E5 at first:** level after 800M of games on half the updates, ahead by 3.2 after 1,600M: an update on twice the data
   is worth more than two updates on half of it. Against the soup it stands where T1's curve would be some 400M
   later. GPU memory 11.3 GB; 67-76k steps a second beside another trainer (a 512-game trainer 45-66k).
 * **E1:** over 2,400-3,200M beside T1 -- entropy 0.949 against 1.132, KL to the reference 0.0036 against 0.0032,
   clip fraction 4.9% against 4.4%, DEFCON-1 endings 15.1% against 20.9%; half of each seat's rows kept, their
   mean normalised advantage 1.12. A sharper policy at the same update size; level at 4,000M, the 3,200M lead not
   held: no gain in learning speed.
+
+## The late twin of E5: R185 at 19,200M on twice the data (L5, R206)
+
+`--num-envs 1024 --batch-size 32768 --ref-update-freq 400000`, all else R185's, to 20,800M (the control's 800M of
+updates). SWAs of the last 80M, greedy, 2,000 deals a side.
+
+| L5's window | against R185, same updates | against R185, same games |
+|:---|---:|---:|
+| 20,000M (800M of games) | 50.9% ± 0.8, R185 at 19,600M (50.0 / 50.3) | 50.8% ± 0.8 (50.6 / 49.9) |
+
+* Level after 800M of games, as E5 was at the same point of its leg (49.4%); the 20,800M read is the comparable
+  one.
 
 **Reading.** What the audit found is true of the recipe and does not hold the ceiling down: three of its changes,
 each confirmed to act, are level within one standard error. By the plasticity probe
