@@ -44,6 +44,30 @@ today:
    E5's form (1,024 games, batch 32,768) over a short stretch from the same state: the same per-update KL, clip
    fraction and losses within noise.
 
+## First: the win head's loss (owner, 2026-12-01 -- before the sweep, and the sweep on the new loss if it holds)
+
+The head the advantages are taken from is a tanh output fitted by squared error to a bootstrapped return: the
+PPO and AlphaZero default, never chosen against the alternative here and never tested against it. Squared error
+through a tanh carries the factor (1 - v²), so where the head is confident -- 20% of decisions sit beyond ±0.8 --
+it is corrected at a third of the strength or less and tells 95% from 99% poorly; a log loss corrects in
+proportion to the error and resolves in log-odds. Those are the positions the model plays loosely. The systems
+this project compares itself with have mostly moved to a cross-entropy on the outcome (Leela Chess Zero, KataGo,
+MuZero, Ataraxos). `--win-value-loss bce` is built (the same weights and the same v_win for GAE and search; equal
+gradient at even positions) and has not been run.
+
+**B2: one arm, alone on the GPU, before the sweep.** E5's form exactly (T1 from its 2,400M state, 1,024 games,
+batch 32,768, `--ref-update-freq 400000`) plus `--win-value-loss bce`, to 4,000M. Its control is E5, which
+exists; its difference from E5 is the one flag.
+
+* **Reads** at 3,200M and 4,000M: against E5's SWA of the same window, 2,000 deals a side; T1's same window and
+  B6's soup beside it. On one set of games (E5's play at 4,000M, both networks' heads on the same rows): AUC,
+  Brier and log loss overall and by |v| (under 0.5 / 0.5-0.8 / over 0.8), and a calibration table in ten bins --
+  the claim is about the confident end. The policy's entropy and top probability by the same three bins.
+* **What decides the sweep's loss.** The cross-entropy is the principled form, so it does not have to win to be
+  adopted: at 48% or over against E5 with a head that is no worse at the confident end, the sweep runs on it and
+  B2 is its 2x point (D4 against B2, D8 against D4, D16 against D8). Under 48%, or a worse head, the sweep runs
+  on squared error as written and the result is recorded.
+
 ## The sweep
 
 **Form, as E5:** from T1's 2,400M resume state, T1's flags, 1,600M to 4,000M.
