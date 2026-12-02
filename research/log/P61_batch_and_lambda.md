@@ -1,10 +1,12 @@
 # P61: the win head's loss, the data per update and the reach of credit (2026-12-01 / 02)
 
-**Conclusion (so far).** A cross-entropy on the win head changes nothing in the head and does not help play: B2
-(E5's form with `--win-value-loss bce`) is 51.6% against E5 at 3,200M and 48.1% ± 0.8 at 4,000M, its head as
-accurate as E5's to three decimals on the same positions, its policy a little flatter in decided positions. The
-sweep runs on squared error. Alone on the GPU with the rows on the device, four times the data per update plays
-106k steps a second, the speed of today's trainer.
+**Conclusion (so far).** At a fixed rate the best data per update is about twice today's: four times (D4) leads
+T1 by 3.4 points after 800M of games and is level with it after 1,600M (50.8% ± 0.8), behind twice the data
+(48.8% against E5) -- a head start that the smaller number of smaller steps gives back. A cross-entropy on the win
+head changes nothing in the head and does not help play (B2: 48.1% ± 0.8 against E5 at 4,000M). A no-training
+measurement of the gradient's noise says the update's direction is almost all noise early (two independent
+rollouts' Adam-scaled gradients have cosine 0.06) and more so late (0.01), that within the 128-step rollout λ
+changes only the noise and not the direction, and so predicts both λ 0.98 arms level.
 
 Plan: [`../plans/P61_data_per_update_sweep.md`](../plans/P61_data_per_update_sweep.md). Runs and reads by the
 running session.
@@ -54,3 +56,53 @@ bootstrap over games), E5 -> B2 at 4,000M:
 
 **What it does not show.** One seed, 1,600M from a network trained 2,400M on squared error; a head trained on
 the cross-entropy from the first step is not tested.
+
+## D4: four times the data per update (R208)
+
+T1 from its 2,400M state, 2,048 games, batch 65,536, `--ref-update-freq 800000`, squared error, lr 3e-4, alone at
+105k steps a second, to 4,000M. SWAs of the last 80M, greedy, 2,000 deals a side.
+
+| window | against T1 (as US / as USSR) | against E5, twice the data | B6's soup: D4 / E5 / T1 |
+|:---|---:|---:|---:|
+| 3,200M | 53.4% ± 0.8 (50.3 / 54.8) | 52.6% ± 0.8 (48.3 / 55.0) | 39.9% / 35.9% / 37.5% |
+| 4,000M | 50.8% ± 0.8 (50.0 / 50.3) | 48.8% ± 0.8 (46.0 / 50.4) | 40.7% / 42.4% / 40.6% |
+
+Leg means over 3,200-4,000M, T1 / E5 / D4: per-update KL 0.0009-0.0010 / 0.0008 / 0.0006; clip fraction 4.2% /
+3.3% / 2.6%; entropy 1.129 / 1.106 / 1.078; explained variance 0.855 / 0.861 / 0.866; KL to the reference 0.0031 /
+0.0026 / 0.0022; DEFCON-1 endings 20.5% / 19.5% / 19.4%.
+
+* **A head start, not a gain:** ahead of both after 800M of games, level with T1 and behind E5 after 1,600M. D4
+  takes a quarter of T1's updates and each moves the policy about 0.6 as far, so per game the policy travels
+  about a sixth as far as T1's: the cleaner update pays at once and the shorter road costs afterwards -- what a
+  cut of the rate does. E5 kept its lead through 5,600M on half the updates at 0.8 of the step.
+* D8 and D16 at this rate are not run. The open question is the step with the batch (D4's form at twice the
+  rate), not more data at this rate.
+
+## The noise of the update and λ, measured without training
+
+The running session, 85 minutes of CPU: T1 at 2,400M and 3,980M and R185 at 20,000M, 32 consecutive rollouts
+each under the frozen networks, the PPO gradient of each rollout alone, per side; advantages by the trainer's own
+`compute_gae` with only λ changed (0.96 reproduces the trainer's).
+
+| | T1, 2,400M | T1, 3,980M | R185, 20,000M |
+|:---|---:|---:|---:|
+| batch at which noise equals signal, in T1's optimiser steps (16,384 rows), US / USSR: trunk, plain metric | 25.5 / 23.8 | 25.2 / 30.4 | 179 / 147 |
+| heads and trunk, plain metric | 2.0 / 2.6 | 2.5 / 2.7 | 13.6 / 19.7 |
+| heads and trunk, Adam's metric | 64 / 63 | 103 / 79 | 805 / 3,014 (not pinned) |
+| cosine of the mean gradients of k rollouts and k others (Adam's metric, US), k = 1, 2, 4, 8, 16 | 0.06 / 0.11 / 0.20 / 0.33 / 0.50 | | 0.01 / 0.01 / 0.02 / 0.04 / 0.08 |
+
+* **Early, the direction of an update is almost all noise**, and the cosine rises about 1.7 times with each
+  doubling of the data up to sixteen rollouts; late, the signal is about seven times smaller against the same
+  noise.
+* **λ changes the noise, not the direction, inside the rollout:** cos(G_λ, G_1.0) = 1.000 ± 0.003 at T1; the
+  advantage's standard deviation runs from 0.13 at λ 0.90 to 0.34 at 1.0, and 0.96 to 0.98 raises the batch at
+  which noise equals signal by 1.45 to 1.7. The λ that maximises the predicted alignment is 0.90, the bottom of
+  the grid, at every batch up to sixteen times.
+* **Its blind spot:** every λ here bootstraps from the critic at the end of the 128-step rollout, so this says
+  nothing about credit beyond that window or a bias the critic hides from itself; a gradient from full-game
+  returns on the same data is being added.
+
+**Predictions written before the reads** (2026-12-02): DL against D4 47-50 at both reads; LL against L5 48-51;
+D8 against D4 48-52; D16 against D8 45-50. Against arms already read: E5 and D4 level-to-ahead early fits the
+trunk and Adam scales; L5 level fits. It does not by itself say that D4's lead shrinks: it measures how clean a
+step is, not how far a run travels on fewer steps.
