@@ -102,7 +102,29 @@ each under the frozen networks, the PPO gradient of each rollout alone, per side
   nothing about credit beyond that window or a bias the critic hides from itself; a gradient from full-game
   returns on the same data is being added.
 
-**Predictions written before the reads** (2026-12-02): DL against D4 47-50 at both reads; LL against L5 48-51;
+**Against full-game returns** (the same stored rollouts stitched per game slot, about nine games each; every
+decision whose game ends inside the data gets its real outcome minus the critic's value, no bootstrap; 1.83M
+decisions a state, 1.31M of them more than 128 steps from their game's end). Only the plain metric over heads
+and trunk is stable enough to read. Cosine of the training gradient (λ 0.96) with the full-game gradient:
+
+| | all decisions | more than 128 steps from the end | reliability of the full-game gradient |
+|:---|---:|---:|---:|
+| T1, 2,400M: US / USSR | 1.06 ± 0.04 / 1.02 ± 0.07 | 1.08 ± 0.05 / 1.09 ± 0.29 | 0.92 / 0.88 |
+| T1, 3,980M: US / USSR | 1.01 ± 0.04 / 1.04 ± 0.06 | 1.01 ± 0.07 / 1.18 ± 0.22 | 0.90 / 0.88 |
+| R185, 20,000M: US / USSR | unreadable (1.23 ± 0.50) / 0.58 ± 0.17 | unreadable / 0.44 ± 0.26 | 0.55 / 0.48 (far: 0.41) |
+
+* **Early the critic hides nothing from the 128-step estimator:** the gradient the run trains on points where
+  the real outcomes point, also for the decisions the window never connects to an outcome. A longer reach has
+  nothing to give there.
+* **Late there is one hint, for the USSR:** 0.58 on all decisions and 0.44 far from the end, at a reliability
+  under 0.5 (the full-game gradient needs 190 to 665 optimiser steps of data for its noise to equal its signal).
+  Being repeated on eight times the rollouts. If it holds, the test is a longer window late (512 games x 512
+  steps), not λ inside 128 steps.
+* The batch at which noise equals signal, λ 0.96 / 1.0 / full game, in T1's optimiser steps: 2.2 / 5.8 / 41 (US)
+  and 2.7 / 8.5 / 110 (USSR) at 2,400M; 13 / 50 / 252 and 22 / 62 / 188 at R185.
+
+**Predictions written before the reads** (2026-12-02): D4's form at lr 6e-4 against D4 46-50 (the running
+session notes this one rests on a wrong premise and is weakly founded); DL against D4 47-50 at both reads; LL against L5 48-51;
 D8 against D4 48-52; D16 against D8 45-50. Against arms already read: E5 and D4 level-to-ahead early fits the
 trunk and Adam scales; L5 level fits. It does not by itself say that D4's lead shrinks: it measures how clean a
 step is, not how far a run travels on fewer steps.
