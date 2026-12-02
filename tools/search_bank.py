@@ -64,6 +64,10 @@ Stages (each resumable, each writing JSONL.gz rows of schema `SCHEMA`):
   instead, and every later stage studies *its* move: a row's `raw` is the player's choice and the
   network's argmax moves to `net` -- so the census measures the searched player's leak.
 
+Every Gumbel tree here (annotate's budgets, `reference`, `oracle`, `playouts --continue-with`) takes
+`--value`: `auto` (the default) is `value_side="searcher"` for a per-side network (A39 / A40, which
+refuses "mover") and "mover", as before, for any other. The stage's `.meta.json` records it.
+
 A row (`SCHEMA` 1):
 
     id          sha1 of the position token, 16 hex
@@ -109,8 +113,9 @@ from tools.lib.engine_fingerprint import require_fresh
 from ai.eval.paired_playouts import compare
 from ai.eval.subs_followup import BRANCHES, COUNTS, NUCLEAR_SUBS, subs_branches
 from bindings.action_encoder import ActionEncoder
+from ai.models.head_registry import is_side_split
 from tools.lib.corpus_driver import load_policy, position_token, selfplay, selfplay_seeded, state_from_token
-from tools.lib.player_agent import OnnxAgent, load_agent
+from tools.lib.player_agent import NeuralAgent, OnnxAgent, load_agent
 from tools.lib.position_bank import position_seed
 from tools.scripts.bank_clarity import value_moves_per_world
 from tools.scripts.event_play_census import load_holding
@@ -119,6 +124,20 @@ from tools.lib.jsonl import sha256_file
 SCHEMA = 1
 #: label -> (simulations, k): the configurations of research/log/E7_gumbel_headroom.md
 DEFAULT_BUDGETS = ("g16=16:4", "g64=64:4", "g256=256:8")
+
+
+def value_side(model: str, choice: str) -> str:
+    """The Gumbel trees' `value_side` for `--value`: as given, or for "auto" "searcher" on a per-side network
+    (A39 / A40: one critic per side, which refuses "mover") and "mover", the searchers' default, on any other."""
+    if choice != "auto":
+        return choice
+    return "searcher" if is_side_split(NeuralAgent.from_checkpoint(model, device="cpu").model) else "mover"
+
+
+def gumbel_spec(model: str, budget: str, value: str) -> str:
+    """The `gumbel:` agent spec of `model` at `budget` ("sims:k"), its tree valued from `value`'s side (the spec's
+    eighth field; fpu, node filter and worlds keep their defaults)."""
+    return f"gumbel:{model}:{budget}::::{value}"
 
 
 def parse_budgets(specs: Sequence[str]) -> List[Tuple[str, int, int]]:
@@ -235,10 +254,12 @@ def annotate(a: argparse.Namespace) -> int:
         done = {json.loads(line)["game"] for line in open(ledger)}
     todo = [g for g in mine if g not in done]
     budgets = parse_budgets(a.budgets)
+    value = value_side(a.model, a.value)
     json.dump({"schema": SCHEMA, "model": os.path.basename(a.model), "model_sha256": sha256_file(a.model),
                "temperature": None if a.player else a.temperature, "player": a.player,
                "sample": a.sample, "seed": a.seed, "games": a.games,
-               "part": a.part, "budgets": {lb: {"simulations": s, "k": kk} for lb, s, kk in budgets}},
+               "part": a.part, "budgets": {lb: {"simulations": s, "k": kk} for lb, s, kk in budgets},
+               "value_side": value},
               open(a.out + ".meta.json", "w"), indent=1)
     logits_fn, features = load_policy(a.model)
     player: Any = None
@@ -247,8 +268,8 @@ def annotate(a: argparse.Namespace) -> int:
         player = load_agent(f"{head}:{a.model}" + (f":{rest}" if rest else ""), device=a.device)
     searchers = []
     for label, sims, kk in budgets:
-        spec = f"gumbel:{a.model}:{sims}:{kk}"
-        searchers.append((label, f"gumbel:{sims}:{kk}", load_agent(spec, device=a.device)))
+        searchers.append((label, f"gumbel:{sims}:{kk}",
+                          load_agent(gumbel_spec(a.model, f"{sims}:{kk}", value), device=a.device)))
     t0 = time.time()
     total = 0
     gi = 0
@@ -400,12 +421,14 @@ def reference(a: argparse.Namespace) -> int:
         with gzip.open(a.out, "rt") as f:
             done = {json.loads(line)["id"] for line in f}
     todo = [r for r in rows if r["id"] not in done]
+    value = value_side(a.model, a.value)
     json.dump({"schema": SCHEMA, "stage": "reference", "model": os.path.basename(a.model),
                "model_sha256": sha256_file(a.model), "ref": {"simulations": a.ref_sims, "k": a.ref_k,
                                                           "seeds": a.ref_seeds},
                "values": {"simulations": a.value_sims, "worlds": a.worlds, "top": a.top},
-               "critic": {"simulations": a.critic_sims}}, open(a.out + ".meta.json", "w"), indent=1)
-    agent: Any = load_agent(f"gumbel:{a.model}:{a.ref_sims}:{a.ref_k}", device="cpu")
+               "critic": {"simulations": a.critic_sims}, "value_side": value},
+              open(a.out + ".meta.json", "w"), indent=1)
+    agent: Any = load_agent(gumbel_spec(a.model, f"{a.ref_sims}:{a.ref_k}", value), device="cpu")
     t0 = time.time()
     for lo in range(0, len(todo), a.chunk):
         batch = todo[lo:lo + a.chunk]
@@ -447,9 +470,10 @@ def oracle(a: argparse.Namespace) -> int:
     torch.set_num_threads(max(1, int(os.environ.get("OMP_NUM_THREADS", os.cpu_count() or 1))))
     rows = _my_rows(a)
     budgets = parse_budgets(a.budgets)
+    value = value_side(a.model, a.value)
     with gzip.open(a.out, "wt") as f:
         for label, sims, kk in budgets:
-            agent: Any = load_agent(f"gumbel:{a.model}:{sims}:{kk}", device="cpu")
+            agent: Any = load_agent(gumbel_spec(a.model, f"{sims}:{kk}", value), device="cpu")
             todo = []
             for r in rows:
                 order = sorted(range(len(r["legal"])), key=lambda i: -r["logits"][i])
@@ -485,7 +509,7 @@ def playouts(a: argparse.Namespace) -> int:
     k = int(a.part.split("/")[0])
     searcher: Any = None
     if a.continue_with:
-        searcher = load_agent(f"gumbel:{a.model}:{a.continue_with}", device="cpu")
+        searcher = load_agent(gumbel_spec(a.model, a.continue_with, value_side(a.model, a.value)), device="cpu")
     t0 = time.time()
     # A row's pairs are seeded from its id alone, so a part cut short can be finished: --resume keeps
     # the rows already written and plays only the rest, appending.
@@ -1684,6 +1708,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          "K candidates (e.g. 16:4) instead of the raw network")
     pl.add_argument("--out", required=True)
     pl.add_argument("--resume", action="store_true", help="skip the rows already in --out and append the rest")
+    for p in (an, rf, orc, pl):
+        p.add_argument("--value", choices=("auto", "mover", "searcher"), default="auto",
+                       help="the Gumbel trees' value_side: auto (the default) is searcher on a per-side network "
+                            "(A39 / A40, which refuses mover) and mover on any other")
     cs = sub.add_parser("china-select", help="the China Card bank: card choices with the China Card playable")
     cs.add_argument("--annotated", nargs="+", required=True)
     cs.add_argument("--cap", type=int, default=30, help="positions per stratum at most")

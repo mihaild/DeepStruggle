@@ -19,8 +19,10 @@ import ts_engine as ts
 from ai.eval.paired_playouts import ar_key, decider, play_safe
 from ai.eval.subs_followup import OPS_COUP, SubsWatch, bg_coup_open, is_us_coup_target
 from ai.models.coldwar_net_v2 import create_coldwar_net_v2
+from ai.models.ladder_net import create_ladder_net
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from bindings.action_encoder import ActionEncoder
+from tests.training.test_ladder_tokens import SHALLOW
 from tools.lib.corpus_driver import load_policy, selfplay, selfplay_seeded, state_from_token
 from tools.scripts.checkpoint_report import check_leak, leak_section
 from tools.search_bank import (CHINA, EVENT, SPACE, _paired_scores, china_select, china_verdict, confirm_select,
@@ -64,6 +66,7 @@ def test_annotated_positions_reload_to_the_same_moves_and_logits(tmp_path: Path)
     logits_fn, features = load_policy(ckpt)
     meta = json.load(open(out + ".meta.json"))
     assert meta["schema"] == 1 and meta["budgets"]["g16"] == {"simulations": 16, "k": 4}
+    assert meta["value_side"] == "mover"                    # one critic for both sides: the searchers' default
     for r in rows:
         st = state_from_token(r["pos"])
         assert legal_actions(st) == r["legal"]
@@ -77,6 +80,23 @@ def test_annotated_positions_reload_to_the_same_moves_and_logits(tmp_path: Path)
             assert m["choice"] in m["candidates"] and m["dropped"][str(m["choice"])] is None
             assert set(m["candidates"]) <= set(r["legal"])
             assert str(m["choice"]) in r["names"]
+
+
+def test_a_per_side_network_is_searched_from_the_searchers_side(tmp_path: Path) -> None:
+    """A39 / A40 keep one critic per side, and a tree valued by each node's mover refuses them, so the annotate
+    stage could not run on R185 (2026-12-02). `--value auto` values their trees from the searcher's side; a
+    searched `--player` plays as for the leak census."""
+    torch.manual_seed(0)
+    ckpt = str(tmp_path / "sides.pt")
+    torch.save(create_ladder_net("cpu", **SHALLOW, side_nets=True).state_dict(), ckpt)
+    out = str(tmp_path / "bank.jsonl.gz")
+    assert main(["annotate", "--model", ckpt, "--games", "1", "--sample", "32", "--budgets", "g8=8:2",
+                 "--player", "rollout:2:4:2:z2", "--out", out]) == 0
+    assert json.load(open(out + ".meta.json"))["value_side"] == "searcher"
+    assert len(read_rows([out])) >= 1
+    with pytest.raises(ValueError, match="value_side='searcher'"):
+        main(["annotate", "--model", ckpt, "--games", "1", "--sample", "32", "--budgets", "g8=8:2", "--value", "mover",
+              "--out", str(tmp_path / "mover.jsonl.gz")])
 
 
 def test_resume_skips_finished_games(tmp_path: Path) -> None:

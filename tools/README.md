@@ -1163,6 +1163,10 @@ k=4 @64, k=8 @256), `select` (a stratified, population-weighted bank), `referenc
 and equal-budget move values in shared redealt worlds), `oracle` (the best move forced into a
 searcher's candidates), `playouts` (paired raw-network playouts) and `report`. CI:
 `.github/workflows/search_bank.yml` (takes a published `.pt`, or rebuilds an ONNX export).
+The Gumbel trees of `annotate`, `reference`, `oracle` and `playouts --continue-with` take `--value`
+(`BatchedMCTSConfig.value_side`): the default `auto` values a per-side network's (A39 / A40, e.g. R185)
+from the searcher's side, which is the only setting it accepts, and any other's by each node's mover, as
+before; the stage's `.meta.json` records it (`value_side`).
 
 * **Where raw play loses, by decision kind:** `playout-select` samples the bank (every position
   with 2+ points of search-valued regret, `--rest` of the others, `--control` agreement controls)
