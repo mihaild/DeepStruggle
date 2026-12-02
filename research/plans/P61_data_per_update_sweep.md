@@ -142,6 +142,14 @@ else the control's:
 * **Order, each alone on the GPU:** B2, D4, **LL**, **DL**, then D8 and D16. LL comes before DL because it asks
   about the ceiling and its control exists now. Whether D8 and D16 run is decided on D4's reads (if four times
   the data is not ahead of twice, sixteen times is not expected to be).
+* **Revised on D4's reads and the noise measurement (owner, 2026-12-02):** D8 and D16 are not run (at lr 3e-4
+  four times the data is a head start, behind twice the data at 4,000M) and **DL is replaced by D4's form at
+  twice the rate** (`--lr 6e-4`, all else D4's, to 4,000M, read against D4, E5 and T1). D4 takes a quarter of
+  T1's updates at 0.6 of the step: the batch grew and the step did not. The measurement predicts both λ 0.98 arms
+  level (inside the 128-step rollout λ changes the noise and not the direction); LL runs on as the test of what
+  the measurement cannot see, and whether a longer reach has anything to give is first read from a gradient on
+  full-game returns, then tested, if at all, with longer rollouts
+  ([`../log/P61_batch_and_lambda.md`](../log/P61_batch_and_lambda.md)).
 * Not planned: λ at T1's own batch (the interaction with the batch); it is run only if DL leads and the owner
   wants to know whether the batch was needed for it.
 
