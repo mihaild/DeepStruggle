@@ -616,6 +616,12 @@ TS_API const char* ts_first_headline_json(int decision_type, int primary, int se
     ts::StateMachine::pause_between_headlines = false;
     ts::StateMachine::paused_between_headlines = false;
     if (!ok || !paused) return keep("");
+    // Between the headlines nobody decides. The pause leaves the first headline's last frame in
+    // place -- often a POINT_NODE whose points are all placed -- and display_state builds the legal
+    // masks of whatever decision is open, so that frame reported "POINT_NODE with no legal target"
+    // (with the whole state) on about a quarter of the headlines that paused. The copy is display only.
+    copy.ctx().decision_type = ts::DecisionType::NONE;
+    copy.ctx().decision_player = ts::Player::NONE;
     sj::Value out = sj::Value::object();
     out.set("state", sj::display_state(copy));
     out.set("rolls", static_cast<int>(g_rolls.size()));

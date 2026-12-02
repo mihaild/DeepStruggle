@@ -98,6 +98,40 @@ def test_whole_games_match_the_native_engine() -> None:
         f"(digest {wasm['digest']:08x} vs {native_digest:08x})")
 
 
+def test_the_first_headline_alone_stands_on_no_decision(tmp_path) -> None:
+    """ts_first_headline_json stops a copy between the two headlines, where nobody decides. The pause left
+    the first headline's last frame open -- often a POINT_NODE with every point placed -- and the display
+    state built its masks, reporting a false "POINT_NODE with no legal target" anomaly (the whole state, on
+    stderr) for about a quarter of the headlines that paused (2026-12-02)."""
+    games = []
+    for seed in range(1, 31):
+        state = ts.GameState()
+        ts.Engine.init_game(state, seed)
+        drain_chance(state)
+        rng = random.Random(seed)
+        actions: List[List[int]] = []
+        while not ts.Engine.is_terminal(state) and len(actions) < 3000:
+            legal = [int(i) for i in np.nonzero(ts.get_flat_action_mask(state, False))[0]]
+            ma = ts.decode_flat_action(state, rng.choice(legal))
+            actions.append([int(ma.decision_type), int(ma.primary_id), int(ma.secondary_id), int(ma.flags)])
+            ts.Engine.step(state, ma)
+            drain_chance(state)
+        games.append({"seed": seed, "actions": actions})
+    path = tmp_path / "games.json"
+    path.write_text(json.dumps({"games": games}))
+
+    assert os.path.exists(MODULE), f"no WebAssembly engine at {MODULE}: build it with tools/scripts/build_web.sh --engine"
+    node = shutil.which("node")
+    assert node, "node is needed to run the WebAssembly engine"
+    out = subprocess.run([node, RUNNER, MODULE, "headlines", str(path)], capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert "error" not in got, got.get("error")
+    assert len(got["paused"]) >= 30, "too few headlines paused to tell anything"
+    assert all(p == ["NONE", 0] for p in got["paused"]), sorted({tuple(p) for p in got["paused"]})
+    assert "ts engine anomaly" not in out.stderr, out.stderr[:2000]
+
+
 #: The feature sets a model can read, each checked as the page builds it for such a model.
 FEATURE_SETS = [int(ts.OBS_FEATURE_OPS_BUDGET), int(ts.OBS_FEATURE_HEADLINE_REVEAL), int(ts.OBS_FEATURE_UNCAPPED_DEFICIT),
                 int(ts.OBS_FEATURE_HONEST_CONTEXT), int(ts.OBS_FEATURE_RELATIVE_EFFECTS), int(ts.OBS_FEATURE_LAST_PLAY),

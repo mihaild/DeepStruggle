@@ -3,6 +3,7 @@
 //   node wasm_parity.mjs <ts_engine.mjs> selftest <games>
 //   node wasm_parity.mjs <ts_engine.mjs> walk <actions.json>
 //   node wasm_parity.mjs <ts_engine.mjs> macro <actions.json>
+//   node wasm_parity.mjs <ts_engine.mjs> headlines <games.json>
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -15,6 +16,32 @@ if (mode === "selftest") {
   const stepsPtr = M._malloc(4);
   const digest = M._ts_selftest(Number(arg), stepsPtr) >>> 0;
   console.log(JSON.stringify({ digest, steps: M.HEAPU32[stepsPtr >> 2], fingerprint: M.UTF8ToString(M._ts_fingerprint()) }));
+  process.exit(0);
+}
+
+// headlines: {games: [{seed, actions}]} -- walk each game, calling ts_first_headline_json before every step
+// taken in a headline (as the page does before each headline click), and report each paused copy's open
+// decision and how many legal actions it shows.
+if (mode === "headlines") {
+  const spec = JSON.parse(readFileSync(arg, "utf8"));
+  const paused = [];
+  for (const game of spec.games) {
+    M._ts_new_game(game.seed >>> 0, 0);
+    for (const [t, p, s, f] of game.actions) {
+      if (JSON.parse(M.UTF8ToString(M._ts_display_json())).current_phase_name === "HEADLINE") {
+        const text = M.UTF8ToString(M._ts_first_headline_json(t, p, s, f, 0, 0));
+        if (text) {
+          const legal = JSON.parse(text).state.legal_actions;
+          paused.push([legal.decision_type_name, legal.valid_ids.length]);
+        }
+      }
+      if (!M._ts_step(t, p, s, f, 0)) {
+        console.log(JSON.stringify({ error: `seed ${game.seed} refused a step: ${M.UTF8ToString(M._ts_last_error())}` }));
+        process.exit(0);
+      }
+    }
+  }
+  console.log(JSON.stringify({ paused }));
   process.exit(0);
 }
 

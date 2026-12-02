@@ -861,8 +861,10 @@ static_assert(sizeof(ObservationBufferV23) >= OBS_SIZE_V23 * sizeof(float),
 // action round. The generic post-play cleanup would discard it straight back out of that
 // hand, stranding forced_card_id on a card nobody holds -- and the action mask, which only
 // forces a card that is actually in hand, then drops the forced play without a trace.
-// When the opponent held nothing eligible the card was never handed over, so it discards
-// normally; checking the location rather than the id alone keeps both cases right.
+// The card is handed over even when the opponent held nothing eligible to give (owner, 2026-12-02).
+// Any hand, the player's own included: while the giver's choice of a tied card is pending the
+// card is still in the player's hand, and the choice moves it. Out of every hand it discards
+// normally.
 inline bool keeps_own_card_location(const GameState& state, uint8_t card) noexcept {
     if (card != card_ids::MISSILE_ENVY) return false;
     return is_in_any_hand(state.card_locations[card]);

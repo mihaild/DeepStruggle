@@ -209,6 +209,18 @@ from it the same way, with `ASAN_OPTIONS=detect_leaks=0`.
    offered. The behaviour digest did not move (E8). The replayer's hand cap (`_seed_missile_envy_hand`,
    `_cap_draw_deck`) values cards the same way, through `ts.Operations.get_effective_ops`. Pinned by
    `Card49_MissileEnvy_Giver*` / `_TakerModifiers*` / `_VietnamRevolts*` in `tests/test_cards_mid.cpp`.
+   **Missile Envy with nothing to take is still handed over** (owner, 2026-12-02): when the opponent's
+   hand is empty or holds only scoring cards, the player gets nothing, but the card goes to the opponent,
+   who owes it on their next action round as usual. `trigger_missile_envy` used to return without the
+   hand-over, leaving the card in the player's own hand -- where `keeps_own_card_location` (any hand, so
+   that a pending tie choice keeps it) kept it, playable as an Event again every round. Pinned by
+   `MissileEnvyWithNothingToTakeIsStillHandedOver` in `tests/test_bugs_regression.cpp`.
+   **The China Card is not offered when it strands a scoring card** (owner, 2026-12-02): when the scoring
+   cards held are as many as the action rounds left, this one included (`scoring_cards_need_every_round` in
+   `action_mask.cpp`, the same count that makes held scoring outrank the Missile Envy force and a trap's
+   discard), the China Card is left out of `SELECT_CARD`. It was offered unconditionally, and played on the
+   last round with a scoring card in hand it lost the game at the turn's end. Pinned by
+   `ChinaCardIsNotOfferedWhenItStrandsAScoringCard`.
 10. **A card in play is not in hand**: an Ops card stays in its owner's hand until the play finishes,
    so Grain Sales, Five Year Plan, Terrorism and Missile Envy skip whatever `resolving_card` names.
 11. **Cancelling Cuban Missile Crisis is a choice, at two moments**: at the head of the payer's own
@@ -716,7 +728,10 @@ digest is unchanged (E8's, as on `main`).
 
 The page also has a display-only hook here: `StateMachine::pause_between_headlines` (thread-local, off
 except inside the wasm `ts_first_headline_json`) stops a copy of the game between the two headlines, so the
-first headline's VP can be shown alone.
+first headline's VP can be shown alone. The paused copy stands on no decision: the pause leaves the first
+headline's last frame in place, so `ts_first_headline_json` sets it to `DecisionType::NONE` before building the
+display state -- which builds the legal masks, and on a spent `POINT_NODE` reported a false "POINT_NODE with no
+legal target" anomaly with the whole state (2026-12-02).
 
 Tests: `OwnEventGated*`, `AlwaysAskDiscard*` (Blockade, Latin American Debt Crisis, Missile Envy) in `engine/tests/test_bugs_regression.cpp`.
 

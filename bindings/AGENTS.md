@@ -118,7 +118,7 @@ are cited from elsewhere; keep them.
     (`ai/training/opponent_heads.py`), the true hand a training target only.
   - **For pages that mirror a game played elsewhere** (Twilight Struggle /ai, the analysis board): the wasm
     build also exports `ts_step_dice` (a click with both dice of an opposed roll forced), `ts_first_headline_json`
-    (a copy of the game stopped between the two headlines), `ts_card_location` / `ts_set_card_location` and
+    (a copy of the game stopped between the two headlines, its decision cleared to `NONE`: nobody decides there), `ts_card_location` / `ts_set_card_location` and
     `ts_set_rng` (put a real deal or draw on the board), and `ts_rollout_leaf_features` /
     `ts_rollout_leaf_feature_count` (Europe at each rollout leaf). `ts_step` accepts UN Intervention played on the
     card Grain Sales drew, the one action `StateMachine::step` takes for another decision type. The display

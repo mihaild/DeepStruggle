@@ -12,6 +12,34 @@
 
 namespace ts {
 
+namespace {
+
+// The action rounds `p` has left this turn, this one included: six in turns 1-3, seven after,
+// and an eighth from turn 4 for the player who earned it -- North Sea Oil for the US, a Space
+// Station for either side.
+uint8_t action_rounds_left(const GameState& state, Player p) noexcept {
+    uint8_t cap = (state.turn <= 3) ? 6 : 7;
+    const bool ar8 = (p == Player::US)
+        ? (state.has_flag(effect_bits::NORTH_SEA_OIL_ACTIVE) || SpaceRace::has_space_station_ar8(state, Player::US))
+        : SpaceRace::has_space_station_ar8(state, Player::USSR);
+    if (state.turn >= 4 && ar8) cap = 8;
+    return (state.action_round <= cap) ? static_cast<uint8_t>(cap - state.action_round + 1) : 0;
+}
+
+// Whether `p` holds scoring cards enough to need every action round left, this one included, to
+// play them. Holding a scoring card past the turn's end loses the game outright, so then nothing
+// that spends a round on anything else is offered: not the Missile Envy force, not a trap's
+// discard, and not the China Card (owner's ruling, 2026-12-02).
+bool scoring_cards_need_every_round(const GameState& state, Player p) noexcept {
+    uint8_t held = 0;
+    for (uint8_t i = 1; i <= 110; ++i) {
+        if (in_hand_of(state.card_locations[i], p) && CardData::is_scoring_card(i)) held++;
+    }
+    return held > 0 && held >= action_rounds_left(state, p);
+}
+
+}  // namespace
+
 void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t* out_size) noexcept {
     if (!mask_out || !out_size) return;
 
@@ -110,24 +138,9 @@ void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t
                 state.forced_card_player == p &&
                 !envy_defers_to_trap &&
                 in_hand_of(state.card_locations[card_ids::MISSILE_ENVY], p)) {
-                uint8_t held = 0;
-                for (uint8_t i = 1; i <= 110; ++i) {
-                    if (in_hand_of(state.card_locations[i], p) && CardData::is_scoring_card(i)) {
-                        held++;
-                    }
-                }
-                uint8_t cap = (state.turn <= 3) ? 6 : 7;
-                const bool ar8 = (p == Player::US)
-                    ? (state.has_flag(effect_bits::NORTH_SEA_OIL_ACTIVE) ||
-                       SpaceRace::has_space_station_ar8(state, Player::US))
-                    : SpaceRace::has_space_station_ar8(state, Player::USSR);
-                if (state.turn >= 4 && ar8) cap = 8;
-                const uint8_t left = (state.action_round <= cap)
-                    ? static_cast<uint8_t>(cap - state.action_round + 1) : 0;
-
                 // The eighth action round is still theirs to leave, forced card or not (audit E-12).
                 const bool ar8_optional = state.action_round == 8;
-                if (held > 0 && held >= left) {
+                if (scoring_cards_need_every_round(state, p)) {
                     for (uint8_t i = 1; i <= 110; ++i) {
                         if (in_hand_of(state.card_locations[i], p) && CardData::is_scoring_card(i)) {
                             mask_out[i] = 1;
@@ -177,23 +190,7 @@ void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t
                 // the USSR has spent two rounds discarding to Bear Trap and plays Central
                 // America Scoring on the last one; at turn 7 AR7 of game 237 the USSR lays
                 // Quagmire and the US plays Africa Scoring on the very next round.
-                uint8_t scoring_held = 0;
-                for (uint8_t i = 1; i <= 110; ++i) {
-                    if (in_hand_of(state.card_locations[i], p) && CardData::is_scoring_card(i)) {
-                        scoring_held++;
-                    }
-                }
-                uint8_t max_ar = (state.turn <= 3) ? 6 : 7;
-                const bool us_ar8 = state.has_flag(effect_bits::NORTH_SEA_OIL_ACTIVE) ||
-                                    SpaceRace::has_space_station_ar8(state, Player::US);
-                const bool ussr_ar8 = SpaceRace::has_space_station_ar8(state, Player::USSR);
-                if (state.turn >= 4 && ((p == Player::US && us_ar8) ||
-                                        (p == Player::USSR && ussr_ar8))) {
-                    max_ar = 8;
-                }
-                const uint8_t rounds_left = (state.action_round <= max_ar)
-                    ? static_cast<uint8_t>(max_ar - state.action_round + 1) : 0;
-                if (!has_2ops || scoring_held >= rounds_left) {
+                if (!has_2ops || scoring_cards_need_every_round(state, p)) {
                     for (uint8_t i = 1; i <= 110; ++i) {
                         if (in_hand_of(state.card_locations[i], p) && CardData::is_scoring_card(i)) {
                             mask_out[i] = 1;
@@ -233,8 +230,10 @@ void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t
                 mask_out[0] = 1;
             }
 
-            // The China Card
-            if (state.china_card_holder == p && state.china_card_playable && state.current_phase != Phase::HEADLINE) {
+            // The China Card -- but not when the scoring cards held need every action round left:
+            // played then, it strands one, and the player loses at the turn's end (owner, 2026-12-02).
+            if (state.china_card_holder == p && state.china_card_playable && state.current_phase != Phase::HEADLINE &&
+                !scoring_cards_need_every_round(state, p)) {
                 mask_out[card_ids::THE_CHINA_CARD] = 1;
             }
             break;

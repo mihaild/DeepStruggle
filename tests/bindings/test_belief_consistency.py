@@ -55,10 +55,19 @@ def _weigh(tr: ts.BeliefTracker, rng: Optional[np.random.Generator] = None) -> N
 
 # ---- a trap's scoring-card escape --------------------------------------------------------------
 
+KEEP_HIGH_OPS = 10
+
+
 def _trapped_scoring_play(seed: int) -> Tuple[ts.GameState, int, np.ndarray]:
     """The US at its first action round of a turn >= 4, trapped in Quagmire, holding one scoring card and seven
     1-Op cards (no Ops modifier in play): its only legal move is the scoring card. Returns the position, the
-    move and the US's hand after it (110 bytes)."""
+    move and the US's hand after it (110 bytes).
+
+    The draw deck keeps only `KEEP_HIGH_OPS` cards of 2+ Ops; the rest are discarded. Then about one hand in 150
+    drawn from the pool has no 2+ Ops card -- rare enough that the uniform prior almost never allows the move, common
+    enough that the sampler's 18,432 draws always find one. With the whole deck it was about one in 100,000, and
+    whether the sampler found any depended on which game the seed played (2026-12-02: a rules fix moved game 21 and
+    it found none)."""
     rng = np.random.default_rng(seed)
     st = ts.GameState()
     ts.Engine.init_game(st, seed)
@@ -85,6 +94,8 @@ def _trapped_scoring_play(seed: int) -> Tuple[ts.GameState, int, np.ndarray]:
                 hand = [scoring[0]] + ones[:7]
                 for c in hand:
                     d.set_card_location(c, US_UNKNOWN)
+                for c in [c for c in _cards(d, DECK) if _info(c)[0] >= 2][KEEP_HIGH_OPS:]:
+                    d.set_card_location(c, ts.CardLocation.DISCARD_PILE)
                 d.set_flag(ts.EffectBits.QUAGMIRE_ACTIVE)
                 m = _mask(d)
                 if np.flatnonzero(m).tolist() == [scoring[0] - 1]:

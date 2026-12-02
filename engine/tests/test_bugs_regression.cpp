@@ -620,6 +620,80 @@ TEST(RegressionTest, HeldScoringOutranksTheForceAndDefersIt) {
     ASSERT_EQ(static_cast<int>(s.forced_card_id), static_cast<int>(card_ids::MISSILE_ENVY));
 }
 
+// The China Card may not be played when the scoring cards held need every action round left: it
+// would strand one, and the player loses at the turn's end (owner's ruling, 2026-12-02). It was
+// offered without a condition, and on the last round with a scoring card in hand the play was
+// accepted and lost the game.
+TEST(RegressionTest, ChinaCardIsNotOfferedWhenItStrandsAScoringCard) {
+    GameState base{};
+    ASSERT_TRUE(advance_to_action_round_card(base, 4242));
+    const Player p = base.ctx().decision_player;
+    base.china_card_holder = p;
+    base.china_card_playable = 1;
+    base.turn = 10;
+    for (uint8_t c = 1; c <= 110; ++c) {
+        if (CardData::is_scoring_card(c) && in_hand_of(base.card_locations[c], p)) {
+            base.card_locations[c] = CardLocation::DRAW_DECK;
+        }
+    }
+
+    auto china_offered = [](GameState s) {
+        uint8_t mask[FLAT_ACTION_SPACE_SIZE];
+        ActionMask::generate_flat_mask_212(s, mask);
+        return mask[card_ids::THE_CHINA_CARD - 1] != 0;
+    };
+
+    GameState s = base;
+    s.action_round = 7;          // the last round
+    ASSERT_TRUE(china_offered(s));
+    give(s, 1, p);               // Asia Scoring: needs this round
+    ASSERT_FALSE(china_offered(s));
+    uint8_t mask[FLAT_ACTION_SPACE_SIZE];
+    ActionMask::generate_flat_mask_212(s, mask);
+    ASSERT_TRUE(mask[0] != 0);   // the scoring card itself still is
+
+    s.action_round = 6;          // two rounds for one scoring card: China, then Asia Scoring
+    ASSERT_TRUE(china_offered(s));
+    give(s, 2, p);               // Europe Scoring: two cards, two rounds
+    ASSERT_FALSE(china_offered(s));
+}
+
+// Missile Envy with nothing to take -- the opponent's hand empty, or only scoring cards: the player
+// gets nothing, but the card still goes to the opponent, who must play it on their next action
+// round (owner's ruling, 2026-12-02). It used to stay in the player's own hand, where
+// keeps_own_card_location kept it, playable as an Event again every round.
+TEST(RegressionTest, MissileEnvyWithNothingToTakeIsStillHandedOver) {
+    GameState base{};
+    ASSERT_TRUE(advance_to_action_round_card(base, 4242));
+    const Player p = base.ctx().decision_player;
+    const Player opp = get_opponent(p);
+    for (uint8_t c = 1; c <= 110; ++c) {
+        if (in_hand_of(base.card_locations[c], opp)) base.card_locations[c] = CardLocation::DRAW_DECK;
+    }
+    give(base, card_ids::MISSILE_ENVY, p);
+    base.forced_card_player = Player::NONE;
+    base.forced_card_id = 0;
+
+    for (const bool scoring_only : {false, true}) {
+        GameState s = base;
+        if (scoring_only) give(s, 1, opp);   // Asia Scoring, which Missile Envy may not take
+        ASSERT_TRUE(Engine::step(s, ActionMask::decode_flat_action_212(
+            s, static_cast<uint16_t>(flat_slots::CARD + card_ids::MISSILE_ENVY - 1))));
+        ASSERT_TRUE(Engine::step(s, ActionMask::decode_flat_action_212(
+            s, static_cast<uint16_t>(flat_slots::RESOLUTION + static_cast<uint16_t>(Resolution::EVENT)))));
+
+        ASSERT_TRUE(in_hand_of(s.card_locations[card_ids::MISSILE_ENVY], opp));
+        ASSERT_EQ(static_cast<int>(s.forced_card_player), static_cast<int>(opp));
+        ASSERT_EQ(static_cast<int>(s.forced_card_id), static_cast<int>(card_ids::MISSILE_ENVY));
+        // The opponent's round: Missile Envy is the one card they may play.
+        ASSERT_EQ(static_cast<int>(s.ctx().decision_player), static_cast<int>(opp));
+        uint8_t mask[FLAT_ACTION_SPACE_SIZE];
+        ActionMask::generate_flat_mask_212(s, mask);
+        ASSERT_EQ(count_selectable_cards(s), 1);
+        ASSERT_TRUE(mask[card_ids::MISSILE_ENVY - 1] != 0);
+    }
+}
+
 // Influence Ops must all be spent (owner's ruling, 2026-09-26). An influence play used to open
 // with allow_early_stop = 1, so CONFIRM_DONE was offered at every point and a play could end
 // with Ops unspent. It is offered now only when the board has no legal target left, which is a

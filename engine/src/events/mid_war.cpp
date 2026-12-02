@@ -151,7 +151,17 @@ bool trigger_missile_envy(GameState& state, Player p) noexcept {
         tied_cnt++;
     }
 
-    if (tied_cnt == 0) return true;
+    // Nothing to take (an empty hand, or only scoring cards): the player gets nothing, but Missile
+    // Envy is still given to the opponent, who must play it on their next action round as usual
+    // (owner's ruling, 2026-12-02). Returning without the hand-over left the card in the player's
+    // own hand, where keeps_own_card_location kept it -- playable again every action round.
+    if (tied_cnt == 0) {
+        state.card_locations[card_ids::MISSILE_ENVY] = hand_of(opp, /*known=*/true);
+        state.release_handed_over_card(card_ids::MISSILE_ENVY);
+        state.forced_card_player = opp;
+        state.forced_card_id = card_ids::MISSILE_ENVY;
+        return true;
+    }
 
     // Under ALWAYS_ASK_DISCARD the giver is asked even when one card qualifies (the mask then
     // holds just that card): exchanging at once told the Missile Envy player there was no tie,
