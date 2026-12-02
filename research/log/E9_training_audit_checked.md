@@ -25,7 +25,7 @@ each term's gradient taken alone, no step).
 | head norms have grown 16x and 40x | true | 16.6x and 40.6x in the metrics |
 | the growth shrinks the step uncontrollably, and head normalisation was a missed gain | false | the per-update KL stayed flat while norms doubled, and the head-norm arm led at 3,200M and was level or behind later ([`P44_checks_2026-11-12.md`](P44_checks_2026-11-12.md)) |
 | the extra critics are over-weighted per row | true | each is averaged over its own rows at full weight (`nash_pg.py`); measured below |
-| a 128-step rollout forces heavy bootstrapping | misleading | credit reaches 25-50 decisions, inside the rollout |
+| a 128-step rollout forces heavy bootstrapping | largely true (corrected 2026-12-02; first marked misleading) | λ sets the furthest reach (25-50 decisions) but the rollout's end cuts on average 36% of a target's weight and replaces it with the critic's value there; the last decisions of a rollout are trained on the critic alone ([`../plans/P61_data_per_update_sweep.md`](../plans/P61_data_per_update_sweep.md), *The window*) |
 | the league branch broke J1's plateau | misleading | that gain was later judged confounded with removing old pool members |
 | a categorical win value was never tested | true | `--categorical-value` puts a cross-entropy on the VP head only (`_value_loss_sides`); the win head has always been tanh with squared error |
 | the advantage filter is untested since E3 | true | `adv_filter_quantile` 0 on every E8 / E9 run |

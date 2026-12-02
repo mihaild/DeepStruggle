@@ -153,6 +153,40 @@ else the control's:
 * Not planned: λ at T1's own batch (the interaction with the batch); it is run only if DL leads and the owner
   wants to know whether the batch was needed for it.
 
+## The window: the rollout's length (owner, 2026-12-02)
+
+A rollout is 128 decisions of each game (both sides' decisions in turn; a game is about 440), and every return
+is computed inside it: where the game has not ended by the rollout's last step, the critic's value of that last
+position stands in for everything after. So a decision's target depends on where in the block it falls. The last
+decision's target is the critic's own value one step later; with λ 0.96 per player (about 0.98 a step) a
+decision d steps from the end has 0.98^d of its target's weight cut there, which averages 36% over a 128-step
+rollout and 10% over a 512-step one, and the average number of real steps a target sees is 32 against 45 (50
+uncut). Raising λ inside a short window is partly spent on the cut (57% at 0.99 a step), which is one reason LL
+is predicted level. The length is PPO's default and was never chosen or varied here. What the cut buys is
+updates on fresher games and less noise; what it costs is that reliance on the critic, unevenly by position.
+Early the gradient the run trains on already points where full-game outcomes point; late there is one weak hint
+that it does not, for the USSR ([`../log/P61_batch_and_lambda.md`](../log/P61_batch_and_lambda.md)).
+
+**W: the window alone, late, one arm.** L5's form with the rollout four times longer and a quarter of the games,
+so the data per update is L5's: R185 from its 19,200M resume state, `--num-envs 256 --buffer-size 512
+--batch-size 32768 --ref-update-freq 400000`, λ 0.96, lr 1e-4, squared error, alone, to 20,800M. Control: L5
+(R206, 1,024 games x 128 steps), which exists; R185 at 20,000M beside it.
+
+* **What else changes with it, unavoidably:** the rows of an update come from 256 games instead of 1,024 (more
+  alike), and play runs on smaller forward batches (speed to be measured in the first minutes).
+* **Before it is read, from the stored rollouts of the noise measurement** (32 consecutive rollouts stitched per
+  game slot, CPU): the same gradient quantities for λ 0.96 with the returns computed over 512-step windows --
+  noise scale, cosine with the 128-step gradient and with the full-game gradient -- and a dated prediction.
+* **Reads** at 20,000M and 20,800M: against L5's SWA of the same window and R185's 19,920-20,000M (2,000 deals a
+  side), J1's best, B6's soup and R181's best beside the last. The head on one set of games (as R201's read:
+  both networks' win heads on the same rows, AUC, Brier and log loss, overall, by turn and by distance of the
+  row from its game's end) -- the window changes the critic's targets most, and explained variance against its
+  own targets is not comparable across windows.
+* **Bars.** 53% or over against L5 at 20,800M: the level moves with the window; then the window with a longer
+  reach (λ 0.99) there, and the window early. Level: the window stays, and the from-scratch recipe may still
+  take the longer one if the head reads better.
+* **Order:** after D4's form at twice the rate (R210), before P62's fits.
+
 ## Cost
 
 1,600M a leg; alone, at the rate the benchmark gives (a 512-game trainer alone makes about 107k steps a second,
