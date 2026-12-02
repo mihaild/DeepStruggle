@@ -41,8 +41,7 @@ def test_the_modifier_is_optional() -> None:
     assert e.war_rolls == [(3, 0, False)]
 
 
-@pytest.mark.parametrize("replay_id,was_stopping_at", [(121, "T6 AR4"), (122, "T6 AR4"),
-                                                       (154, "T2 AR3"), (159, "T3 AR1")])
+@pytest.mark.parametrize("replay_id,was_stopping_at", [(121, "T6 AR4"), (122, "T6 AR4"), (159, "T3 AR1")])
 def test_the_war_games_get_past_their_war(replay_id: int, was_stopping_at: str, corpus: ReplayCorpus) -> None:
     """Each of these lost a war in the log and won it in the reconstruction.
 

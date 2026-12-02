@@ -125,18 +125,18 @@ def test_a_decision_unanswered_in_an_earlier_turn_is_a_defect(corpus: ReplayCorp
 
 
 def test_a_disagreement_in_a_completed_turn_is_never_read_as_the_record_ending(corpus: ReplayCorpus) -> None:
-    """Replay 154 plays its last turn out, so nothing in it is excused.
+    """Replay 175 plays its last turn out, so nothing in it is excused.
 
     Inside a turn the recording stops in, a disagreement *is* read that way -- the turn is a
     fragment and is dropped whatever the reason, so whether we could have reproduced it is
     moot. That is the case the test above covers.
     """
-    raws = corpus.game(154)["all_turns"]
+    raws = corpus.game(175)["all_turns"]
     last = parse_entry(raws[-1])
-    conv = corpus.converted(154)
+    conv = corpus.converted(175)
     assert conv.truncated_at is None, "its last turn runs to AR7"
     for kind in ("board mismatch after replay", "score mismatch after replay",
                  "logged pass is not legal", "target not legal"):
-        disagreement = Mismatch(154, last.turn, last.phase, last.player,
+        disagreement = Mismatch(175, last.turn, last.phase, last.player,
                                 last.card, kind, "")
         assert not _is_the_record_ending(disagreement, raws), kind

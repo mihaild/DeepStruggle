@@ -845,6 +845,10 @@ It stores into `datasets/ts_replayer` in the shared data tree (`tools/lib/data_r
 checkout's `data/`, found from git even in a worktree), so all checkouts share one copy;
 `tools/lib/corpus_paths.py` resolves it (`$TS_REPLAYER_CORPUS` first; `--out` overrides).
 `distinct_corpus_files()` deduplicates games served under several ids before any split.
+`corpus_files()` leaves out `DROPPED_REPLAYS`: games whose players made a move the engine's rules
+refuse, dropped whole by the owner rather than cut short (replay 154, 2026-12-02: the China Card
+played while it strands a scoring card). They stay on disk, and `tests/replayer/test_dropped_replays.py`
+fails if a rules change makes the move legal again.
 
 The conversion is *verified*, not merely parsed: each entry is rebuilt from the position the log
 states, driven through the engine, and compared against the log's next board. Nothing is forced

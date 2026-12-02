@@ -32,7 +32,7 @@ def test_replay_69_converts_in_full_and_ends_where_the_log_ends(corpus: ReplayCo
     assert conv.entries_converted == conv.entries_total == 154
 
 
-@pytest.mark.parametrize("replay_id", [154, 105, 109])
+@pytest.mark.parametrize("replay_id", [247, 105, 109])
 def test_the_other_games_that_end_at_the_cap_are_unaffected(replay_id: int, corpus: ReplayCorpus) -> None:
     conv = corpus.converted(replay_id)
     assert conv.failure is None, f"replay {replay_id} stopped at {conv.failure}"

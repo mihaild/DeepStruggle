@@ -24,7 +24,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import pytest
 
-from tools.lib.corpus_paths import missing_corpus_reason
+from tools.lib.corpus_paths import DROPPED_REPLAYS, missing_corpus_reason, replay_id_of
 from tools.lib.ts_replayer_convert import Conversion, convert_game
 from tools.lib.ts_replayer_parse import Entry, parse_entry
 
@@ -42,7 +42,10 @@ class ReplayCorpus:
         self._conversions: OrderedDict[int, Conversion] = OrderedDict()
 
     def path(self, replay_id: int) -> pathlib.Path:
-        """The replay's file, failing the test when the corpus does not hold it."""
+        """The replay's file, failing the test when the corpus does not hold it or has dropped it."""
+        if replay_id in DROPPED_REPLAYS:
+            pytest.fail(f"replay {replay_id} is dropped from the corpus: {DROPPED_REPLAYS[replay_id]}",
+                        pytrace=False)
         path = self.directory / f"{replay_id}.json.gz"
         if not path.exists():
             pytest.fail(f"replay {replay_id} is not in the corpus at {self.directory}",
@@ -50,8 +53,8 @@ class ReplayCorpus:
         return path
 
     def files(self) -> List[pathlib.Path]:
-        """Every replay of the corpus, sorted; failing, not empty, when there are none."""
-        found = sorted(self.directory.glob("*.json.gz"))
+        """Every replay of the corpus but the dropped ones, sorted; failing, not empty, when there are none."""
+        found = sorted(p for p in self.directory.glob("*.json.gz") if replay_id_of(p) not in DROPPED_REPLAYS)
         if not found:
             pytest.fail(missing_corpus_reason() or f"no replays at {self.directory}",
                         pytrace=False)

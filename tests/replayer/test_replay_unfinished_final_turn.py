@@ -15,10 +15,10 @@ reaches is one nobody played to.
 The final-scoring case is the other half of this. Final scoring runs when the last action round
 of turn 10 finishes, and moves the score by whatever the board is worth without the turn number
 changing -- so the score check, which skips an entry whose play carried the game into a new
-turn, did not skip it. At turn 10 AR7 of replay 154 the US plays the China Card for Influence,
-the turn ends, final scoring hands the USSR enough to reach the cap, and the engine stands at
--20 against the -16 the log states. That -16 is the score before final scoring, which the log
-never gets to record.
+turn, did not skip it. At turn 10 AR7 of replay 247 the US plays Brezhnev Doctrine, the turn
+ends, final scoring hands the USSR enough to reach the cap, and the engine stands at -20 against
+the -14 the log states. That -14 is the score before final scoring, which the log never gets to
+record. (Replay 154 was the example until it was dropped from the corpus, 2026-12-02.)
 """
 import pytest
 
@@ -53,29 +53,30 @@ def test_that_turn_is_dropped_even_though_it_fails_inside(corpus: ReplayCorpus) 
 
 
 def test_a_turn_that_runs_to_its_last_action_round_is_kept(corpus: ReplayCorpus) -> None:
-    """Replay 154's turn 10 reaches AR7, so nothing is given back."""
-    raws = corpus.game(154)["all_turns"]
+    """Replay 175's turn 10 reaches AR7, so nothing is given back."""
+    raws = corpus.game(175)["all_turns"]
     assert unfinished_final_turn(raws) is None
-    conv = corpus.converted(154)
-    assert conv.failure is None, f"replay 154 stopped at {conv.failure}"
+    conv = corpus.converted(175)
+    assert conv.failure is None, f"replay 175 stopped at {conv.failure}"
     assert conv.truncated_at is None
     assert conv.entries_converted == conv.entries_total
 
 
 def test_the_game_that_ends_in_final_scoring_is_not_checked_against_the_score_before_it(corpus: ReplayCorpus) -> None:
-    """Replay 154 turn 10 AR7: the log says -16 and final scoring takes the engine to -20."""
-    raws = corpus.game(154)["all_turns"]
+    """Replay 247 turn 10 AR7: the log says -14 and final scoring takes the engine to -20."""
+    raws = corpus.game(247)["all_turns"]
     last = parse_entry(raws[-1])
     assert (last.turn, last.phase, last.player) == (10, "AR7", "US")
-    assert last.score == -16
-    conv = corpus.converted(154)
+    assert last.score == -14
+    conv = corpus.converted(247)
     assert conv.failure is None
     assert conv.game_ended, "the engine ran final scoring and the game is over"
+    assert conv.final_victory_points == -20
 
 
 def test_the_ussr_skipped_the_last_action_round(corpus: ReplayCorpus) -> None:
-    """Turn 10 AR7 has a US entry and no USSR one: they had too few cards."""
-    raws = corpus.game(154)["all_turns"]
+    """Replay 175, turn 10 AR7 has a US entry and no USSR one: they had too few cards."""
+    raws = corpus.game(175)["all_turns"]
     ar7 = [parse_entry(r) for r in raws if parse_entry(r).turn == 10
            and parse_entry(r).phase == "AR7"]
     assert [e.player for e in ar7] == ["US"]

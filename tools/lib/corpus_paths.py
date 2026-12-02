@@ -46,12 +46,33 @@ def corpus_dir() -> pathlib.Path:
     return shared_corpus_dir()
 
 
+#: Replays left out of the corpus, with why. Each is a game whose players made a move the engine's
+#: rules refuse, so it cannot be converted to its end; it is dropped as a whole, not cut short,
+#: because a conversion is never approximated (invariant 12). The files stay on disk -- the
+#: downloader fetches them -- and `corpus_files` (so the dataset, the dedup and the tests) leaves
+#: them out. The setup probe (ai/eval/setup_probe.py) reads only the opening board, which the
+#: dropped move does not touch, and still counts them.
+DROPPED_REPLAYS: Dict[int, str] = {
+    154: ("turn 10 AR7: the US plays the China Card while holding South America Scoring, which "
+          "the China Card may not strand (owner's ruling, 2026-12-02; engine/AGENTS.md section 6, item 9); "
+          "the site allowed it. Dropped by the owner, 2026-12-02."),
+}
+
+
+def replay_id_of(path: pathlib.Path) -> Optional[int]:
+    """The replay id a corpus file is named by, or None for a name that is not one."""
+    try:
+        return int(path.name.split(".")[0])
+    except ValueError:
+        return None
+
+
 def corpus_files() -> List[pathlib.Path]:
-    """Every cached replay, sorted. Empty when the corpus has not been downloaded."""
+    """Every cached replay but the dropped ones, sorted. Empty when the corpus has not been downloaded."""
     directory = corpus_dir()
     if not directory.is_dir():
         return []
-    return sorted(directory.glob("*.json.gz"))
+    return sorted(p for p in directory.glob("*.json.gz") if replay_id_of(p) not in DROPPED_REPLAYS)
 
 
 def corpus_path(replay_id: int) -> pathlib.Path:

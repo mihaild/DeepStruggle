@@ -180,6 +180,16 @@
           "mcts": "37cbbc4a6f617b44b851a236fbdada91f8e9b2e73357bc52d5fc99706a195fc8"
         },
         "why": "Fix verification V-1 / V-2 (engine/AGENTS.md section 24, owner 2026-11-22): Missile Envy handed over by its own Event is no longer hidden from the recipient's hand by the pending Ops card it left behind -- Grain Sales can draw it, Terrorism, Five Year Plan, Blockade and Latin American Debt Crisis see it, and a headline that hands it over keeps it in the USSR hand with the forced Ops play. Runner, state and rollout move; only games reaching that Missile Envy path differ (rare: one human game in 300). Kept in E9 as a minor fix, like E8's entries; the four E9 records played before it are kept."
+      },
+      {
+        "behaviour": {
+          "version": 3,
+          "runner": "16ecc9a85c90468e6d9dcf33194bc9cda5c202c351b8e506be99f04a0e08151a",
+          "state": "b0daf859b3137555c7832cd14cd571822370f62a4fc705fd023a6adf31699c82",
+          "rollout": "4ecff555bb46276286a5220ac1a40e03a0781d6dae6b93f2cd8769ce0db813a3",
+          "mcts": "cbaa2a2a48518f226720a671fb5d6772b545d64c2dd335b2b1171e66ad4cc24a"
+        },
+        "why": "Two rules fixes (engine/AGENTS.md section 6, item 9; owner 2026-12-02): Missile Envy with nothing to take (the opponent's hand empty, or only scoring cards) still goes to the opponent, who owes it on their next action round -- it used to stay in the player's hand, playable as an Event every round; and the China Card is not offered when the scoring cards held need every action round left, where playing it lost the game at the turn's end. Every section moves, because the seeded random games reach both paths. In human play they are rare: of the 300 ts-replayer games only replay 154 differs (the US plays the China Card at turn 10 AR7 holding South America Scoring), and it is dropped from the corpus (tools/lib/corpus_paths.py DROPPED_REPLAYS, owner 2026-12-02). Kept in E9 as a minor fix (owner, 2026-12-02); the E9 records played before it are kept."
       }
     ]
   }
