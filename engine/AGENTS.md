@@ -215,6 +215,12 @@ from it the same way, with `ASAN_OPTIONS=detect_leaks=0`.
    hand-over, leaving the card in the player's own hand -- where `keeps_own_card_location` (any hand, so
    that a pending tie choice keeps it) kept it, playable as an Event again every round. Pinned by
    `MissileEnvyWithNothingToTakeIsStillHandedOver` in `tests/test_bugs_regression.cpp`.
+   **Owed Missile Envy may not be headlined** (owner, 2026-12-03): the force binds action rounds only,
+   but while a player owes Missile Envy (`forced_card_player`, the card still in their hand -- the
+   page's `MISSILE_ENVY_US/USSR` flag) the headline's `SELECT_CARD` leaves Missile Envy out, since it is
+   owed for Operations and a headline plays it as its Event. The case is a Missile Envy played on the
+   last action round: the recipient holds it through the next turn's headline and plays it on AR1.
+   Pinned in `ForcedPlayBindsOnlyMissileEnvyAndOnlyInAnActionRound`.
    **The China Card is not offered when it strands a scoring card** (owner, 2026-12-02): when the scoring
    cards held are as many as the action rounds left, this one included (`scoring_cards_need_every_round` in
    `action_mask.cpp`, the same count that makes held scoring outrank the Missile Envy force and a trap's

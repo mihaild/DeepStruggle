@@ -1,10 +1,13 @@
-"""Missile Envy's forced play constrains action rounds, not headlines.
+"""Missile Envy's forced play constrains action rounds, not headlines -- except Missile Envy itself.
 
-The card says the opponent must use it for Operations "during their next action round", so a
-headline is untouched: any card may be headlined and resolves as its Event. The engine applied
+The card says the opponent must use it for Operations "during their next action round", so the
+headline is not forced: any other card may be headlined and resolves as its Event. The engine applied
 the restriction in every phase, so at turn 6's headline of ts-replayer game 114 the USSR --
 holding Missile Envy from a turn 5 exchange -- could headline nothing else, though the human
 headlined Portuguese Empire Crumbles.
+
+Missile Envy itself may not be headlined while it is owed (owner, 2026-12-03): it is owed for
+Operations, and a headline would play it as its Event.
 """
 from typing import List
 
@@ -42,11 +45,18 @@ def _legal_cards(state: ts.GameState) -> List[int]:
     return [int(a) + 1 for a in np.flatnonzero(mask) if int(a) < 110]
 
 
-def test_any_card_may_be_headlined_while_holding_a_forced_card() -> None:
+def test_any_other_card_may_be_headlined_while_owing_missile_envy() -> None:
     legal = _legal_cards(_state(ts.Phase.HEADLINE))
     assert PORTUGUESE_EMPIRE_CRUMBLES in legal, (
         "a headline is not the action round Missile Envy reserves")
-    assert MISSILE_ENVY in legal, "and the forced card itself stays available"
+    assert MISSILE_ENVY not in legal, "but the owed Missile Envy may not be headlined"
+
+
+def test_missile_envy_may_be_headlined_when_not_owed() -> None:
+    state = _state(ts.Phase.HEADLINE)
+    state.forced_card_player = ts.Player.NONE
+    state.forced_card_id = 0
+    assert MISSILE_ENVY in _legal_cards(state), "with no obligation it is an ordinary headline"
 
 
 def test_the_action_round_is_still_forced() -> None:

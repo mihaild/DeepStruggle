@@ -108,9 +108,10 @@ void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t
             // branch fired 0 times over 20,000 fuzz games (3.57M steps) and all 300 corpus games.
 
             // 3. Forced play (Missile Envy). Action rounds only: the card must be used "during
-            // their next action round", so it constrains no headline. At turn 6's headline of
+            // their next action round", so it does not force the headline. At turn 6's headline of
             // ts-replayer game 114 the USSR held Missile Envy from a turn 5 exchange and the
-            // engine would let them headline nothing else.
+            // engine would let them headline nothing else. It does keep Missile Envy itself out
+            // of that headline (block 5): owed for Operations, it may not be headlined as an Event.
             //
             // Held scoring outranks the force and DEFERS it: holding scoring cards past the end
             // of the turn loses the game outright, so the obligation that can lose it wins, and
@@ -206,9 +207,18 @@ void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t
             }
 
             // 5. Standard Hand Selection
+            //
+            // A player who owes Missile Envy (it was played against them and they still hold it)
+            // may not headline it: it is owed for Operations on their next action round, and a
+            // headline would play it as an Event instead. US Missile Envy on turn N AR7 leaves the
+            // USSR holding it through turn N+1's headline, so they headline something else and
+            // play it on AR1 (owner, 2026-12-03).
+            const bool owes_missile_envy = state.forced_card_player == p &&
+                in_hand_of(state.card_locations[card_ids::MISSILE_ENVY], p);
             for (uint8_t i = 1; i <= 110; ++i) {
                 if (i == card_ids::THE_CHINA_CARD) continue; // China card handled below
                 if (state.current_phase == Phase::HEADLINE && i == card_ids::UN_INTERVENTION) continue;
+                if (state.current_phase == Phase::HEADLINE && i == card_ids::MISSILE_ENVY && owes_missile_envy) continue;
                 if (in_hand_of(state.card_locations[i], p)) {
                     mask_out[i] = 1;
                 }

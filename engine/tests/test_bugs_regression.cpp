@@ -533,14 +533,32 @@ TEST(RegressionTest, ForcedPlayBindsOnlyMissileEnvyAndOnlyInAnActionRound) {
         ASSERT_TRUE(mask[card_ids::THE_CHINA_CARD - 1] == 0);
     }
 
-    // A headline is unconstrained: the card says "on their next action round".
+    // A headline is not forced -- the card says "on their next action round" -- but Missile Envy
+    // itself may not be headlined: it is owed for Operations (owner, 2026-12-03).
     {
         GameState s = base;
         give(s, card_ids::MISSILE_ENVY, p);
         s.forced_card_player = p;
         s.forced_card_id = card_ids::MISSILE_ENVY;
         s.current_phase = Phase::HEADLINE;
+        uint8_t mask[FLAT_ACTION_SPACE_SIZE];
+        ActionMask::generate_flat_mask_212(s, mask);
         ASSERT_TRUE(count_selectable_cards(s) > 1);
+        ASSERT_TRUE(mask[card_ids::MISSILE_ENVY - 1] == 0);
+        ASSERT_FALSE(Engine::step(s, ActionMask::decode_flat_action_212(s, card_ids::MISSILE_ENVY - 1)));
+    }
+
+    // Holding Missile Envy with no obligation (the player's own card, or one the opponent owes),
+    // it may be headlined as usual.
+    {
+        GameState s = base;
+        give(s, card_ids::MISSILE_ENVY, p);
+        s.forced_card_player = get_opponent(p);
+        s.forced_card_id = card_ids::MISSILE_ENVY;
+        s.current_phase = Phase::HEADLINE;
+        uint8_t mask[FLAT_ACTION_SPACE_SIZE];
+        ActionMask::generate_flat_mask_212(s, mask);
+        ASSERT_TRUE(mask[card_ids::MISSILE_ENVY - 1] != 0);
     }
 
     // A stale force -- the flag set, the card gone -- must restrict nothing. 21 positions in
