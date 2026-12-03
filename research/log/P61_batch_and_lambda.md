@@ -174,6 +174,20 @@ seven windows), λ 0.96, plain metric over heads and trunk:
   cut. **Predicted: W against L5 at 20,800M 46-51%.** What a frozen state cannot show is how the critic develops
   on the longer window's targets; that is what the arm is for.
 
+**W itself (R213):** L5's form with `--num-envs 256 --buffer-size 512`, alone at about 70k steps a second, to
+20,800M. SWAs of the last 80M, greedy, 2,000 deals a side.
+
+| W's window | against L5, same window (as US / as USSR) | against R185 at 20,000M |
+|:---|---:|---:|
+| 20,000M | 50.7% ± 0.8 (49.2 / 51.1) | 50.2% ± 0.8 |
+| 20,800M | 50.2% ± 0.8 (48.4 / 51.0) | 51.4% ± 0.8 |
+
+At 20,800M against the references: J1's best 69.7%, B6's soup 61.3%, R181's best 55.7%. Leg means beside L5's:
+per-update KL 0.0003 both; clip fraction 1.12% against 1.10%; entropy 0.813 against 0.787; DEFCON-1 endings
+12.7% against 12.4%.
+
+* **The rollout's length does not move the late level either**, as predicted (46-51).
+
 **Predictions written before the reads** (2026-12-02): D4's form at lr 6e-4 against D4 46-50 (the running
 session notes this one rests on a wrong premise and is weakly founded); DL against D4 47-50 at both reads; LL against L5 48-51;
 D8 against D4 48-52; D16 against D8 45-50. Against arms already read: E5 and D4 level-to-ahead early fits the
