@@ -4512,6 +4512,30 @@
     "batch_size": 32768,
     "no_blunder_window": true
    }
+  },
+  "R210": {
+   "description": "D4's recipe (R208: T1 with four times the data per update) at twice the rate, --lr 6e-4 -- P61, the owner-approved replacement for DL (2026-12-02), a branch of T1 from 2,400M to 4,000M, alone on the GPU. Throughput not comparable for its first ~3.5 h (a CPU diagnostic ran beside it).",
+   "first": "E9-A39-R169-S45@1600M+R170@2400M+R210_20261203_001123",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 2048,
+    "opponent_self_pool": true,
+    "ref_update_freq": 800000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "block_lambda": "off",
+    "lr": 0.0006,
+    "mup": true,
+    "batch_size": 65536,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -4940,7 +4964,8 @@
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R206_20261201_121530": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R206",
   "E9-A39-R169-S45@1600M+R170@2400M+R207_20261201_201025": "E9-A39-R169-S45@1600M+R170@2400M+R207",
   "E9-A39-R169-S45@1600M+R170@2400M+R208_20261202_125343": "E9-A39-R169-S45@1600M+R170@2400M+R208",
-  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R209_20261202_180554": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R209"
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R209_20261202_180554": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R209",
+  "E9-A39-R169-S45@1600M+R170@2400M+R210_20261203_001123": "E9-A39-R169-S45@1600M+R170@2400M+R210"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
