@@ -187,6 +187,12 @@ per-update KL 0.0003 both; clip fraction 1.12% against 1.10%; entropy 0.813 agai
 12.7% against 12.4%.
 
 * **The rollout's length does not move the late level either**, as predicted (46-51).
+* **The head, both networks on the same 700,548 rows** (L5's play from its 20,800M state, 1,702 games, paired
+  bootstrap over games; both heads at AUC about 0.869 and Brier about 0.147): W minus L5 on decision rows is
+  +0.0005 AUC and -0.0004 Brier for the US and +0.0004 / -0.0001 for the USSR. The one place it is distinguishable
+  from zero is where the longer window replaces cut targets, 32 to 128 steps from the game's end (+0.0013 AUC
+  [+0.0006, +0.0021] for the US, +0.0010 [+0.0002, +0.0018] for the USSR); nothing further than 128 steps from
+  the end, and no gain in calibration. The cut costs the critic about a thousandth of AUC.
 
 **Predictions written before the reads** (2026-12-02): D4's form at lr 6e-4 against D4 46-50 (the running
 session notes this one rests on a wrong premise and is weakly founded); DL against D4 47-50 at both reads; LL against L5 48-51;
