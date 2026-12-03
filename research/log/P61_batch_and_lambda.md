@@ -80,6 +80,21 @@ Leg means over 3,200-4,000M, T1 / E5 / D4: per-update KL 0.0009-0.0010 / 0.0008 
 * D8 and D16 at this rate are not run. The open question is the step with the batch (D4's form at twice the
   rate), not more data at this rate.
 
+## D4's form at twice the rate (R210)
+
+D4 exactly with `--lr 6e-4`, alone, to 4,000M: the test of whether D4's fading lead was a step too small for its
+batch. Its per-update KL came back to T1's (0.0008-0.0010 against D4's 0.0004-0.0006); the KL stop never fired.
+
+| window | against D4 (as US / as USSR) | against E5 | against T1 | B6's soup: R210 / D4 / E5 / T1 |
+|:---|---:|---:|---:|---:|
+| 3,200M | 44.7% ± 0.8 (40.6 / 46.8) | 47.3% | 48.8% | 37.1% / 39.9% / 35.9% / 37.5% |
+| 4,000M | 48.5% ± 0.8 (46.9 / 48.6) | 46.7% | 48.9% | 39.9% / 40.7% / 42.4% / 40.6% |
+
+* **Raising the rate with the batch does not help.** It loses 5 points at once (the mirror of the gain a smaller
+  step gives), recovers most of them, and ends behind D4, E5 and T1. D4's shortfall against E5 is not its step.
+* **So at 2,400-4,000M the best point found is twice the data per update at lr 3e-4 (E5).** The prediction
+  written beforehand was 46-50 against D4.
+
 ## The noise of the update and λ, measured without training
 
 The running session, 85 minutes of CPU: T1 at 2,400M and 3,980M and R185 at 20,000M, 32 consecutive rollouts
