@@ -22,19 +22,32 @@ runs:
         cache: pip
         cache-dependency-path: requirements.txt
 
+    # Each install is tried three times: a connection reset in the middle of a download ("Connection
+    # broken: ConnectionResetError(104)") fails pip outright -- its own --retries covers only requests
+    # that never connect -- and lost one part of a 20-part search-bank stage (2026-12-03).
     - name: Install Python requirements (CPU torch)
       shell: bash
       run: |
-        python -m pip install --upgrade pip
-        python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-        python -m pip install -r requirements.txt
+        retry() {
+          for attempt in 1 2 3; do
+            "$@" && return 0
+            echo "::warning::attempt $attempt of 3 failed: $*"
+            [ "$attempt" -lt 3 ] && sleep $((30 * attempt))
+          done
+          return 1
+        }
+        retry python -m pip install --upgrade pip
+        retry python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+        retry python -m pip install -r requirements.txt
 
     # llvm and lld: the build links with -flto, and on Ubuntu the `clang` package alone brings
     # neither llvm-ar nor a linker that reads LTO objects (the root CMakeLists.txt checks).
     - name: Install clang
       if: inputs.build-engine == 'true'
       shell: bash
-      run: sudo apt-get update -q && sudo apt-get install -y -q clang llvm lld libgomp1
+      run: |
+        sudo apt-get -o Acquire::Retries=3 update -q
+        sudo apt-get -o Acquire::Retries=3 install -y -q clang llvm lld libgomp1
 
     - name: Build the engine
       if: inputs.build-engine == 'true'
