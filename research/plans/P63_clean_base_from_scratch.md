@@ -31,7 +31,8 @@ and nothing else:
 | learning rate | 3e-4 to 4,800M, then a cosine to 1e-4 at 9,600M, 1e-4 after (`--lr-schedule cosine --lr-schedule-start 4800000000 --lr-schedule-span 4800000000 --lr-min 1e-4`) | below |
 | everything else | R185's: per-side networks and the side-independent update, per-player GAE λ 0.96 with the afterstate advantage, squared error on the win head, 128-step rollouts, `--compile-update max-autotune`, pure self-play | each was read and left where it is |
 
-Not in: `last_play` (+1.1 ± 0.8 from scratch, inside noise, and the owner has not asked for it here); a per-card
+Not in: `last_play` (the owner, 2026-12-03: memory is a separate, large research subject, not part of the base;
+from scratch it read +1.1 ± 0.8); a per-card
 head or attention (P62: no transfer); λ, the window, the advantage filter, the win head's cross-entropy, the
 slow reference, the value-loss row weights (all level). Seed 45, as the line.
 
@@ -40,7 +41,8 @@ curve had been nearly flat for 2,400M (47.5% to 49.4% against B6's soup from 8,0
 400M; at 20,000M a further cut in noise (twice the data, L5) gave nothing, so 1e-4 is not too high there; and
 between 2,400M and 4,000M twice the data helped while four times, or the rate doubled with it, did not, so with
 this run's batch 3e-4 is about right early. The schedule joins those three points smoothly and starts before the
-old line stalled. It is fixed before launch; the run is not retuned by hand.
+old line stalled. It is fixed before launch; the run is not retuned by hand. Confirmed by the owner (2026-12-03);
+the run is `E9-A48-R219-S45`.
 
 ## Reads
 
