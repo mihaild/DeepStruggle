@@ -123,6 +123,38 @@ and trunk is stable enough to read. Cosine of the training gradient (λ 0.96) wi
 * The batch at which noise equals signal, λ 0.96 / 1.0 / full game, in T1's optimiser steps: 2.2 / 5.8 / 41 (US)
   and 2.7 / 8.5 / 110 (USSR) at 2,400M; 13 / 50 / 252 and 22 / 62 / 188 at R185.
 
+## LL: λ 0.98 late (R209)
+
+L5's form exactly (R185 from 19,200M, 1,024 games, batch 32,768) plus `--gae-lambda 0.98`, alone, to 20,800M.
+SWAs of the last 80M, greedy, 2,000 deals a side.
+
+| LL's window | against L5, same window (as US / as USSR) | against R185 at 20,000M |
+|:---|---:|---:|
+| 20,000M | 50.2% ± 0.8 (49.2 / 49.5) | 50.8% ± 0.8 |
+| 20,800M | 47.9% ± 0.8 (46.4 / 48.2) | 49.6% ± 0.8 |
+
+At 20,800M against the references: J1's best 67.6%, B6's soup 62.3%, R181's best 55.5% -- R185's own level.
+
+* **A longer reach inside the 128-step rollout does not lift the level; if anything it costs a little** (2.1
+  points under L5, 2.6 standard errors). The prediction written beforehand was 48-51.
+
+## The window, predicted before its arm (W)
+
+R185's stored rollouts re-cut into 512-step windows (four stitched rollouts, bootstrapped at the window's end,
+seven windows), λ 0.96, plain metric over heads and trunk:
+
+| | US | USSR |
+|:---|---:|---:|
+| cosine of the 512-step gradient with the 128-step one | 1.00 ± 0.00 | 0.99 ± 0.01 |
+| the same on rows under 32 steps from a 128-step rollout's end | 1.04 ± 0.04 | 0.96 ± 0.09 |
+| cosine with the full-game gradient: 512-step / 128-step | 1.26 ± 0.83 / 1.25 ± 0.82 | 0.67 ± 0.22 / 0.58 ± 0.23 |
+| batch at which noise equals signal, 128 / 512 / full game (T1's optimiser steps) | 12 / 14 / 234 | 23 / 30 / 218 |
+
+* The longer window changes the policy gradient only on rows near a 128-step end, in the same direction and at
+  about three times the noise there; whatever separates the trained gradient from full-game credit is not the
+  cut. **Predicted: W against L5 at 20,800M 46-51%.** What a frozen state cannot show is how the critic develops
+  on the longer window's targets; that is what the arm is for.
+
 **Predictions written before the reads** (2026-12-02): D4's form at lr 6e-4 against D4 46-50 (the running
 session notes this one rests on a wrong premise and is weakly founded); DL against D4 47-50 at both reads; LL against L5 48-51;
 D8 against D4 48-52; D16 against D8 45-50. Against arms already read: E5 and D4 level-to-ahead early fits the
