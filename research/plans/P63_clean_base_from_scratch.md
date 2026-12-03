@@ -1,0 +1,76 @@
+# P63: a clean base from scratch (owner, 2026-12-03)
+
+**What this is.** One run from step 0 on the recipe the last two weeks settled, with every schedule written down
+before it starts, to replace a main line whose settings were changed five times on the way. It is the new base
+point: later changes are measured against it, and it carries the one observation fix that can only go in from
+scratch.
+
+## Why
+
+R185 is S2's recipe to 1,600M, the afterstate advantage from there, a rate cut at 10,420M, three observation
+bits and the per-side update at 12,700M and a smaller zero-avoiding term at 13,540M: each change was justified
+when made, and none was scheduled. P60 to P62 then read every recipe change proposed against it
+([`../log/P60_recipe_branches.md`](../log/P60_recipe_branches.md),
+[`../log/P61_batch_and_lambda.md`](../log/P61_batch_and_lambda.md),
+[`../log/P62_attention_student.md`](../log/P62_attention_student.md)): one moves anything -- twice the data per
+update, while the line climbs -- and the level at 20 billion steps moves with none of them. So the recipe is
+settled enough to run clean, and a clean run is what a from-scratch change (a network form, an observation
+block) can later be compared with at matched steps.
+
+## The recipe
+
+R185's flags as `tools/scripts/launch_flags.py` reads them from its run, from step 0, with these differences
+and nothing else:
+
+| | value | why |
+|:---|:---|:---|
+| observation | A40's bits plus `own_known` | the owner's fix: a side is shown which of its own cards the opponent knows; from scratch only |
+| data per update | `--num-envs 1024 --batch-size 32768 --ref-update-freq 400000` | E5: 52-53% against T1 on the same games through 5,600M; four times is not better |
+| entropy bonus | `--entropy-coef 0` | level late (R200), a sharper sampled policy; the bonus opposes the PPO gradient |
+| zero-avoiding term | `--zero-avoid-coef 0.01` throughout | the value with entropy off that has run from scratch (J1'); late, 0, 0.003 and 0.01 are level |
+| learning rate | 3e-4 to 4,800M, then a cosine to 1e-4 at 9,600M, 1e-4 after (`--lr-schedule cosine --lr-schedule-start 4800000000 --lr-schedule-span 4800000000 --lr-min 1e-4`) | below |
+| everything else | R185's: per-side networks and the side-independent update, per-player GAE λ 0.96 with the afterstate advantage, squared error on the win head, 128-step rollouts, `--compile-update max-autotune`, pure self-play | each was read and left where it is |
+
+Not in: `last_play` (+1.1 ± 0.8 from scratch, inside noise, and the owner has not asked for it here); a per-card
+head or attention (P62: no transfer); λ, the window, the advantage filter, the win head's cross-entropy, the
+slow reference, the value-loss row weights (all level). Seed 45, as the line.
+
+**The learning rate, scheduled instead of cut.** The line's one cut (3e-4 to 1e-4 at 10,420M) was made when its
+curve had been nearly flat for 2,400M (47.5% to 49.4% against B6's soup from 8,000M) and gave 4 to 5 points in
+400M; at 20,000M a further cut in noise (twice the data, L5) gave nothing, so 1e-4 is not too high there; and
+between 2,400M and 4,000M twice the data helped while four times, or the rate doubled with it, did not, so with
+this run's batch 3e-4 is about right early. The schedule joins those three points smoothly and starts before the
+old line stalled. It is fixed before launch; the run is not retuned by hand.
+
+## Reads
+
+At 800M, 1,600M, 2,400M, 4,000M, 5,600M, 8,000M and then every 2,400M (SWA of the last 80M, greedy, 2,000 deals a
+side), each beside the old line at the same step (S2 to 1,600M, T1 to 10,400M, R180 / R181 / R185 after): head
+to head against the old line's SWA of the same window, and both against B6's soup and J1's best. Training means
+beside the old line's. The noise measurement of P61 (split cosine of rollout gradients, CPU) at 2,400M, 4,800M,
+9,600M and 19,200M from the saved states, as the record a later schedule can be chosen from.
+
+**Bars.**
+
+* On course: level with or ahead of the old line at every read from 2,400M (E5's margin, 2 to 3 points, is the
+  expectation through 5,600M).
+* A problem: more than 3 points behind the old line at two consecutive reads after 2,400M, or either seat's
+  network stalling (its self-play win rate under 40% for 800M). Then stop and diagnose before spending more.
+* The base point: its level at 20,000M against R185's (53% or over = the clean recipe is better; 48-52 = as
+  good, and cleaner).
+
+## After it starts
+
+* With `own_known` in, the headline under search where a card is known (the Defectors case of
+  [`../log/E9_headline_defectors.md`](../log/E9_headline_defectors.md)) is read on the new network at 4,000M.
+* Past 20,000M the run continues on the same schedule toward the next doubling; the owner's target of 75%
+  against J1's best is expected near 40,000M at the old line's rate.
+
+## Cost
+
+About 100k steps a second alone: 20,000M in about 2.3 days of the GPU, reads on CPU.
+
+## What it does not show
+
+One seed. A run that differs from R185 in five ways at once says whether the clean recipe is at least as good,
+not which difference did what; each was read alone in P60 and P61.
