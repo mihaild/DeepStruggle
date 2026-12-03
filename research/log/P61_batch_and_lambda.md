@@ -6,7 +6,9 @@ T1 by 3.4 points after 800M of games and is level with it after 1,600M (50.8% ±
 head changes nothing in the head and does not help play (B2: 48.1% ± 0.8 against E5 at 4,000M). A no-training
 measurement of the gradient's noise says the update's direction is almost all noise early (two independent
 rollouts' Adam-scaled gradients have cosine 0.06) and more so late (0.01), that within the 128-step rollout λ
-changes only the noise and not the direction, and so predicts both λ 0.98 arms level.
+changes only the noise and not the direction, and that the gradient the run trains on points where full-game
+outcomes point, early and late (cosine 0.96 to 1.03 on 16.5M decisions at 20 billion steps). λ 0.98 late (LL) is
+50.2% then 47.9% ± 0.8 against its control: the reach of credit is not what holds the level.
 
 Plan: [`../plans/P61_data_per_update_sweep.md`](../plans/P61_data_per_update_sweep.md). Runs and reads by the
 running session.
@@ -111,15 +113,17 @@ and trunk is stable enough to read. Cosine of the training gradient (λ 0.96) wi
 |:---|---:|---:|---:|
 | T1, 2,400M: US / USSR | 1.06 ± 0.04 / 1.02 ± 0.07 | 1.08 ± 0.05 / 1.09 ± 0.29 | 0.92 / 0.88 |
 | T1, 3,980M: US / USSR | 1.01 ± 0.04 / 1.04 ± 0.06 | 1.01 ± 0.07 / 1.18 ± 0.22 | 0.90 / 0.88 |
-| R185, 20,000M: US / USSR | unreadable (1.23 ± 0.50) / 0.58 ± 0.17 | unreadable / 0.44 ± 0.26 | 0.55 / 0.48 (far: 0.41) |
+| R185, 20,000M, 32 rollouts: US / USSR | 1.23 ± 0.50 / 0.58 ± 0.17 | (1.87, no error) / 0.44 ± 0.26 | 0.55 / 0.48 (far: 0.41) |
+| **R185, 20,000M, 252 rollouts** (16.5M decisions, 36,124 games ended): US / USSR | **1.020 ± 0.016 / 0.974 ± 0.038** | **1.028 ± 0.026 / 0.958 ± 0.068** | 0.77 / 0.61 (far: 0.70 / 0.47) |
 
 * **Early the critic hides nothing from the 128-step estimator:** the gradient the run trains on points where
   the real outcomes point, also for the decisions the window never connects to an outcome. A longer reach has
   nothing to give there.
-* **Late there is one hint, for the USSR:** 0.58 on all decisions and 0.44 far from the end, at a reliability
-  under 0.5 (the full-game gradient needs 190 to 665 optimiser steps of data for its noise to equal its signal).
-  Being repeated on eight times the rollouts. If it holds, the test is a longer window late (512 games x 512
-  steps), not λ inside 128 steps.
+* **Late as well, on eight times the data:** the first read's 0.58 for the USSR was noise. On 252 rollouts the
+  cosine is 0.97 ± 0.04 on all decisions and 0.96 ± 0.07 far from the end (US 1.02 ± 0.02 and 1.03 ± 0.03). At
+  20 billion steps, as early, the 128-step λ 0.96 gradient points where full-game outcomes point: the critic
+  hides no bias that a longer reach or a longer window would remove. (The full-game gradient's own reliability
+  stayed at 0.6 for the USSR; the cosine's error is what answers the question.)
 * The batch at which noise equals signal, λ 0.96 / 1.0 / full game, in T1's optimiser steps: 2.2 / 5.8 / 41 (US)
   and 2.7 / 8.5 / 110 (USSR) at 2,400M; 13 / 50 / 252 and 22 / 62 / 188 at R185.
 
