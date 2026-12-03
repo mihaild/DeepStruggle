@@ -17,6 +17,7 @@ import torch
 from ai.models.head_registry import VALUE_HEADS, head_of
 from ai.models.ladder_net import create_ladder_net, ladder_config_from_state_dict
 from ai.training.policy_fit import PolicyFitConfig, divergence, grow_student, masks_of, run_policy_fit
+from ai.training.generic_trainer import obs_feature_bits
 from ai.training.q_fit import gain_summary, judge_xseed_leads, judged_leads
 from ai.training.train import build_parser, check_policy_fit_flags
 from ai.training.value_fit import Codes
@@ -24,6 +25,7 @@ from tests.training.test_ladder_tokens import SHALLOW
 from tests.training.test_policy_fit import _dataset
 from tools import student_read
 from tools.lib.engine_fingerprint import fingerprint
+from tools.scripts import launch_flags
 
 SPLIT: Dict[str, Any] = {**SHALLOW, "side_nets": True}
 #: The grown forms at test size: (PolicyFitConfig fields, grow_student keywords, the new modules' names).
@@ -225,6 +227,24 @@ def test_a_side_split_student_from_scratch_builds_and_trains(tmp_path: Path) -> 
     meta = json.load(open(os.path.join(run, "metadata.json")))
     assert "resumed_from" not in meta and meta["per_side"] is True
     assert meta["final"]["steps_us"] > 0 and meta["final"]["steps_ussr"] > 0
+
+
+def test_a_fit_records_the_network_it_fits_as_an_rl_run_does(tmp_path: Path) -> None:
+    """run_codes.py names a student by its network's flags: the observation features it reads (rule bits included),
+    and the settings an RL run records beside ladder_config. Before 2026-12-03 a fit recorded none of them, so P62's
+    students of R185 read as `--obs-features` empty -- a network they were not."""
+    names = ["headline_reveal", "opp_event_gated", "uncapped_deficit"]
+    torch.manual_seed(0)
+    ck = str(tmp_path / "featured.pt")
+    torch.save(create_ladder_net("cpu", **{**SPLIT, "obs_features": obs_feature_bits(names)}).state_dict(), ck)
+    run = _fit(_dataset(tmp_path), ck, tmp_path)
+    meta = json.load(open(os.path.join(run, "metadata.json")))
+    assert meta["obs_features"] == names
+    assert {k: meta[k] for k in ("arch", "identity_dim", "drop_static", "per_entity_heads", "categorical_value")} == \
+        {"arch": "ladder", "identity_dim": 0, "drop_static": True, "per_entity_heads": SPLIT["per_entity_heads"],
+         "categorical_value": False}
+    rec = launch_flags.recorded(run)
+    assert rec["obs_features"] == ["headline_reveal", "uncapped_deficit"] and rec["obs_rules"] == ["opp_event_gated"]
 
 
 @pytest.mark.parametrize("over,match", [

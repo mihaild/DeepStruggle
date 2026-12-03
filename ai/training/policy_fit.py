@@ -56,7 +56,7 @@ from ai.models.grow import grow_heads_state_dict
 from ai.models.head_registry import HEAD_NORMS, POLICY_HEADS, SIDE_NET_COPY, VALUE_HEADS, head_of
 from ai.models.hyperspherical import register_sphere_projection
 from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
-from ai.training.generic_trainer import _resolve_run_dir
+from ai.training.generic_trainer import _obs_feature_names, _resolve_run_dir
 from ai.training.npz_mmap import load_npz_mmap
 from ai.training.value_fit import Codes, _git
 from tools.lib.engine_fingerprint import check_raw_states
@@ -268,6 +268,17 @@ def divergence(a: nn.Module, b: nn.Module, obs: torch.Tensor, masks: torch.Tenso
         res[f"max_logit_diff{name}"] = float(dl[sel].max()) if bool(sel.any()) else 0.0
         res[f"max_value_diff{name}"] = float(dv[sel].max()) if bool(sel.any()) else 0.0
     return res
+
+
+def network_settings(lcfg: Dict[str, Any], obs_feature_bits: int) -> Dict[str, Any]:
+    """The student network's settings that an RL run records at the top level of metadata.json, under their CLI names:
+    what `tools/scripts/launch_flags.py` and `run_codes.py` read as the A code beside `ladder_config`. Above all the
+    observation features (rule bits included) the network reads: before 2026-12-03 a fit recorded none, so every P62
+    student read as `--obs-features` empty, a network it was not."""
+    return {"arch": "ladder", "obs_features": _obs_feature_names(int(obs_feature_bits)),
+            "identity_dim": int(lcfg.get("identity_dim", 0)), "drop_static": bool(lcfg.get("drop_static", False)),
+            "per_entity_heads": int(lcfg.get("per_entity_heads", 0)),
+            "categorical_value": bool(lcfg.get("categorical_value", False))}
 
 
 def _init_run_lr_multipliers(init: str) -> Dict[str, Any]:
@@ -573,7 +584,8 @@ def run_policy_fit(cfg: PolicyFitConfig, run_name: Optional[str], description: O
              "git_dirty": bool(_git("status", "--porcelain", "--", "ai", "tools", "bindings", "engine")),
              "dataset": cfg.dataset, "dataset_meta": json.loads(pathlib.Path(cfg.dataset + ".meta.json").read_text())
              if pathlib.Path(cfg.dataset + ".meta.json").exists() else None,
-             "init": cfg.init, "config": asdict(cfg), "ladder_config": lcfg, "parameters": n_params,
+             "init": cfg.init, "config": asdict(cfg), "ladder_config": lcfg,
+             **network_settings(lcfg, int(getattr(model, "obs_feature_bits", 0))), "parameters": n_params,
              "per_side": side_split, "grown": grown_meta,
              "optimizer": {"kind": "AdamW", "per_parameter_lr_multipliers": None,
                            "note": "plain AdamW at one rate for every trained parameter (one optimizer per side "

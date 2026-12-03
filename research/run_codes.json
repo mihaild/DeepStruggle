@@ -1124,6 +1124,146 @@
      "last_play"
     ]
    }
+  },
+  "A44": {
+   "description": "A40 read only for its policy (a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03; --mode policy-fit, the value heads frozen). ladder_entity_dim / ladder_token_dim are as detected from the weights (0), both inert in this grouped, tokenless shape, so the network is A40's",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A44-R214-S44_20261203_140246",
+   "flags": {
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 0,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_token_dim": 0,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_entity_proj_dim": 256,
+    "ladder_head_center": true,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "arch": "ladder",
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects"
+    ],
+    "drop_static": true,
+    "per_entity_heads": 64,
+    "policy_only": true
+   }
+  },
+  "A45": {
+   "description": "A44 with a per-card policy head grown at identity (--ladder-head-entities both, --identity-dim 16) -- P62 S4, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A45-R215-S44_20261203_141246",
+   "flags": {
+    "ladder_head_entities": "both",
+    "identity_dim": 16,
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 0,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_token_dim": 0,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_entity_proj_dim": 256,
+    "ladder_head_center": true,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "arch": "ladder",
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects"
+    ],
+    "drop_static": true,
+    "per_entity_heads": 64,
+    "policy_only": true
+   }
+  },
+  "A46": {
+   "description": "A44 with two token-attention layers grown at identity (width 128; --ladder-token-chunk 4096 rows per pass) -- P62 S1, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A46-R217-S44_20261203_142423",
+   "flags": {
+    "ladder_token_layers": 2,
+    "ladder_token_chunk": 4096,
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 0,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_entity_proj_dim": 256,
+    "ladder_head_center": true,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "arch": "ladder",
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects"
+    ],
+    "drop_static": true,
+    "per_entity_heads": 64,
+    "policy_only": true
+   }
+  },
+  "A47": {
+   "description": "A44 with both grown at identity: two token-attention layers (width 128) and the per-card head (identity 16) -- P62 S2, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A47-R218-S44_20261203_143051",
+   "flags": {
+    "ladder_token_layers": 2,
+    "ladder_head_entities": "both",
+    "identity_dim": 16,
+    "ladder_token_chunk": 4096,
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 0,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_entity_proj_dim": 256,
+    "ladder_head_center": true,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "arch": "ladder",
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects"
+    ],
+    "drop_static": true,
+    "per_entity_heads": 64,
+    "policy_only": true
+   }
   }
  },
  "recipes": {
@@ -4536,6 +4676,92 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R213": {
+   "description": "P61 W: L5's recipe with --num-envs 256 --buffer-size 512 (512-step rollouts, a quarter of the games, the same rows per update), R185 from 19,200M, owner 2026-12-02",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R213_20261203_143740",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 256,
+    "opponent_self_pool": true,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.003,
+    "side_independent_update": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "buffer_size": 512,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
+  },
+  "R214": {
+   "description": "P62 S0: P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03 -- R185 fine-tuned to the r64 targets (plain AdamW lr 1e-3, 60 epochs, value frozen; R185's muP multipliers not applied)",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A44-R214-S44_20261203_140246",
+   "flags": {
+    "tf32": false,
+    "block_lambda": "off",
+    "policy_dataset": "/workspace/data/datasets/p62/targets.npz",
+    "policy_target": "r64",
+    "policy_lr": 0.001
+   }
+  },
+  "R215": {
+   "description": "R214 with the per-card head grown at identity (--policy-grow-card-head) -- P62 S4, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A45-R215-S44_20261203_141246",
+   "flags": {
+    "tf32": false,
+    "block_lambda": "off",
+    "policy_dataset": "/workspace/data/datasets/p62/targets.npz",
+    "policy_target": "r64",
+    "policy_lr": 0.001,
+    "policy_grow_card_head": true
+   }
+  },
+  "R216": {
+   "description": "R214 from fresh weights (--policy-reinit) -- P62 S3, the memoriser, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A44-R216-S44_20261203_142246",
+   "flags": {
+    "tf32": false,
+    "block_lambda": "off",
+    "policy_dataset": "/workspace/data/datasets/p62/targets.npz",
+    "policy_target": "r64",
+    "policy_reinit": true,
+    "policy_lr": 0.001
+   }
+  },
+  "R217": {
+   "description": "R214 with token-attention layers grown at identity (--policy-grow-tokens) -- P62 S1, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A46-R217-S44_20261203_142423",
+   "flags": {
+    "tf32": false,
+    "block_lambda": "off",
+    "policy_dataset": "/workspace/data/datasets/p62/targets.npz",
+    "policy_target": "r64",
+    "policy_lr": 0.001,
+    "policy_grow_tokens": true
+   }
+  },
+  "R218": {
+   "description": "R214 with token layers and the per-card head grown at identity (--policy-grow-tokens --policy-grow-card-head) -- P62 S2, a P62 student: a policy fit of R185's 20,000M SWA to the 64-world root's entry decisions, 2026-12-03",
+   "first": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A47-R218-S44_20261203_143051",
+   "flags": {
+    "tf32": false,
+    "block_lambda": "off",
+    "policy_dataset": "/workspace/data/datasets/p62/targets.npz",
+    "policy_target": "r64",
+    "policy_lr": 0.001,
+    "policy_grow_tokens": true,
+    "policy_grow_card_head": true
+   }
   }
  },
  "views": {
@@ -4965,7 +5191,13 @@
   "E9-A39-R169-S45@1600M+R170@2400M+R207_20261201_201025": "E9-A39-R169-S45@1600M+R170@2400M+R207",
   "E9-A39-R169-S45@1600M+R170@2400M+R208_20261202_125343": "E9-A39-R169-S45@1600M+R170@2400M+R208",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R209_20261202_180554": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R209",
-  "E9-A39-R169-S45@1600M+R170@2400M+R210_20261203_001123": "E9-A39-R169-S45@1600M+R170@2400M+R210"
+  "E9-A39-R169-S45@1600M+R170@2400M+R210_20261203_001123": "E9-A39-R169-S45@1600M+R170@2400M+R210",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R213_20261203_143740": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19200M+R213",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A44-R214-S44_20261203_140246": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A44-R214-S44",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A45-R215-S44_20261203_141246": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A45-R215-S44",
+  "E9-A44-R216-S44_20261203_142246": "E9-A44-R216-S44",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A46-R217-S44_20261203_142423": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A46-R217-S44",
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A47-R218-S44_20261203_143051": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A47-R218-S44"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
