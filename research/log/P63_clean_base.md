@@ -27,6 +27,14 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 800M | 59.2% ± 0.8 (56.1 / 60.9) | 22.2% / 16.8% | 27.7% / 21.5% | S2 |
 | 1,600M | 56.2% ± 0.8 (53.5 / 57.2) | 30.6% / 24.7% | 36.4% / 32.1% | S2 |
 | 2,400M | 52.2% ± 0.8 (46.8 / 56.1) | 36.8% / 33.2% | 41.1% / 38.9% | T1 (the afterstate advantage since 1,600M) |
+| 4,000M | 47.8% ± 0.8 (41.5 / 52.8) | 40.1% / 40.6% | 45.0% / 46.0% | T1 |
+
+**At 4,000M the old line has caught up and passed it narrowly** (2.2 points; the stop rule needs more than 3 at
+two consecutive reads). Against T1's own seat balance at that window (US 45.9 / USSR 54.1) the new run is -4.4
+as the US and -1.3 as the USSR; against itself it is US 40.2 / USSR 59.8. Its sampled self-play US win rate by
+800M window: 0.463 / 0.451 / 0.451 / 0.423 to 4,800M (T1: 0.462 / 0.462 / 0.458 / 0.470). Entropy 0.97 against
+T1's 1.12-1.13; per-update KL 0.00096, T1's. For scale: E5, twice the data on T1 from 2,400M, was 53.2% against
+T1 at this step, so the clean run stands about 5 points under where twice the data alone stood.
 
 **The seats, read against the old line's own balance** (owner's rule: a seat's rate is compared with the old
 line's rate in that seat against itself, not with 50%). T1's 2,320-2,400M SWA against itself, greedy, 2,000 deals
