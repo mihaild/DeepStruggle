@@ -28,6 +28,12 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 1,600M | 56.2% ± 0.8 (53.5 / 57.2) | 30.6% / 24.7% | 36.4% / 32.1% | S2 |
 | 2,400M | 52.2% ± 0.8 (46.8 / 56.1) | 36.8% / 33.2% | 41.1% / 38.9% | T1 (the afterstate advantage since 1,600M) |
 
+**The seats, read against the old line's own balance** (owner's rule: a seat's rate is compared with the old
+line's rate in that seat against itself, not with 50%). T1's 2,320-2,400M SWA against itself, greedy, 2,000 deals
+a side: US 48.9% / USSR 51.1%. So at 2,400M the new run is -2.1 as the US (46.8 against 48.9) and +5.0 as the
+USSR (56.1 against 51.1). The new run against itself at that window: US 47.2% / USSR 52.8%. Later reads carry the
+old line's own balance beside them.
+
 At about 820M: per-update KL 0.0014, clip fraction 6.6%, entropy 1.02, explained variance 0.84, the US's
 self-play win rate 0.45.
 
