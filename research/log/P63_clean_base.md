@@ -26,6 +26,7 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 |:---|---:|---:|---:|:---|
 | 800M | 59.2% ± 0.8 (56.1 / 60.9) | 22.2% / 16.8% | 27.7% / 21.5% | S2 |
 | 1,600M | 56.2% ± 0.8 (53.5 / 57.2) | 30.6% / 24.7% | 36.4% / 32.1% | S2 |
+| 2,400M | 52.2% ± 0.8 (46.8 / 56.1) | 36.8% / 33.2% | 41.1% / 38.9% | T1 (the afterstate advantage since 1,600M) |
 
 At about 820M: per-update KL 0.0014, clip fraction 6.6%, entropy 1.02, explained variance 0.84, the US's
 self-play win rate 0.45.
