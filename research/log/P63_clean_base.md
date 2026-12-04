@@ -1,0 +1,34 @@
+# P63: the clean base from scratch, `E9-A48-R219-S45` (from 2026-12-03)
+
+**Conclusion (so far, 800M).** The clean recipe starts well ahead of the old line's start: 59.2% ± 0.8 against
+S2 at the same step, and about 6 points higher against both fixed references. Early leads on this ladder have
+faded before; the reads that count are from 2,400M.
+
+Plan: [`../plans/P63_clean_base_from_scratch.md`](../plans/P63_clean_base_from_scratch.md). Run and reads by the
+running session.
+
+**The run.** Launched 2026-12-03 22:27 UTC, alone, a cold start. `launch_flags --diff` against R185 prints the
+twelve planned lines and nothing else: 1,024 games, batch 32,768, `ref_update_freq` 400,000; entropy bonus 0;
+zero-avoiding term 0.01; lr 3e-4 on the cosine schedule (to 1e-4 between 4,800M and 9,600M); `own_known`. About
+101-103k steps a second, 9.9 GB.
+
+**Its first 40M beside S2's:** per-update KL 0.0022 against 0.0025; clip fraction 11.3% against 12.5%; entropy
+1.38 against 1.47 at 20-40M; explained variance 0.75 against 0.73; the US's self-play win rate 0.452 against
+0.483. (The reported value loss is about twice S2's because the side-independent update sums the two sides'
+means.)
+
+## Reads
+
+SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of the same window; the references
+1,000.
+
+| step | against the old line (as US / as USSR) | B6's soup: new / old | J1's best: new / old | the old line there |
+|:---|---:|---:|---:|:---|
+| 800M | 59.2% ± 0.8 (56.1 / 60.9) | 22.2% / 16.8% | 27.7% / 21.5% | S2 |
+
+At about 820M: per-update KL 0.0014, clip fraction 6.6%, entropy 1.02, explained variance 0.84, the US's
+self-play win rate 0.45.
+
+* What differs from S2 at this step is more than the five planned differences from R185: S2 had no afterstate
+  advantage (the line took it at 1,600M), no per-side update and none of the three observation repairs (both at
+  12,700M). The lead at 800M is all of them together from step 0.
