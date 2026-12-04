@@ -1173,6 +1173,13 @@ before; the stage's `.meta.json` records it (`value_side`).
   and `leak` maps the playouts back to the population: the best move's gain over raw's in points a
   game, by decision kind, side, era, DEFCON, card and region. Results:
   [`E7_leak_by_kind_R34.md`](../research/log/E7_leak_by_kind_R34.md).
+* **The whole searched-leak census as one command:** `tools/scripts/leak_census.py start --dir <d> --name <n>
+  --model <HF .pt path> --player <spec> --player-id <leaderboard id>`, then `run --dir <d>` (relaunch it to
+  continue; `status --dir <d>` shows the stages). It publishes each CI stage's input as a pre-release,
+  dispatches `search_bank.yml` with `gh` on the tag `leak-census-<n>` (one commit for every stage), waits,
+  re-runs failed jobs, takes the newest pooled artifact and checks it (every part, the census's commit, every
+  move scored), runs the local stages and ends with the searched-leak report. State: `<d>/census.json`;
+  `adopt --stage <s>` records a stage done by hand.
 * **Where a searched player loses:** `annotate --player rollout:4:32:4:z2:earlier:own` has the player
   play, `screen-select` / `confirm-select` judge its moves by playouts alone, and `leak --large 0
   --screen ... --annotate-meta annotate.meta.json` writes the census (reproduction:
