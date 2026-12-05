@@ -2241,6 +2241,7 @@ def train_pipeline(
     vp_potential: float = 0.0,
     max_snapshot_opponents: int = 4,
     snapshot_every_steps: int = 10_000_000,
+    snapshot_eval_every_steps: Optional[int] = None,
     pool_every_steps: int = 5_000_000,
     tf32: bool = True,
     eval_opponents: Optional[List[str]] = None,
@@ -2525,6 +2526,9 @@ def train_pipeline(
     if int(snapshot_every_steps) <= 0:
         raise ValueError(
             f"snapshot_every_steps must be positive, got {snapshot_every_steps}.")
+    if snapshot_eval_every_steps is not None and int(snapshot_eval_every_steps) <= 0:
+        raise ValueError(
+            f"snapshot_eval_every_steps must be positive (or unset: every snapshot), got {snapshot_eval_every_steps}.")
     if merged_influence and macro_influence:
         raise ValueError("--merged-influence and --macro-influence are separate action views; pick one")
     if macro_influence and not (ladder_config and ladder_config.get("macro_influence")):
@@ -2791,6 +2795,8 @@ def train_pipeline(
         "vp_potential": float(vp_potential),
         "train_steps": int(train_steps),
         "snapshot_every_steps": int(snapshot_every_steps),
+        # None: every snapshot is evaluated (every run before 2026-12-05). Reporting only, like the snapshot interval.
+        "snapshot_eval_every_steps": (None if snapshot_eval_every_steps is None else int(snapshot_eval_every_steps)),
         "pool_every_steps": int(pool_every_steps),
         "tf32": bool(tf32),
         "search_ce_coef": float(search_ce_coef),
@@ -3993,8 +3999,16 @@ def train_pipeline(
     # The denominators of the head-norm trajectory logged every iteration (P38), from a fresh network of the
     # model's shape; the caller's random stream is untouched.
     fresh_head_norms: Dict[str, float] = (fresh_policy_head_norms(model) if isinstance(model, ColdWarNetV2) else {})
-    eval_every_steps = int(snapshot_every_steps)
-    next_eval_steps = eval_every_steps
+    snap_every_steps = int(snapshot_every_steps)
+    next_snap_steps = snap_every_steps
+    # --snapshot-eval-every-steps: the snapshot evaluation (the probe suite and the matches against the eval opponents)
+    # runs at the first snapshot at or past each multiple of this many steps, and only there; everything else a
+    # snapshot does (the file, resume_state.pt, the tagged resume states, the start pool) keeps the snapshot interval.
+    # The evaluated model joins the eval-opponent list, so with a coarser grid the recent snapshots each evaluation
+    # faces are the previous evaluations' (--eval-max-snapshot-opponents of them, one eval interval apart). Unset:
+    # every snapshot is evaluated, exactly as before the flag (2026-12-05).
+    snap_eval_every: Optional[int] = None if snapshot_eval_every_steps is None else int(snapshot_eval_every_steps)
+    next_snap_eval_steps = snap_eval_every or 0
     # The pool grows on its own schedule (5M, as it always has), not the snapshot's: snapshots
     # moved to 10M on 2026-09-24 because evaluating one costs ~17% of a run's wall time at 5M
     # (research/log/P26_quick_screen.md), and tying the pool to them would have halved its growth
@@ -4020,7 +4034,9 @@ def train_pipeline(
 
     print("=" * 80, flush=True)
     print(f"STARTING GENERIC TRAINING PIPELINE ({train_steps:,} steps, "
-          f"snapshot every {eval_every_steps:,} steps, pool member every {pool_every:,})",
+          f"snapshot every {snap_every_steps:,} steps"
+          + (f", evaluated every {snap_eval_every:,}" if snap_eval_every is not None else "")
+          + f", pool member every {pool_every:,})",
           flush=True)
     num_baselines = len(opponents)
     budget_desc = f"{train_steps:,} steps"
@@ -4068,7 +4084,10 @@ def train_pipeline(
         # zero. Nothing is scheduled on it any more -- it is reporting and ETA only.
         t_start -= resumed_elapsed
         # Snapshots are due by step count, and those steps already happened.
-        next_eval_steps = ((state["total_env_steps"] // eval_every_steps) + 1) * eval_every_steps
+        next_snap_steps = ((state["total_env_steps"] // snap_every_steps) + 1) * snap_every_steps
+        if snap_eval_every is not None:
+            # The evaluation grid likewise: a resume mid-grid next evaluates at the grid's next multiple.
+            next_snap_eval_steps = ((state["total_env_steps"] // snap_eval_every) + 1) * snap_eval_every
         next_pool_steps = ((state["total_env_steps"] // pool_every) + 1) * pool_every
         print(f"Resumed from {src}: {state['total_env_steps']:,} steps, iteration {it}, "
               f"{resumed_elapsed:.0f}s of training already done", flush=True)
@@ -4498,7 +4517,10 @@ def train_pipeline(
             )
 
         # Snapshot Evaluation
-        due = total_env_steps >= next_eval_steps
+        due = total_env_steps >= next_snap_steps
+        # The snapshot evaluation: at every snapshot, or under --snapshot-eval-every-steps at the first snapshot at or
+        # past each multiple of it.
+        eval_due = due and (snap_eval_every is None or total_env_steps >= next_snap_eval_steps)
         snap_path = ""
         t_eval0 = time.time()
         if due:
@@ -4562,22 +4584,26 @@ def train_pipeline(
                     os.path.join(out_dir, RESUME_AT_STEPS.format(steps=total_env_steps)),
                     model, trainer, it, total_env_steps, elapsed, seed=seed, ema=ema, seeds=_launch_seeds)
                 tag_from = total_env_steps
-            decisive = evaluate_and_log_snapshot(
-                model=rated,
-                merged_influence=merged_influence,
-                macro_influence=macro_influence,
-                forced_opening=forced_opening,
-                opponents=opponents,
-                elapsed_seconds=int(elapsed),
-                out_dir=out_dir,
-                report_path=report_path,
-                games_per_side=eval_games_per_side,
-                device=dev,
-                add_to_opponents_after=True,
-                arch=arch,
-                num_baselines=num_baselines,
-                max_snapshot_opponents=max_snapshot_opponents,
-            )
+            decisive: Dict[str, float] = {}
+            if eval_due:
+                decisive = evaluate_and_log_snapshot(
+                    model=rated,
+                    merged_influence=merged_influence,
+                    macro_influence=macro_influence,
+                    forced_opening=forced_opening,
+                    opponents=opponents,
+                    elapsed_seconds=int(elapsed),
+                    out_dir=out_dir,
+                    report_path=report_path,
+                    games_per_side=eval_games_per_side,
+                    device=dev,
+                    add_to_opponents_after=True,
+                    arch=arch,
+                    num_baselines=num_baselines,
+                    max_snapshot_opponents=max_snapshot_opponents,
+                )
+                if snap_eval_every is not None:
+                    next_snap_eval_steps = ((total_env_steps // snap_eval_every) + 1) * snap_eval_every
             pool_metrics = _refresh_start_pool(f"@{int(elapsed)}s")
             if pool_metrics:
                 decisive = {**(decisive or {}), **pool_metrics}
@@ -4586,7 +4612,7 @@ def train_pipeline(
                     f.write(json.dumps({"iteration": it, "elapsed_seconds": int(elapsed), **decisive}) + "\n")
                 if tb is not None:
                     tb.log_metrics(decisive, total_env_steps)
-            next_eval_steps += eval_every_steps
+            next_snap_steps += snap_every_steps
             overhead_seconds += time.time() - t_eval0
 
     if trainer.active_search is not None and trainer.active_search.pending is not None:

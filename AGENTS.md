@@ -239,6 +239,8 @@ How to launch: `CLAUDE.md` ("Running training ..."): derive the flags from a hea
 is in env steps (there is no wall-clock flag, since steps/sec depends on the policy), and both arms
 must share `--train-steps` **and** `--pool-every-steps`, which sets how fast the opponent pool grows.
 `--snapshot-every-steps` is reporting only: evaluation restores the RNG streams it draws from.
+`--snapshot-eval-every-steps N` evaluates only at the first snapshot at or past each multiple of N
+(`tools/README.md`); snapshots, resume states and the pool keep their own intervals.
 Training pools reject members whose observation feature bits differ from the learner's, including
 equal-width feature sets and newly added league members. One exception (owner, 2026-11-17): fixed
 `--opponent-checkpoints` with no self pool that differ from the learner in *rule* bits only

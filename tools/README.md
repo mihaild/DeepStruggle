@@ -41,6 +41,21 @@ A warm start (`--warmup-checkpoint`) is optional and not what the ladder does.
   is written as `pool_<N>steps.pt`; tournaments ignore those.
 * `--eval-max-snapshot-opponents` (4) keeps snapshot evaluation from growing quadratically with
   run length; `--eval-opponents` baselines are never dropped; `0` is unbounded.
+* `--snapshot-eval-every-steps N` (unset: every snapshot) runs the snapshot evaluation -- the
+  decisive / blunder / position probes and the matches against `--eval-opponents` and the recent
+  snapshots -- only at the first snapshot at or past each multiple of N (a resume mid-grid next
+  evaluates at the grid's next multiple), plus the start and the end of the run as always. Each
+  evaluation costs ~21 s; at 10M snapshots and ~105k steps/s that was 18-19% of wall time (2026-12-05).
+  Everything else a snapshot does keeps `--snapshot-every-steps`: `snapshot_<N>steps.pt` (so
+  `--post-tournament` and every snapshot reader see the same files), `resume_state.pt`, the tagged
+  resume states, pool members and the `--start-pool-frac` refresh. What moves to the coarser grid:
+  the `tournament_report.md` tables and positions blocks, the `eval_win_rate_*`, `decisive_*`,
+  `diag/*` and blunder rows of `training_metrics.jsonl` (and TensorBoard), and the eval-opponent
+  list -- the evaluated model is what joins it, so the recent snapshots an evaluation faces are
+  the previous *evaluations'* (`--eval-max-snapshot-opponents` of them, N apart, not 10M apart).
+  `tools/scripts/watch_run.py` reads none of those rows. Bookkeeping, not recipe: recorded in
+  `metadata.json` (`null` when unset), and `run_codes.py` / `launch_flags.py` give a run with it the
+  same codes, so a continuation that adds it keeps its name.
 * TF32 matmuls are on by default (+15% steps/s, no strength cost in a 3-seed A/B, P26); `--no-tf32`
   gives the fp32 of every run before E4-57. Recorded as `tf32` in `metadata.json`.
 

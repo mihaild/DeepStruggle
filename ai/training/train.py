@@ -631,12 +631,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume-every-steps", type=int, default=80_000_000,
                         help="Write a step-tagged resume_<steps>.pt at the first snapshot at or past each multiple of this many steps (owner, 2026-11-27: 80M, so a resume state exists at every 800M branch step; before, every 40M from the previous file, which drifted off the grid). Resume files are 48MB against a snapshot's 13MB, so this is deliberately much coarser than the snapshot interval.")
     parser.add_argument("--snapshot-every-steps", type=int, default=10_000_000,
-                        help="Save and evaluate a snapshot every N env steps (10M since "
+                        help="Save (and, unless --snapshot-eval-every-steps says otherwise, evaluate) a snapshot every N env steps (10M since "
                              "2026-09-24; 5M before, when evaluating one cost ~17%% of a run's "
                              "wall time: research/log/P26_quick_screen.md). Reporting only: "
                              "evaluation restores the RNG streams it draws from, and the "
                              "opponent pool grows on --pool-every-steps, so this does not change "
                              "what a run learns.")
+    parser.add_argument("--snapshot-eval-every-steps", type=int, default=None,
+                        help="Run the snapshot evaluation (the decisive / blunder / position probes and the matches "
+                             "against --eval-opponents and the recent snapshots) only at the first snapshot at or "
+                             "past each multiple of N env steps, instead of at every snapshot. Snapshots, "
+                             "resume_state.pt, the tagged resume states, pool members and the start pool keep "
+                             "--snapshot-every-steps. The evaluated model is what joins the eval-opponent list, so "
+                             "the recent snapshots an evaluation faces are the previous evaluations' (one N apart). "
+                             "Unset (default): every snapshot is evaluated. Reporting only: training is unchanged. "
+                             "At 10M snapshots and 105k steps/s an evaluation costs ~21 s of each ~95 s interval.")
     parser.add_argument("--pool-every-steps", type=int, default=5_000_000,
                         help="Add the current policy to the self-play opponent pool every N env "
                              "steps (as pool_<N>steps.pt between snapshots). This sets the rate "
@@ -1727,6 +1736,7 @@ def main():
             resume_every_snapshot=args.resume_every_snapshot,
             resume_every_steps=args.resume_every_steps,
             snapshot_every_steps=args.snapshot_every_steps,
+            snapshot_eval_every_steps=args.snapshot_eval_every_steps,
             pool_every_steps=args.pool_every_steps,
             tf32=args.tf32,
             inject_dataset=args.inject_dataset,

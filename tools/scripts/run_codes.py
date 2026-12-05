@@ -71,7 +71,7 @@ VIEW_FLAGS = frozenset({"macro_influence", "obs_view"})
 #: rule bits a network plays (E8.1 = E8 with opp_event_gated, ENG-9).
 BOOKKEEPING = frozenset({
     "mode", "resume", "resume_every_snapshot", "resume_every_steps", "snapshot_every_steps",
-    "train_steps", "eval_max_snapshot_opponents", "eval_opponents", "eval_games_per_side",
+    "snapshot_eval_every_steps", "train_steps", "eval_max_snapshot_opponents", "eval_opponents", "eval_games_per_side",
     "post_tournament", "post_tournament_models", "post_tournament_games", "output_dir",
     "run_name", "description", "device", "tensorboard", "seed", "seed_init", "seed_sampling",
     "seed_env", "seed_pool", "warmup_checkpoint", "warmup_dataset", "distill_dataset",
