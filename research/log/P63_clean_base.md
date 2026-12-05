@@ -30,6 +30,12 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 4,000M | 47.8% ± 0.8 (41.5 / 52.8) | 40.1% / 40.6% | 45.0% / 46.0% | T1 |
 | 5,600M | 51.8% ± 0.8 (49.8 / 52.4) | 46.5% / 43.4% | 52.4% / 53.5% | T1 |
 | 8,000M | 56.5% ± 0.8 (55.1 / 56.7) | 54.5% / 47.5% | 62.1% / 56.0% | T1 (lr 3e-4; the new run's cosine is at 1.5e-4) |
+| 10,400M | 57.9% ± 0.8 (55.5 / 59.0) | 57.3% / 49.4% | 65.0% / 57.1% | T1, its last window before the rate cut (the new run at 1e-4 since 9,600M) |
+
+**At 10,400M** (against T1's own seat balance, US 47.6 / USSR 52.4: +7.9 as the US, +6.6 as the USSR) the new run
+is about 8 points over the old line against both references, and about 4 points under R185's level at 20,000M
+(60.5-63.4% against the soup and 66.5-69.7% against J1 across R185's late branches) at half its steps. The old
+line's own cut comes next, so the lead against it is expected to narrow at 12,800M.
 
 **At 8,000M the lead has reopened**: against T1's own seat balance there (US 48.1 / USSR 51.9) +7.0 as the US
 and +4.8 as the USSR, and 7.0 points over the old line against B6's soup. Part of it is the schedule doing what
