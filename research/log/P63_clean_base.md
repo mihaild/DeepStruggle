@@ -29,6 +29,18 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 2,400M | 52.2% ± 0.8 (46.8 / 56.1) | 36.8% / 33.2% | 41.1% / 38.9% | T1 (the afterstate advantage since 1,600M) |
 | 4,000M | 47.8% ± 0.8 (41.5 / 52.8) | 40.1% / 40.6% | 45.0% / 46.0% | T1 |
 | 5,600M | 51.8% ± 0.8 (49.8 / 52.4) | 46.5% / 43.4% | 52.4% / 53.5% | T1 |
+| 8,000M | 56.5% ± 0.8 (55.1 / 56.7) | 54.5% / 47.5% | 62.1% / 56.0% | T1 (lr 3e-4; the new run's cosine is at 1.5e-4) |
+
+**At 8,000M the lead has reopened**: against T1's own seat balance there (US 48.1 / USSR 51.9) +7.0 as the US
+and +4.8 as the USSR, and 7.0 points over the old line against B6's soup. Part of it is the schedule doing what
+it was written for: the new run's rate has come down from 3e-4 to 1.5e-4 while the old line stayed at 3e-4 until
+its cut at 10,420M, which gave it 4 to 5 points at once. The like-for-like reads are from 10,400M, against R180
+after that cut. For scale now: the new run's 54.5% against B6's soup at 8,000M is above the old line's 49.4% at
+10,400M.
+
+The run was restarted in place at 7,980M (the owner's go) with the per-snapshot evaluation every 80M instead of
+every 10M: that evaluation had been costing about 19% of wall-clock (85k steps a second real against 103k
+logged; about 99k after).
 
 **At 5,600M it is ahead again** (against T1's own seat balance there, US 48.6 / USSR 51.4: +1.2 as the US, +1.0
 as the USSR), 3.1 points over the old line against B6's soup. Its US seat recovered: sampled self-play US win
