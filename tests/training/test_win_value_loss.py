@@ -170,16 +170,29 @@ def test_every_win_value_row_takes_the_cross_entropy(monkeypatch: pytest.MonkeyP
     assert float(t.buffer.values_win.abs().max()) <= 1.0
 
 
+def _close(a: List[torch.Tensor], b: List[torch.Tensor], rel: float = 1e-4) -> bool:
+    """Every tensor of `a` within `rel` of `b`'s norm."""
+    return all(float((x - y).norm()) <= rel * float(y.norm()) for x, y in zip(a, b))
+
+
 def test_side_independence_holds_under_the_cross_entropy(monkeypatch: pytest.MonkeyPatch) -> None:
-    """--side-independent-update with bce: the US network's gradient is bitwise its own rows' alone (the USSR rows
-    removed, or changed with the USSR network), on the plain and the compiled side-split update."""
+    """--side-independent-update with bce: the US network's gradient is its own rows' alone -- bitwise with the USSR
+    rows (and the USSR network) changed, on the plain and the compiled side-split update; to rounding with them removed.
+
+    Why not bitwise with them removed: the cross-entropy's backward is sigmoid(z) - p, and ATen's CPU sigmoid gives
+    a row in the SIMD body of the loop 1 ulp apart from the same row in its scalar tail. Removing rows moves the US
+    rows between the two -- which rows, by the CPU's vector width (AVX2 here passed bitwise, GitHub's AVX-512 runners
+    did not). Position, not the other side's values: changing those keeps every row where it was, and stays bitwise.
+    The squared error (sub, mul) is exact on either path, so its test (test_side_independent_update) stays bitwise."""
     orig = tsi._trainer
 
     def bce_trainer(side_independent: bool = True, net: Optional[nn.Module] = None, **kw: Any) -> NashPGTrainer:
         return orig(side_independent, net, win_value_loss="bce", **kw)
     monkeypatch.setattr(tsi, "_trainer", bce_trainer)
     base = tsi._us_grads(True, tsi._unchanged)
-    assert tsi._same(tsi._us_grads(True, tsi._us_rows_only), base)
+    assert _close(tsi._us_grads(True, tsi._us_rows_only), base)
+    # The tolerance still sees the pooled update, whose US gradient removing the USSR rows moves by ~50%.
+    assert not _close(tsi._us_grads(False, tsi._us_rows_only), tsi._us_grads(False, tsi._unchanged))
     assert tsi._same(tsi._us_grads(True, tsi._ussr_changed), base)
     assert not tsi._same(tsi._us_grads(False, tsi._ussr_changed), tsi._us_grads(False, tsi._unchanged))
     compiled = tsi._us_grads(True, tsi._unchanged, compiled=True)
