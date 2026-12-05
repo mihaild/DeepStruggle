@@ -28,6 +28,14 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 1,600M | 56.2% ± 0.8 (53.5 / 57.2) | 30.6% / 24.7% | 36.4% / 32.1% | S2 |
 | 2,400M | 52.2% ± 0.8 (46.8 / 56.1) | 36.8% / 33.2% | 41.1% / 38.9% | T1 (the afterstate advantage since 1,600M) |
 | 4,000M | 47.8% ± 0.8 (41.5 / 52.8) | 40.1% / 40.6% | 45.0% / 46.0% | T1 |
+| 5,600M | 51.8% ± 0.8 (49.8 / 52.4) | 46.5% / 43.4% | 52.4% / 53.5% | T1 |
+
+**At 5,600M it is ahead again** (against T1's own seat balance there, US 48.6 / USSR 51.4: +1.2 as the US, +1.0
+as the USSR), 3.1 points over the old line against B6's soup. Its US seat recovered: sampled self-play US win
+rate 0.435 over 4,000-4,800M and 0.459 over 4,800-5,600M, greedy self-play US 40.2% at 4,000M and 46.9% here.
+The 4,000M read was a dip, not a trend; consecutive snapshots of one run differ by about a point and a quarter
+beyond the read's own error (P60's step-to-step series), and one read should not have been read as a direction.
+The cosine has begun (lr 2.8e-4 at 5,600M). Real progress is about 83k steps a second.
 
 **At 4,000M the old line has caught up and passed it narrowly** (2.2 points; the stop rule needs more than 3 at
 two consecutive reads). Against T1's own seat balance at that window (US 45.9 / USSR 54.1) the new run is -4.4
