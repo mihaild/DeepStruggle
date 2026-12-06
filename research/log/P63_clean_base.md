@@ -32,6 +32,12 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 8,000M | 56.5% ± 0.8 (55.1 / 56.7) | 54.5% / 47.5% | 62.1% / 56.0% | T1 (lr 3e-4; the new run's cosine is at 1.5e-4) |
 | 10,400M | 57.9% ± 0.8 (55.5 / 59.0) | 57.3% / 49.4% | 65.0% / 57.1% | T1, its last window before the rate cut (the new run at 1e-4 since 9,600M) |
 | 12,800M | 52.8% ± 0.8 (51.9 / 52.4) | 59.7% / 57.5% | 67.0% / 64.8% | R181 (after the old line's rate cut; both at lr 1e-4) |
+| 15,200M | 51.7% ± 0.8 (49.3 / 52.9) | 59.3% / 58.5% | 67.3% / 66.3% | R185 |
+
+**At 15,200M the two lines are converging** (against R185's own seat balance, US 48.6 / USSR 51.4: +0.7 as the
+US, +1.5 as the USSR): the new run's scores against the references have not moved since 12,800M (59.7 to 59.3
+against the soup, 67.0 to 67.3 against J1) while the old line closed from 2.2 behind to about 1. The clean
+recipe reached this level some 5 billion steps sooner; so far it has not gone past it.
 
 **At 12,800M, like for like** (both at lr 1e-4; against R181's own seat balance, US 48.9 / USSR 51.1: +3.0 as
 the US, +1.3 as the USSR) the new run is 2 to 3 points ahead: the old line's cut closed most of the 8-point gap,
