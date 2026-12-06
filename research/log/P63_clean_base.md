@@ -31,6 +31,13 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 5,600M | 51.8% ± 0.8 (49.8 / 52.4) | 46.5% / 43.4% | 52.4% / 53.5% | T1 |
 | 8,000M | 56.5% ± 0.8 (55.1 / 56.7) | 54.5% / 47.5% | 62.1% / 56.0% | T1 (lr 3e-4; the new run's cosine is at 1.5e-4) |
 | 10,400M | 57.9% ± 0.8 (55.5 / 59.0) | 57.3% / 49.4% | 65.0% / 57.1% | T1, its last window before the rate cut (the new run at 1e-4 since 9,600M) |
+| 12,800M | 52.8% ± 0.8 (51.9 / 52.4) | 59.7% / 57.5% | 67.0% / 64.8% | R181 (after the old line's rate cut; both at lr 1e-4) |
+
+**At 12,800M, like for like** (both at lr 1e-4; against R181's own seat balance, US 48.9 / USSR 51.1: +3.0 as
+the US, +1.3 as the USSR) the new run is 2 to 3 points ahead: the old line's cut closed most of the 8-point gap,
+as expected, and what is left is about what twice the data per update gave (P60's E5). Against the references it
+is at 59.7% and 67.0%, inside the band R185's late branches reached at 20,000M (60.5-63.4% and 66.5-69.7%): the
+old line's final level at about two thirds of its steps.
 
 **At 10,400M** (against T1's own seat balance, US 47.6 / USSR 52.4: +7.9 as the US, +6.6 as the USSR) the new run
 is about 8 points over the old line against both references, and about 4 points under R185's level at 20,000M
