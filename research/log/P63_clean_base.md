@@ -33,6 +33,13 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 10,400M | 57.9% ± 0.8 (55.5 / 59.0) | 57.3% / 49.4% | 65.0% / 57.1% | T1, its last window before the rate cut (the new run at 1e-4 since 9,600M) |
 | 12,800M | 52.8% ± 0.8 (51.9 / 52.4) | 59.7% / 57.5% | 67.0% / 64.8% | R181 (after the old line's rate cut; both at lr 1e-4) |
 | 15,200M | 51.7% ± 0.8 (49.3 / 52.9) | 59.3% / 58.5% | 67.3% / 66.3% | R185 |
+| 17,600M | 51.9% ± 0.8 (51.2 / 51.7) | 62.0% / 61.2% | 67.7% / 66.0% | R185 |
+
+**At 17,600M** (against R185's own seat balance, US 49.9 / USSR 50.1: +1.3 as the US, +1.6 as the USSR) the new
+run is steadily about 2 points ahead head to head, and its score against the soup has moved again (59.3 to 62.0).
+**In Elo against the soup the run is on a logarithmic line** (owner's point): -218 at 800M, -142, -94, -70, -24,
++31, +51, +68, +65 at 15,200M and +85 at 17,600M -- about 68 a doubling of steps over the whole run, the same as
+the old line's 50 to 90; the flat step at 15,200M was one read below the line, not a ceiling.
 
 **At 15,200M the two lines are converging** (against R185's own seat balance, US 48.6 / USSR 51.4: +0.7 as the
 US, +1.5 as the USSR): the new run's scores against the references have not moved since 12,800M (59.7 to 59.3
