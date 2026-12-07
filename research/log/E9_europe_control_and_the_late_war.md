@@ -121,7 +121,8 @@ Presence in 15. The main (raw, both seats) from the start of that turn, eight fu
 | US | 28 | 13% of futures | 32% of games | 4% |
 | USSR | 21 | 17% | 29% | 14% |
 
-Its best status in those turns: Control 15%, Domination 73%, Presence 12%. The positions are selected on the
+With the 64-world root in both seats (two futures a game): 16% of futures (US 12%, USSR 21%) -- the root does
+not change it. Its best status in those turns (raw): Control 15%, Domination 73%, Presence 12%. The positions are selected on the
 person's success, the defender is the main's raw network (the people faced older searched players of about that
 strength), and each future has its own headline and dice.
 
