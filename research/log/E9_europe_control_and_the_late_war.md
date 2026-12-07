@@ -187,10 +187,20 @@ Points put into Europe a card play, and how often a play takes control of a Euro
 * **The gap in investment is in the early war, not the late:** in turns 1 to 3 the models put a third less into
   Europe than people; in turns 8 to 10 Ames puts in as much (0.364 against 0.378) and takes a battleground with
   it three fifths as often.
-* **Marshall Plan** as the US: people play it for its event 62% of the time (80 plays), the models 2% (152).
-  Smaller differences the same way on Chernobyl (12% against 3%), East European Unrest (14% / 8%) and Special
-  Relationship (19% / 13%); the models' USSR uses its own Europe events more than people do (Willy Brandt 40%
-  against 20%, Socialist Governments 45% / 32%, De Gaulle 27% / 15%, Suez 31% / 17%).
+* **Marshall Plan** as the US, headlines included (corrected 2026-12-07: the first count took action rounds
+  only and read 62% against 2%; the model's event plays of this card are nearly all headlines, as its own
+  behaviour report says -- 25% of holdings, all headlined, in 16,384 self-play games). Of all its plays of the
+  card on the site (clean games against people rated 1700+, 585 games):
+
+  | | plays | headline | event in a round | Ops (influence / coup / realign) | as the event in all |
+  |:---|---:|---:|---:|---:|---:|
+  | people as the US | 193 | 113 (59%) | 50 (26%) | 30 / 0 / 0 (16%) | **84%** |
+  | the searched models as the US | 192 | 40 (21%) | 3 (2%) | 133 / 14 / 2 (78%) | **22%** |
+
+  The same count for other US cards that move Europe: East European Unrest 27% (people) against 17%, Chernobyl
+  30% / 16%, Special Relationship 23% / 17%, Solidarity 52% / 43%; level or the model's higher on John Paul II
+  (64% / 66%) and Tear Down this Wall (77% / 85%). The models' USSR uses its own Europe events more than people
+  do: Willy Brandt 51% against 27%, Suez Crisis 56% / 39%, Socialist Governments 73% / 67%, De Gaulle 50% / 45%.
 
 So Europe Control is collected late, but what separates people from the models on the way to it starts in the
 first three turns. The late-war weakness the leak census measures (the last turns' arithmetic, Africa and South
