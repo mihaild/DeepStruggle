@@ -173,6 +173,29 @@ person (US 30, USSR 27), 49 from turn 7; Ames 5 of 204; people holding four of t
 the earlier searched players win 20 of 26, 7 by Europe Control, the players in that position against people 9 of
 20, none by it.
 
+## Where in the game the difference is made (site games against people rated 1700+)
+
+Points put into Europe a card play, and how often a play takes control of a Europe battleground:
+
+| | turns 1-3 | turns 4-7 | turns 8-10 |
+|:---|---:|---:|---:|
+| people, against Ames (153 games) | 0.366 / 7.8% | 0.164 / 4.0% | 0.378 / 8.8% |
+| Ames | 0.252 / 5.5% | 0.153 / 1.7% | 0.364 / 5.3% |
+| people, against the earlier searched players (432) | 0.411 / 9.0% | 0.173 / 3.8% | 0.434 / 11.1% |
+| the earlier searched players | 0.280 / 6.0% | 0.153 / 2.3% | 0.371 / 4.6% |
+
+* **The gap in investment is in the early war, not the late:** in turns 1 to 3 the models put a third less into
+  Europe than people; in turns 8 to 10 Ames puts in as much (0.364 against 0.378) and takes a battleground with
+  it three fifths as often.
+* **Marshall Plan** as the US: people play it for its event 62% of the time (80 plays), the models 2% (152).
+  Smaller differences the same way on Chernobyl (12% against 3%), East European Unrest (14% / 8%) and Special
+  Relationship (19% / 13%); the models' USSR uses its own Europe events more than people do (Willy Brandt 40%
+  against 20%, Socialist Governments 45% / 32%, De Gaulle 27% / 15%, Suez 31% / 17%).
+
+So Europe Control is collected late, but what separates people from the models on the way to it starts in the
+first three turns. The late-war weakness the leak census measures (the last turns' arithmetic, Africa and South
+America, the card choice) is a different thing from this one.
+
 ## What it does and does not show
 
 * Shown: Europe Control is a late, convertible win that people take from either seat and the models from
