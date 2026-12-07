@@ -30,7 +30,8 @@ from ai.models.grow import (MACRO_START_BIAS, POLICY_OUT, grow_macro_optimizer_s
                             grow_tokens_optimizer_state, grow_tokens_state_dict, widen_factor,
                             widen_optimizer_state, widen_state_dict)
 from ai.models.hyperspherical import SphereTrunk, register_sphere_projection
-from ai.models.ladder_net import LadderNet, create_ladder_net
+from ai.models.ladder_net import (VALUE_TEMP_PREFIXES, LadderNet, create_ladder_net, has_value_temp_inputs,
+                                  value_temp_play)
 from ai.models.token_transformer import TokenTransformer
 from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, policy_head_lr_mults,
                            zero_output_layers)
@@ -44,6 +45,7 @@ from ai.training.feature_branch import (LAST_PLAY, RELATIVE_EFFECTS, branch_resu
                                         grow_last_play_module, permute_module_)
 from ai.training.searched_opponent import SearchedOpponent
 from ai.training.rollout_buffer import RolloutBuffer
+from ai.training.temperature_pairs import parse_temperature_pairs
 from ai.training.run_name import is_run_name
 from ai.training.schedule import WeightEMA, scheduled_lr, warmup_factor
 from ai.training.training_rng import preserves_training_rng
@@ -2061,7 +2063,20 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
               f"until-control rows start at bias {MACRO_START_BIAS:g} and the macro head at zero, so every base logit "
               f"is unchanged",
               flush=True)
-    _grown = ("sphere.",) if grow_sphere else ()
+    _grown: Tuple[str, ...] = ("sphere.",) if grow_sphere else ()
+    if "value_temp.win" in blob["model_state_dict"] and not has_value_temp_inputs(model):
+        raise ValueError(f"{path}: its value heads read a temperature pair (P64); continue it with --temperature-pairs")
+    if has_value_temp_inputs(model) and "value_temp.win" not in blob["model_state_dict"]:
+        # P64 (--temperature-pairs on a state written without them): the value heads' temperature inputs are grown onto
+        # the network and pi_ref with zero weights -- every logit and value at (1, 1) exactly what it was, and the
+        # inputs' columns starting with fresh Adam moments; every other moment restored.
+        if blob.get("ema_state_dict") is not None:
+            raise ValueError("--temperature-pairs: growing the value heads' temperature inputs does not grow an "
+                             "--ema-weights average")
+        _grown = _grown + VALUE_TEMP_PREFIXES
+        print("[resume temperature inputs] the win and VP heads gain two inputs, (1 - own temperature, 1 - the "
+              "opponent's), through zero weights (network and pi_ref; --ladder-side-nets' USSR network its own): the "
+              "same logits and values at (1, 1)", flush=True)
     added = _load_allowing_added_heads(model, blob["model_state_dict"], _grown)
     if added:
         # A branch that adds a training-only head (e.g. --aux-card-events) to a state written
@@ -2473,6 +2488,7 @@ def train_pipeline(
     win_value_loss: str = "mse",
     adv_filter_scope: str = "pooled",
     rollouts_per_update: int = 1,
+    temperature_pairs: Optional[Sequence[str]] = None,
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2595,6 +2611,10 @@ def train_pipeline(
                          f"--block-lambda {block_lambda}.")
     if int(rollouts_per_update) < 1:
         raise ValueError(f"--rollouts-per-update must be >= 1, got {rollouts_per_update}")
+    # P64: games at pairs of temperatures; the value heads read the pair (built into the network below).
+    _temp_pairs = parse_temperature_pairs(temperature_pairs)
+    if _temp_pairs is not None and arch != "ladder":
+        raise ValueError("--temperature-pairs gives the value heads temperature inputs: --arch ladder only")
     if int(rollouts_per_update) > 1 and inject_dataset and inject_every > 0:
         raise ValueError("--inject-every counts iterations, and with --rollouts-per-update > 1 an iteration is K "
                          "rollouts: the injection would run K times rarer per game; not defined together")
@@ -2775,6 +2795,8 @@ def train_pipeline(
                           **({"opp_card_aux": True} if aux_opp_card > 0.0 else {}),
                           **({"opp_hand_aux": True} if aux_opp_hand > 0.0 else {}),
                           **({"prior_gain": True} if critic_prior_gain == "learned" else {}),
+                          # P64: the value heads' temperature inputs, built from --temperature-pairs
+                          **({"value_temp_inputs": True} if _temp_pairs is not None else {}),
                           **({"obs_features": int(obs_features)} if obs_features else {})} if ladder_config else None),
         # Each defaults to `seed`; recorded resolved so a run says which streams it actually used.
         "seed_init": (seed if seed_init is None else int(seed_init)),
@@ -3030,6 +3052,9 @@ def train_pipeline(
         "adv_filter_scope": str(adv_filter_scope),
         # P61 (2026-12-01): rollouts collected before each update (1 every run before).
         "rollouts_per_update": int(rollouts_per_update),
+        # P64 (2026-12-07): each game's (US, USSR) temperatures and their shares, "us,ussr:share" (None: no pairs, every
+        # run before); the sharp pair is the one the value heads are read at in play.
+        "temperature_pairs": None if _temp_pairs is None else _temp_pairs.canonical(),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3118,6 +3143,7 @@ def train_pipeline(
                                      **({"opp_card_aux": True} if aux_opp_card > 0.0 else {}),
                                      **({"opp_hand_aux": True} if aux_opp_hand > 0.0 else {}),
                                      "prior_gain": critic_prior_gain == "learned",
+                                     **({"value_temp_inputs": True} if _temp_pairs is not None else {}),
                                      "obs_features": int(obs_features)})
         if token_chunk:
             if not getattr(model, "token_layers", 0):
@@ -3523,6 +3549,7 @@ def train_pipeline(
         block_lambda=block_lambda,
         phase_lock_path=phase_lock,
         rollouts_per_update=int(rollouts_per_update),
+        temperature_pairs=_temp_pairs,
         cuda_graphs=cuda_graphs,
         device=dev,
     )
@@ -4101,6 +4128,13 @@ def train_pipeline(
             model.load_state_dict(_sd)
             trainer.reference_net.load_state_dict(_sd)
             print(f"[resume weights] the network and pi_ref start from {resume_weights}", flush=True)
+        if _temp_pairs is not None:
+            # P64: the pair the value heads are read at outside the training rows is this launch's sharp pair, whatever
+            # the restored state recorded.
+            _was = value_temp_play(model)
+            trainer.set_play_pair()
+            if max(abs(a - b) for a, b in zip(_was, _temp_pairs.sharp)) > 1e-6:
+                print(f"[temperature pairs] play pair {_was} in the restored state -> {_temp_pairs.sharp}", flush=True)
         record_start_steps(metadata_path, int(state["total_env_steps"]))
         if trainer.active_search is not None:
             trainer.active_search.restore(state.get("active_search"), int(state["total_env_steps"]))
@@ -4385,7 +4419,7 @@ def train_pipeline(
             if (_ok.startswith("opp_") or _ok.startswith("prior_") or _ok.startswith("restart/")
                     or _ok.startswith("afterstate") or _ok.startswith("setup_random")
                     or _ok.startswith("region/") or _ok.startswith("takes/")
-                    or _ok.startswith("side_rewards/") or _ok.startswith("rule/")) \
+                    or _ok.startswith("side_rewards/") or _ok.startswith("rule/") or _ok.startswith("tpair/")) \
                     and isinstance(_ov, (int, float)):
                 step_metrics[_ok] = float(_ov)
         # Per-seat learning signal, by name pattern for the same reason: the buffer computed
@@ -4394,6 +4428,8 @@ def train_pipeline(
         # not be answered from any run's log.
         for _sk in ("adv_mean_us", "adv_mean_ussr", "adv_std_us", "adv_std_ussr",
                     "adv_n_us", "adv_n_ussr", "entropy_us", "entropy_ussr",
+                    # P64 --temperature-pairs: the entropy each seat's moves were drawn at, and the update's (2026-12-07)
+                    "entropy_tempered_us", "entropy_tempered_ussr", "entropy_tempered",
                     # with an opponent: the learner's rows in each seat (2026-11-26)
                     "clip_frac_us", "clip_frac_ussr", "kl_div_us", "kl_div_ussr",
                     # --adv-filter-quantile > 0: each seat's share of learner rows kept, and their mean |A| (2026-11-30)

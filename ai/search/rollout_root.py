@@ -53,6 +53,7 @@ import torch
 
 import ts_engine as ts
 from ai.models.head_registry import is_side_split
+from ai.models.ladder_net import play_obs
 from ai.search.belief import BeliefTracker
 from ai.search.gumbel_root import sigma_completed
 from ai.search.pimcts import acting_player
@@ -288,7 +289,10 @@ class RolloutRoot:
         lgs, vs = [], []
         for lo in range(0, obs.shape[0], _ROWS):
             with torch.no_grad():
-                lg, v, _ = net(torch.from_numpy(obs[lo:lo + _ROWS]).to(self.device),
+                # P64: a network whose value heads read a temperature pair is read at its recorded play pair -- the
+                # run's sharp pair -- given explicitly here (the graphed path above reads the same pair as the
+                # network's default for rows given without it).
+                lg, v, _ = net(play_obs(net, torch.from_numpy(obs[lo:lo + _ROWS]).to(self.device)),
                                torch.from_numpy(masks[lo:lo + _ROWS]).to(self.device))
             lgs.append(lg.float().cpu().numpy())
             vs.append(v.float().reshape(-1).cpu().numpy())

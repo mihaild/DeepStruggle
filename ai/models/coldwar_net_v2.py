@@ -46,6 +46,16 @@ def mask_logits(logits: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor
     return logits.masked_fill(~pad_mask(mask, logits.shape[-1]), -1e9)
 
 
+def _head_from(head: nn.Module, h: torch.Tensor, extra: torch.Tensor, upto: int) -> torch.Tensor:
+    """A Linear-first value head's layers [0, upto) on `h`, with `extra` added to its first layer's output (P64's
+    temperature inputs: an exact 0 there leaves every bit of the output as the head alone gives it)."""
+    assert isinstance(head, nn.Sequential)
+    x = head[0](h) + extra
+    for i in range(1, upto):
+        x = head[i](x)
+    return x
+
+
 def pad_mask(mask: torch.Tensor, width: int) -> torch.Tensor:
     """`mask` as booleans, padded with False to `width` when narrower (audit M-7: a macro model's 304 slots given a
     base 220-slot mask, as the human injector and the agreement probe do -- the slots the mask does not cover are not
@@ -496,17 +506,28 @@ class ColdWarNetV2(nn.Module):
         rows given. One copy here; LadderNet's --ladder-side-heads runs each side's rows through its own copy."""
         return one(0, h, tokens, mask)
 
-    def _value_scalars(self, h: torch.Tensor, s: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+    def _value_in(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """(the observation, the value heads' extra inputs or None). None here: a ColdWarNetV2 has none. LadderNet's
+        temperature inputs (P64) override it."""
+        return obs, None
+
+    def _value_scalars(self, h: torch.Tensor, s: int = 0, vin: torch.Tensor | None = None
+                       ) -> tuple[torch.Tensor, torch.Tensor]:
         """(v_win, v_vp), from whichever value head this instance has (of side copy `s`).
 
         Keeping the derivation here means every caller -- forward, forward_with_risk, the
         tournament code, the probes -- sees the same two tensors it always did, whichever head
-        produced them.
+        produced them. `vin`: the value heads' extra inputs (LadderNet's temperature inputs, P64), None for a network
+        without them -- the heads exactly as they were.
         """
         win_head = self._hd("val_win_head", s)
         if not self.categorical_value:
             vp_head = self._hd("val_vp_head", s)
             assert win_head is not None and vp_head is not None
+            if vin is not None:
+                assert isinstance(vp_head, nn.Sequential)
+                return self._win_out(win_head, h, self._vin_term("win", vin)), \
+                    _head_from(vp_head, h, self._vin_term("vp", vin), len(vp_head))
             return self._win_out(win_head, h), vp_head(h)
         dist_head = self._hd("value_dist_head", s)
         assert dist_head is not None and win_head is not None
@@ -523,11 +544,22 @@ class ColdWarNetV2(nn.Module):
         # distribution -- see the note where the heads are built.
         return self._win_out(win_head, h), v_vp
 
-    def _win_out(self, win_head: nn.Module, h: torch.Tensor) -> torch.Tensor:
-        """The win head's output: tanh(x), or x itself (the layers before its final Tanh) under `win_logit_out`."""
+    def _vin_term(self, head: str, vin: torch.Tensor) -> torch.Tensor:
+        """The extra inputs' contribution to value head `head`'s first layer. Only a network with extra value inputs
+        (LadderNet's temperature inputs, P64) has one."""
+        raise ValueError(f"{type(self).__name__} has no extra value inputs")
+
+    def _win_out(self, win_head: nn.Module, h: torch.Tensor, extra: torch.Tensor | None = None) -> torch.Tensor:
+        """The win head's output: tanh(x), or x itself (the layers before its final Tanh) under `win_logit_out`.
+        `extra`: added to the head's first layer's output (P64's temperature inputs); None is the head as it was."""
         if not self.win_logit_out:
-            return win_head(h)
+            if extra is None:
+                return win_head(h)
+            assert isinstance(win_head, nn.Sequential)
+            return _head_from(win_head, h, extra, len(win_head))
         assert isinstance(win_head, nn.Sequential) and isinstance(win_head[-1], nn.Tanh)
+        if extra is not None:
+            return _head_from(win_head, h, extra, len(win_head) - 1)
         x = h
         for i in range(len(win_head) - 1):
             x = win_head[i](x)
@@ -537,10 +569,11 @@ class ColdWarNetV2(nn.Module):
         """forward()'s v_win alone: the trunk and the value heads, without the policy heads, whose output a
         value-only caller would throw away (the afterstate and pre-deal critics' rows in the update). The same
         tensor as forward(obs)[1]."""
+        obs, vin = self._value_in(obs)
         h, _attn, tokens = self._encode(obs)
         ctx, h, tokens = self._heads_in(h, tokens)
         with ctx:
-            return self._per_side(obs, lambda s, h_, _t, _m: self._value_scalars(h_, s)[0], h)
+            return self._per_side(obs, lambda s, h_, _t, _m: self._value_scalars(h_, s, vin)[0], h)
 
     def forward_with_value_logits(
         self, obs: torch.Tensor, mask: torch.Tensor | None = None
@@ -550,13 +583,14 @@ class ColdWarNetV2(nn.Module):
         The cross-entropy loss needs the logits, and re-running the trunk to get them would
         double the cost of every update. `None` on a scalar-headed model.
         """
+        obs, vin = self._value_in(obs)
         h, _attn, tokens = self._encode(obs)
         ctx, h, tokens = self._heads_in(h, tokens)
 
         def one(s: int, h: torch.Tensor, tokens: tuple[torch.Tensor, ...] | None, mask: torch.Tensor | None
                 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
             raw_logits = self._cap_logits(pad_to_mask(self._policy_logits(h, tokens, s), mask), mask)
-            v_win, v_vp = self._value_scalars(h, s)
+            v_win, v_vp = self._value_scalars(h, s, vin)
             value_logits = None
             if self.categorical_value:
                 dist_head = self._hd("value_dist_head", s)
@@ -752,13 +786,14 @@ class ColdWarNetV2(nn.Module):
             v_win: (B, 1) float tensor in [-1, 1].
             v_vp: (B, 1) float tensor in [-20, 20].
         """
+        obs, vin = self._value_in(obs)
         h, _attn, tokens = self._encode(obs)
         ctx, h, tokens = self._heads_in(h, tokens)
 
         def one(s: int, h: torch.Tensor, tokens: tuple[torch.Tensor, ...] | None, mask: torch.Tensor | None
                 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
             raw_logits = self._cap_logits(pad_to_mask(self._policy_logits(h, tokens, s), mask), mask)
-            v_win, v_vp = self._value_scalars(h, s)
+            v_win, v_vp = self._value_scalars(h, s, vin)
             return mask_logits(raw_logits, mask), v_win, v_vp
 
         with ctx:
@@ -772,13 +807,14 @@ class ColdWarNetV2(nn.Module):
         Kept separate from forward() so the existing three-value contract, which every
         other caller depends on, is untouched.
         """
+        obs, vin = self._value_in(obs)
         h, _attn, tokens = self._encode(obs)
         ctx, h, tokens = self._heads_in(h, tokens)
 
         def one(s: int, h: torch.Tensor, tokens: tuple[torch.Tensor, ...] | None, mask: torch.Tensor | None
                 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
             raw_logits = self._cap_logits(pad_to_mask(self._policy_logits(h, tokens, s), mask), mask)
-            v_win, v_vp = self._value_scalars(h, s)
+            v_win, v_vp = self._value_scalars(h, s, vin)
             return mask_logits(raw_logits, mask), v_win, v_vp, self._hd("defcon_risk_head", s)(h)
 
         with ctx:

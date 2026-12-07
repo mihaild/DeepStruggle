@@ -31,6 +31,7 @@ from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, poli
 from ai.training.generic_trainer import _resolve_run_dir
 from ai.training.online_distill import DistillConfig, run_online_distillation
 from ai.training.value_fit import _git
+from ai.training.temperature_pairs import parse_temperature_pairs
 from ai.rewards.region_reward import parse_regions
 
 
@@ -733,6 +734,21 @@ def build_parser() -> argparse.ArgumentParser:
                              "statistics the chunked update does not carry (search, teacher, the auxiliary heads, "
                              "--defcon-coef, --logit-gap-coef, the critic prior, WoLF, --adv-norm-floor, the per-rollout "
                              "entropy controllers, --play-mode-floor, --value-*-only, --inject-every). A recipe flag.")
+    parser.add_argument("--temperature-pairs", nargs="+", default=None, metavar="US,USSR:SHARE",
+                        help="P64 (owner, 2026-12-07): games at pairs of temperatures. Each game draws a (US, USSR) "
+                             "pair of sampling temperatures when it starts, by share, from the run's sampling stream, "
+                             "and keeps it to the end, e.g. '1.0,1.0:0.4 1.0,0.3:0.15 0.3,1.0:0.15 0.3,0.3:0.3'. Each "
+                             "seat samples from its masked logits / its temperature; the row stores the temperature "
+                             "and the log-probability at it, and the update takes each row at its own temperature (the "
+                             "PPO surrogate, the --target-kl stop and the KL to pi_ref, pi_ref tempered alike; the "
+                             "zero-avoiding term, the entropy bonus and the logit terms stay at temperature 1). The "
+                             "critic is told the pair: the win and VP heads gain two inputs, (1 - own temperature, 1 - "
+                             "the opponent's), on the decision, pre-deal and afterstate rows, through weights that start "
+                             "at zero (grown onto a resumed state that lacks them: the same logits and values at (1, 1)). "
+                             "At play the policy is greedy as before and the value heads read the sharp pair -- each "
+                             "seat's lowest temperature, which must be one of the pairs. A temperature of 0 is refused "
+                             "(no policy gradient); the shares must sum to 1. '1.0,1.0:1' is today's training bit for "
+                             "bit. Unset (default): no pairs. A recipe flag (R code); the head inputs follow from it.")
     parser.add_argument("--batch-size", type=int, default=4096, help="Mini-batch size for SGD updates")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate")
     parser.add_argument("--weight-decay", type=float, default=1e-4,
@@ -1690,6 +1706,13 @@ def main():
         os.environ.setdefault("CUBLASLT_WORKSPACE_SIZE", "0")
         print(f"[cuda graphs] token path: cuBLASLt workspace {os.environ['CUBLASLT_WORKSPACE_SIZE']} (graph-eviction safety)")
 
+    if args.temperature_pairs is not None:
+        try:
+            parse_temperature_pairs(args.temperature_pairs)
+        except ValueError as e:
+            parser.error(str(e))
+        if args.mode not in ("train", "curriculum"):
+            parser.error("--temperature-pairs is the NashPG collection's and update's: --mode train / curriculum only")
     if args.rollouts_per_update != 1 and args.mode not in ("train", "curriculum"):
         parser.error(f"--rollouts-per-update {args.rollouts_per_update} is the NashPG collection's and update's "
                      f"(--mode train / curriculum)")
@@ -1968,6 +1991,7 @@ def main():
             win_value_loss=args.win_value_loss,
             adv_filter_scope=args.adv_filter_scope,
             rollouts_per_update=args.rollouts_per_update,
+            temperature_pairs=args.temperature_pairs,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),

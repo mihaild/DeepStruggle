@@ -28,7 +28,8 @@ import ts_engine as ts
 
 from ai.models.coldwar_net_v2 import VP_LIMIT, ColdWarNetV2, set_on_every_copy
 from ai.models.head_registry import is_side_split
-from ai.models.ladder_net import LadderNet
+from ai.models.ladder_net import (LadderNet, has_value_temp_inputs, set_value_temp_play, temperature_value_inputs,
+                                  value_input_width, with_value_inputs)
 from ai.models.hyperspherical import register_sphere_projection
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
@@ -50,6 +51,7 @@ from bindings.ts_env import TsVectorizedEnv, model_obs_features
 from bindings.action_encoder import ActionEncoder
 from .rollout_buffer import RolloutBuffer, setup_phase_slot
 from .rollout_store import ChunkLoader, Fields, RolloutStore
+from .temperature_pairs import TemperaturePairs, episode_pair_stats
 
 from bindings.action_encoder import ActionEncoder as _AE
 
@@ -696,6 +698,7 @@ class BaseNashPGTrainer:
         block_lambda: str = "off",
         phase_lock_path: Optional[str] = None,
         rollouts_per_update: int = 1,  # P61: K consecutive rollouts before each update (1: one, as always)
+        temperature_pairs: Optional[TemperaturePairs] = None,  # P64: per-game (US, USSR) temperatures; None: none
         device: torch.device | str = "cuda",
     ):
         #: Two arms on one machine take turns: the rollout under `<path>.rollout`, the update under
@@ -705,6 +708,15 @@ class BaseNashPGTrainer:
         self.phase_lock_path = phase_lock_path
         self.device = torch.device(device if (torch.cuda.is_available() and device == "cuda") else ("cuda" if torch.cuda.is_available() and str(device).startswith("cuda") else "cpu"))
         self.active_net = active_net.to(self.device)
+        #: P64 (--temperature-pairs): each game's (US, USSR) sampling temperatures, drawn from these when it starts;
+        #: the network's value heads read the pair (`ai/training/temperature_pairs.py`). None: every move sampled at
+        #: the policy, as always.
+        self.temp_pairs: Optional[TemperaturePairs] = temperature_pairs
+        if (temperature_pairs is not None) != has_value_temp_inputs(self.active_net):
+            raise ValueError("--temperature-pairs and a network whose value heads read the pair go together: "
+                             + ("the network has no temperature inputs (build it with value_temp_inputs)"
+                                if temperature_pairs is not None else
+                                "this network's value heads read a temperature pair; give --temperature-pairs"))
         # P23 / E4.1: the learner decides in the merged-influence view. Pool opponents decide in
         # their own (OpponentPool.merged), so each env's two sides are set per iteration; see
         # `_apply_views`. The searcher builds E4 masks for its targets, so the two are not
@@ -1515,7 +1527,8 @@ class BaseNashPGTrainer:
         #: _graphed_forward for why never concurrently. CUDA only; --no-cuda-graphs is eager.
         self._graphs: Optional[GraphCache] = None
         if cuda_graphs and self.device.type == "cuda":
-            self._graphs = GraphCache(self.num_envs, self.buffer.obs_dim,
+            # P64: the learner's rollout forward carries its rows' temperature inputs after the observation.
+            self._graphs = GraphCache(self.num_envs, self.buffer.obs_dim + value_input_width(self.active_net),
                                       ActionEncoder.FLAT_ACTION_SIZE, self.device)
             # GAE's backward recursion too: ~5,000 elementwise launches per rollout, same kernels.
             self.buffer.graph_gae = True
@@ -1575,6 +1588,93 @@ class BaseNashPGTrainer:
         if self.rollouts_per_update > 1:
             self._check_rollouts_per_update(adv_norm_floor=float(adv_norm_floor))
             self.buffer.defer_normalise = True
+
+        #: P64: each env's current game's pair (index into temp_pairs), drawn at the first rollout and when its game
+        #: ends; per buffer row, the decider's temperature, its value inputs (1 - own, 1 - opponent's) and the pair.
+        self._env_pair = np.zeros(self.num_envs, dtype=np.int64)
+        self._pairs_started = False
+        self._pairs_checked = False
+        self._pair_table: Optional[torch.Tensor] = None
+        self._row_temp: Optional[torch.Tensor] = None
+        self._row_vin: Optional[torch.Tensor] = None
+        self._row_pair: Optional[torch.Tensor] = None
+        if self.temp_pairs is not None:
+            self._pair_table = self.temp_pairs.table().to(self.device)
+            self.set_play_pair()
+            print(f"[temperature pairs] {' '.join(self.temp_pairs.canonical())} (US,USSR:share); each game draws its "
+                  f"pair at its start; the value heads read (1 - own, 1 - opponent's) temperature, and at play the "
+                  f"sharp pair {self.temp_pairs.sharp}", flush=True)
+
+    # ------------------------------------------------------------------ P64: games at pairs of temperatures
+
+    def set_play_pair(self) -> None:
+        """Record the run's sharp pair as the pair the network (and pi_ref) read a row given without inputs at --
+        what every reader outside the training rows (evaluations, search, the web page) gets."""
+        assert self.temp_pairs is not None
+        t_us, t_ussr = self.temp_pairs.sharp
+        for net in (self.active_net, self.reference_net):
+            set_value_temp_play(net, t_us, t_ussr)
+
+    def _check_temperature_pairs(self) -> None:
+        """--temperature-pairs: refuse every option that samples, stores or reads a row in a way the pairs do not carry
+        (a move not drawn at its seat's temperature, a log-probability stored at another, a value read without the
+        row's inputs, an opponent whose network is not the learner's)."""
+        refused = [name for name, on in (
+            ("an opponent pool / league (--opponent-frac > 0)", self.opponent_pool is not None),
+            ("a searched opponent", self.searched_opp is not None),
+            ("the restart pool", self.restart_pool is not None),
+            ("--rollouts-per-update > 1", self.rollouts_per_update > 1),
+            ("--rollout-temps other than 1", bool((self.env_temps != 1.0).any())),
+            ("--play-mode-temp", self.play_mode_temp != 1.0),
+            ("--play-mode-floor", self.play_mode_floor > 0.0),
+            ("--setup-explore-frac", self.setup_explore_frac > 0.0),
+            ("--setup-script-frac", self.setup_script_frac > 0.0),
+            ("--setup-random-frac", self.setup_random_frac > 0.0),
+            ("--seed-scenarios", self.seeder is not None),
+            ("--forced-openings-frac", self.opening_seeder is not None),
+            ("--force-applicable-events", self.event_forcer is not None),
+            ("--active-search-spec", self.active_search is not None),
+            ("search targets / values (--search-ce-coef, --search-value-beta)", self._searcher is not None),
+            ("--searched-games-workers", self.searched_games_workers > 0),
+            ("--teacher-coef", self.teacher_net is not None),
+            ("--mode-cf-coef", self.mode_cf is not None),
+            ("--turn-credit-coef", self.turn_credit is not None),
+            ("--setup-mc-credit", self.setup_mc_credit),
+            ("the critic prior", self.critic_prior),
+            ("--same-perspective-bootstrap", self.same_perspective_bootstrap),
+            ("--update-bf16", self.update_bf16),
+        ) if on]
+        if refused:
+            raise ValueError("--temperature-pairs (P64) is not defined with " + "; ".join(refused))
+        self._pairs_checked = True
+
+    def _draw_pairs(self, envs: np.ndarray) -> None:
+        """Each of `envs` starts a game: its pair drawn from the run's sampling stream."""
+        assert self.temp_pairs is not None
+        if envs.size:
+            self._env_pair[envs] = self.temp_pairs.draw(int(envs.size))
+
+    def _pair_temps(self, envs: np.ndarray, sides: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """(own, opponent's) temperature of side `sides` (+1 US, -1 USSR) in each env's current game, on the host."""
+        assert self.temp_pairs is not None
+        k = self._env_pair[np.asarray(envs, dtype=np.int64)]
+        t_us = np.asarray(self.temp_pairs.us, dtype=np.float32)[k]
+        t_ussr = np.asarray(self.temp_pairs.ussr, dtype=np.float32)[k]
+        us = np.asarray(sides) == 1
+        return np.where(us, t_us, t_ussr), np.where(us, t_ussr, t_us)
+
+    def _pair_inputs(self, envs: np.ndarray, sides: np.ndarray, device: Any) -> torch.Tensor:
+        """(n, 2): the value inputs of side `sides` in each env's current game."""
+        own, opp = self._pair_temps(envs, sides)
+        return temperature_value_inputs(torch.from_numpy(own), torch.from_numpy(opp)).to(device)
+
+    def _pair_rows(self, rows: AfterstateRows) -> None:
+        """An afterstate step's rows and their roll outcomes, each with its side's value inputs after the observation."""
+        rows.obs = with_value_inputs(rows.obs, self._pair_inputs(rows.envs, rows.sides, rows.obs.device))
+        if rows.face_obs is not None and rows.face_row is not None:
+            fr = np.asarray(rows.face_row, dtype=np.int64)
+            rows.face_obs = with_value_inputs(rows.face_obs, self._pair_inputs(rows.envs[fr], rows.sides[fr],
+                                                                               rows.face_obs.device))
 
     def _check_rollouts_per_update(self, adv_norm_floor: float = 0.0) -> None:
         """--rollouts-per-update K > 1: refuse every option whose rows or loss terms the K-rollout store and the
@@ -2501,6 +2601,8 @@ class BaseNashPGTrainer:
 
     def collect_rollouts(self) -> Dict[str, Any]:
         """Collects on-policy rollouts across all parallel environments."""
+        if self.temp_pairs is not None and not self._pairs_checked:
+            self._check_temperature_pairs()
         if self.opponent_pool is not None:
             self._check_opponent_view(self.opponent_pool)
         t0 = time.time()
@@ -2529,6 +2631,26 @@ class BaseNashPGTrainer:
         self.buffer.reset()
         if self._opp_targets is not None:
             self._opp_targets.reset()
+        # P64: each env's game's pair (a device copy, refreshed when a game ends), the rows' records, and the sums the
+        # per-pair metrics are read from: games finished (pair, episode); per pair the learner rows' entropy at 1 and
+        # at the row's temperature, and their count; per seat the entropy at the row's temperature.
+        _pair_eps: List[Tuple[int, Dict[str, Any]]] = []
+        _env_pair_t: Optional[torch.Tensor] = None
+        _pair_ent: Optional[torch.Tensor] = None
+        seat_ent_t_sum = {1: torch.zeros((), device=self.device), -1: torch.zeros((), device=self.device)}
+        if self.temp_pairs is not None:
+            if not self._pairs_started:
+                # The first rollout's games (a resumed run's too: the games restart, and the sampling stream is
+                # restored by now).
+                self._draw_pairs(np.arange(self.num_envs))
+                self._pairs_started = True
+            _shape = (self.buffer.buffer_size, self.num_envs)
+            if self._row_temp is None or tuple(self._row_temp.shape) != _shape:
+                self._row_temp = torch.ones(_shape, dtype=torch.float32, device=self.device)
+                self._row_vin = torch.zeros((*_shape, 2), dtype=torch.float32, device=self.device)
+                self._row_pair = torch.zeros(_shape, dtype=torch.int64, device=self.device)
+            _env_pair_t = torch.from_numpy(self._env_pair).to(self.device)
+            _pair_ent = torch.zeros((3, len(self.temp_pairs)), device=self.device)
         if self.active_search is not None:
             if self.active_search.maybe_refresh(self.active_net, int(self.total_env_steps)):
                 print(f"[active search] the searched snapshot refreshed from the learner at "
@@ -2591,12 +2713,24 @@ class BaseNashPGTrainer:
             masks_t = torch.from_numpy(self._masks_np).to(self.device, copy=True)
             learner_t = torch.from_numpy(learner_np).to(self.device)
             _hold: Optional[np.ndarray] = None
+            # P64: the decider's temperature in each env's game, and its value inputs (1 - own, 1 - opponent's) after
+            # the observation, which the network's value heads read (the observation itself is unchanged).
+            _obs_in = obs_t
+            _t_row: Optional[torch.Tensor] = None
+            _vin_t: Optional[torch.Tensor] = None
+            if self.temp_pairs is not None:
+                assert self._pair_table is not None and _env_pair_t is not None
+                _pt = self._pair_table.index_select(0, _env_pair_t)
+                _is_us_t = torch.from_numpy(_dp.astype(np.int64)).to(self.device) == 1
+                _t_row = torch.where(_is_us_t, _pt[:, 0], _pt[:, 1])
+                _vin_t = temperature_value_inputs(_t_row, torch.where(_is_us_t, _pt[:, 1], _pt[:, 0]))
+                _obs_in = with_value_inputs(obs_t, _vin_t)
 
             with torch.no_grad():
                 if self._graphs is not None:
-                    logits, v_win_t, v_vp_t = self._graphed_forward(obs_t, masks_t, learner_np)
+                    logits, v_win_t, v_vp_t = self._graphed_forward(_obs_in, masks_t, learner_np)
                 elif self.opponent_pool is None or bool(learner_np.all()):
-                    logits, v_win_t, v_vp_t = self.active_net(obs_t, masks_t)
+                    logits, v_win_t, v_vp_t = self.active_net(_obs_in, masks_t)
                 else:
                     # One learner pass over the whole batch gives the learner's logits AND the
                     # values at every state (GAE must bootstrap with the learner's critic, opponent-
@@ -2639,7 +2773,11 @@ class BaseNashPGTrainer:
                     row_temps = torch.ones((self.num_envs, 1), dtype=torch.float32, device=self.device)
                 if self.play_mode_temp != 1.0:
                     row_temps = torch.where(_pm_learner.unsqueeze(1), row_temps * self.play_mode_temp, row_temps)
-                if (self.temperature_schedule and self.num_envs > 1) or self.play_mode_temp != 1.0:
+                if _t_row is not None:
+                    # P64: each seat samples at its own temperature in this game (the bands are refused off 1).
+                    row_temps = _t_row.unsqueeze(1)
+                if (self.temperature_schedule and self.num_envs > 1) or self.play_mode_temp != 1.0 \
+                        or _t_row is not None:
                     actions_t = torch.multinomial(F.softmax(logits / row_temps, dim=-1), 1).squeeze(1)
                 else:
                     actions_t = torch.multinomial(F.softmax(logits, dim=-1), 1).squeeze(1)
@@ -2669,6 +2807,9 @@ class BaseNashPGTrainer:
                     self._apply_setup_script(actions_t, masks_t, _dp)
 
                 unscaled_log_probs = F.log_softmax(logits, dim=-1)
+                # P64: the stored log-probability is the one the move was drawn at -- the policy at the seat's
+                # temperature -- so a tempered row is on-policy for the tempered policy the update reads it at.
+                _lp_drawn = unscaled_log_probs if _t_row is None else F.log_softmax(logits / row_temps, dim=-1)
                 # P31 1a: the floor, on the learner's own floor rows. Off (eps 0), nothing here
                 # draws from the RNG, so a run without the flag is bit-identical to before.
                 _eps = self._current_floor_eps()
@@ -2687,7 +2828,7 @@ class BaseNashPGTrainer:
                     self._floor_stats += torch.stack(
                         [_fr.sum(), _took.sum(), learner_t.sum()]).to(torch.float64)
                 else:
-                    log_probs_t = unscaled_log_probs.gather(1, actions_t.unsqueeze(1)).squeeze(1)
+                    log_probs_t = _lp_drawn.gather(1, actions_t.unsqueeze(1)).squeeze(1)
                 # P31 1b: the forced precursor plays, after every other override. They are the
                 # environment's: learner = 0 from here on (no policy gradient, not in the learner's
                 # statistics), and the stored log-prob is the policy's own for the forced action.
@@ -2770,6 +2911,18 @@ class BaseNashPGTrainer:
                 _setup_sel = learner_t & (obs_t[:, _setup_slot] < (0.5 / 6.0))
                 setup_entropy_sum += (_ent * _setup_sel).sum()
                 setup_entropy_n += _setup_sel.sum()
+                if _t_row is not None:
+                    assert _pair_ent is not None and _env_pair_t is not None and _vin_t is not None
+                    assert self._row_temp is not None and self._row_vin is not None and self._row_pair is not None
+                    # The entropy the moves were drawn at, beside the temperature-1 entropy above.
+                    _ent_t = -(_lp_drawn.exp() * _lp_drawn).sum(dim=-1)
+                    _lf = learner_t.float()
+                    for _code in (1, -1):
+                        seat_ent_t_sum[_code] += (_ent_t * (learner_t & (_dp_t == _code))).sum()
+                    _pair_ent.index_add_(1, _env_pair_t, torch.stack([_ent * _lf, _ent_t * _lf, _lf]))
+                    self._row_temp[self.buffer.step] = _t_row
+                    self._row_vin[self.buffer.step] = _vin_t
+                    self._row_pair[self.buffer.step] = _env_pair_t
 
             actions_np = actions_t.cpu().numpy()
             if self.mode_cf is not None and self.total_env_steps >= self.mode_cf_from:
@@ -2864,19 +3017,33 @@ class BaseNashPGTrainer:
                             np.asarray(_asr.sides, dtype=np.int64))
                         self._as_prior_stats[0] += int(len(_asr.envs))
                         self._as_prior_stats[1] += int(np.count_nonzero(_asr.prior_beta))
+                    if self.temp_pairs is not None:
+                        self._pair_rows(_asr)
                     self._as_rows.append(_asr)
             if self._predeal_on:
                 _pf, _pus, _pussr = self.env.runner.get_predeal()
                 _pe = np.flatnonzero(np.asarray(_pf))
                 if _pe.size:
                     _w = self.buffer.obs_dim
-                    self._predeal_rows.append(PredealRows(
-                        self.buffer.step, _pe,
-                        torch.from_numpy(np.array(np.asarray(_pus)[_pe, :_w])).to(self.device),
-                        torch.from_numpy(np.array(np.asarray(_pussr)[_pe, :_w])).to(self.device)))
+                    _pd_us = torch.from_numpy(np.array(np.asarray(_pus)[_pe, :_w])).to(self.device)
+                    _pd_ussr = torch.from_numpy(np.array(np.asarray(_pussr)[_pe, :_w])).to(self.device)
+                    if self.temp_pairs is not None:
+                        # P64: each side's view of the park with its value inputs in that env's game.
+                        _pd_us = with_value_inputs(_pd_us, self._pair_inputs(_pe, np.ones(_pe.size), self.device))
+                        _pd_ussr = with_value_inputs(_pd_ussr, self._pair_inputs(_pe, -np.ones(_pe.size), self.device))
+                    self._predeal_rows.append(PredealRows(self.buffer.step, _pe, _pd_us, _pd_ussr))
 
             if self.learner_rule is not None:
                 self.learner_rule.reset(np.flatnonzero(self._dones_np > 0.5))
+            if self.temp_pairs is not None:
+                # P64: a finished game is filed under its pair (after this step's afterstate and pre-deal rows took
+                # theirs), and the env's next game draws its own.
+                for _e in self._info.get("completed_episodes", []):
+                    _pair_eps.append((int(self._env_pair[int(_e["env_idx"])]), _e))
+                _ended_np = np.flatnonzero(self._dones_np > 0.5)
+                if _ended_np.size:
+                    self._draw_pairs(_ended_np)
+                    _env_pair_t = torch.from_numpy(self._env_pair).to(self.device)
             if self.setup_explore_frac > 0.0:
                 self._ep_decisions += 1
                 self._ep_decisions[self._dones_np > 0.5] = 0
@@ -3045,8 +3212,13 @@ class BaseNashPGTrainer:
         # Evaluate last state for GAE bootstrapping
         last_obs_t = torch.from_numpy(self._obs_np).float().to(self.device)
         last_masks_t = torch.from_numpy(self._masks_np).to(self.device)
+        _last_in = last_obs_t
+        if self.temp_pairs is not None:
+            # P64: the side to move at the end, with its value inputs in its env's current game.
+            _last_in = with_value_inputs(last_obs_t, self._pair_inputs(
+                np.arange(self.num_envs), np.asarray(self.env.runner.get_decision_players()), self.device))
         with torch.no_grad():
-            _, last_v_win, last_v_vp = self.active_net(last_obs_t, last_masks_t)
+            _, last_v_win, last_v_vp = self.active_net(_last_in, last_masks_t)
 
         _last_info = self.env._get_batch_info()
         last_players = torch.from_numpy(_last_info["decision_players"]).to(self.device)
@@ -3160,6 +3332,20 @@ class BaseNashPGTrainer:
             _n = float(seat_entropy_n[_code].item())
             if _n > 0:
                 metrics[f"entropy_{_tag}"] = float(seat_entropy_sum[_code].item()) / _n
+                if self.temp_pairs is not None:
+                    # P64: the entropy of the distribution the seat's moves were drawn from (its game's temperature).
+                    metrics[f"entropy_tempered_{_tag}"] = float(seat_ent_t_sum[_code].item()) / _n
+        if self.temp_pairs is not None and _pair_ent is not None:
+            # P64, per pair: the games finished (each seat's win rate, the endings) and the learner rows' entropy at 1
+            # and at the row's temperature (tpair/<us>-<ussr>/...).
+            metrics.update(episode_pair_stats(self.temp_pairs, _pair_eps))
+            _pe_h = _pair_ent.cpu().tolist()
+            for _k in range(len(self.temp_pairs)):
+                if _pe_h[2][_k] > 0:
+                    _pre = f"tpair/{self.temp_pairs.label(_k)}/"
+                    metrics[_pre + "entropy"] = _pe_h[0][_k] / _pe_h[2][_k]
+                    metrics[_pre + "entropy_tempered"] = _pe_h[1][_k] / _pe_h[2][_k]
+                    metrics[_pre + "rows"] = _pe_h[2][_k]
         if self.entropy_ceiling > 0.0:
             self._update_entropy_ceiling(metrics)
             metrics["ent_coef_us"] = self.ent_coef_seat[1]
@@ -4367,8 +4553,16 @@ class NashPGTrainer(BaseNashPGTrainer):
                 return full
 
             with torch.no_grad(), self._amp():
-                ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(
-                    _ref_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1), (self.buffer.action_dim,))
+                if self.temp_pairs is None:
+                    ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(
+                        _ref_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1), (self.buffer.action_dim,))
+                else:
+                    # P64: pi_ref at each row's temperature, as the policy is read there.
+                    assert self._row_temp is not None
+                    _all_temp = self._row_temp.view(_n_all, 1)
+                    ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(
+                        _ref_fwd(_all_obs[sel], _all_masks[sel])[0].float() / _all_temp[sel], dim=-1),
+                        (self.buffer.action_dim,))
 
             # Audit M-7: under --update-bf16 the new log-probs come from a bf16 forward, so the old ones are taken from the
             # same forward of the same (not yet updated) network, once, rather than from the fp32 rollout: otherwise the
@@ -4426,6 +4620,12 @@ class NashPGTrainer(BaseNashPGTrainer):
         _n_mb = max(1, -(-_n_all // (self.batch_size * self.rollouts_per_update)))
         _idx_dev = self.device if _store is None else torch.device("cpu")
         _seat_state = {"act": seat_act, "kl_sum": seat_kl_sum, "kl_cnt": seat_kl_cnt, "stopped": seat_stopped}
+        # P64, per pair over the update's learner rows: the approximate KL from the rollout policy (at the row's
+        # temperature), the KL to pi_ref, the win value's squared error, the entropy at 1 and at the row's temperature,
+        # and the rows; and the entropy at the row's temperature over every minibatch.
+        pair_upd = (torch.zeros((6, len(self.temp_pairs)), dtype=torch.float64, device=self.device)
+                    if self.temp_pairs is not None else None)
+        entropy_tempered_t = _z()
         _filt = {"frac": filt_frac_t, "n": filt_n_t, "abs": filt_abs_t, "abs_n": filt_abs_n_t}
 
         def _steps(_pd_chunks: List[torch.Tensor], _as_chunks: List[torch.Tensor]
@@ -4453,6 +4653,16 @@ class NashPGTrainer(BaseNashPGTrainer):
                 (b_obs, b_mask, b_act, b_old_lp, b_adv, b_ret_win, b_ret_vp,
                  b_defcon_risk, b_learner, b_search_pi, b_has_search,
                  b_players, b_idx) = _chunk.batch
+                # P64: each row's temperature (its log-probabilities are read at it) and its value inputs after the
+                # observation (the value heads read them; every other reader of b_obs takes the observation alone).
+                b_temp: Optional[torch.Tensor] = None
+                b_pair: Optional[torch.Tensor] = None
+                b_obs_in = b_obs
+                if self.temp_pairs is not None:
+                    assert self._row_temp is not None and self._row_vin is not None and self._row_pair is not None
+                    b_temp = self._row_temp.view(-1).index_select(0, b_idx)
+                    b_pair = self._row_pair.view(-1).index_select(0, b_idx)
+                    b_obs_in = with_value_inputs(b_obs, self._row_vin.view(-1, 2).index_select(0, b_idx))
                 if _ci == 0:
                     self.optimizer.zero_grad()
                 if old_lp_amp_all is not None and _den is None:
@@ -4463,7 +4673,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                 with self._amp():
                     if use_risk:
                         forward_with_risk = self._update_method(self.active_net, "forward_with_risk")
-                        cur_logits, cur_v_win, cur_v_vp, cur_risk = forward_with_risk(b_obs, b_mask)
+                        cur_logits, cur_v_win, cur_v_vp, cur_risk = forward_with_risk(b_obs_in, b_mask)
                         cur_risk = cur_risk.squeeze(-1)
                     elif getattr(self.active_net, "categorical_value", False):
                         # One backbone pass for the policy, both scalars and the value logits the
@@ -4472,10 +4682,10 @@ class NashPGTrainer(BaseNashPGTrainer):
                         forward_with_value_logits = self._update_method(
                             self.active_net, "forward_with_value_logits")
                         cur_logits, cur_v_win, cur_v_vp, cur_value_logits = (
-                            forward_with_value_logits(b_obs, b_mask))
+                            forward_with_value_logits(b_obs_in, b_mask))
                         cur_risk = None
                     else:
-                        cur_logits, cur_v_win, cur_v_vp = _act_fwd(b_obs, b_mask)
+                        cur_logits, cur_v_win, cur_v_vp = _act_fwd(b_obs_in, b_mask)
                         cur_risk = None
                 if self.update_bf16:
                     cur_logits, cur_v_win, cur_v_vp = cur_logits.float(), cur_v_win.float(), cur_v_vp.float()
@@ -4506,8 +4716,22 @@ class NashPGTrainer(BaseNashPGTrainer):
                 # support check that forced a CPU-GPU sync on every minibatch -- ~17% of the update
                 # (research/log/training_throughput_cpu.md). The distribution itself is unchanged.
                 cur_dist = torch.distributions.Categorical(logits=cur_logits, validate_args=False)
-                cur_lp = cur_dist.log_prob(b_act)
+                # P64: the surrogate, the KL stop and the KL to pi_ref read each row's policy at its temperature
+                # (`_kl_logits`); the entropy bonus, the logit level and the zero-avoiding term stay at temperature 1.
+                # A set whose every temperature is 1 ("1.0,1.0:1") divides by nothing: x / 1 is exact, but the extra node
+                # would reorder how autograd sums the logits' gradient, and that set is today's update bit for bit.
+                _kl_logits = cur_logits
+                cur_entropy_t: Optional[torch.Tensor] = None
+                if b_temp is not None and self.temp_pairs is not None and not self.temp_pairs.trivial:
+                    _kl_logits = cur_logits / b_temp.unsqueeze(1).to(cur_logits.dtype)
+                    _dist_t = torch.distributions.Categorical(logits=_kl_logits, validate_args=False)
+                    cur_lp = _dist_t.log_prob(b_act)
+                    cur_entropy_t = _dist_t.entropy()
+                else:
+                    cur_lp = cur_dist.log_prob(b_act)
                 cur_entropy = cur_dist.entropy()
+                if b_temp is not None and cur_entropy_t is None:
+                    cur_entropy_t = cur_entropy
                 # Masked with the policy loss below; the KL to pi_ref is deliberately
                 # left over the whole batch, for broader state coverage.
 
@@ -4608,8 +4832,8 @@ class NashPGTrainer(BaseNashPGTrainer):
 
                 ref_log_p = ref_log_p_all.index_select(0, b_idx) if _chunk.ref_log_p is None else _chunk.ref_log_p
 
-                cur_p = F.softmax(cur_logits, dim=-1)
-                cur_log_p = F.log_softmax(cur_logits, dim=-1)
+                cur_p = F.softmax(_kl_logits, dim=-1)
+                cur_log_p = F.log_softmax(_kl_logits, dim=-1)
                 kl_per = torch.sum(cur_p * (cur_log_p - ref_log_p), dim=-1)
                 kl_div = rows_mean(kl_per, _den)
 
@@ -4977,6 +5201,15 @@ class NashPGTrainer(BaseNashPGTrainer):
                         win_mse_t += rows_mean((torch.tanh(0.5 * cur_v_win) - b_ret_win) ** 2, _den).double()
                 kl_t += kl_div.detach()
                 entropy_t += rows_mean(cur_entropy, _den).detach()
+                if pair_upd is not None and b_pair is not None and cur_entropy_t is not None:
+                    with torch.no_grad():
+                        entropy_tempered_t += rows_mean(cur_entropy_t, _den).detach().double()
+                        _pf = (b_learner > 0.5).double()
+                        _pv = torch.tanh(0.5 * cur_v_win.detach()) if self.win_bce else cur_v_win.detach()
+                        pair_upd.index_add_(1, b_pair, torch.stack([
+                            _k3.double() * _pf, kl_per.detach().double() * _pf,
+                            ((_pv.double() - b_ret_win.double()) ** 2) * _pf,
+                            cur_entropy.detach().double() * _pf, cur_entropy_t.detach().double() * _pf, _pf]))
                 if _seat_diag:
                     with torch.no_grad():
                         _lrn = b_learner > 0.5
@@ -5125,6 +5358,15 @@ class NashPGTrainer(BaseNashPGTrainer):
             # --adv-filter-quantile > 0: each seat's share of its learner rows the filter kept, and their mean |A|.
             **filt_out,
         }
+        if pair_upd is not None and self.temp_pairs is not None:
+            out["entropy_tempered"] = float(entropy_tempered_t) / max(1, num_updates)
+            _pu = pair_upd.cpu().tolist()
+            for _k in range(len(self.temp_pairs)):
+                if _pu[5][_k] > 0:
+                    _pre = f"tpair/{self.temp_pairs.label(_k)}/"
+                    for _j, _name in enumerate(("approx_kl", "kl_ref", "value_loss", "update_entropy",
+                                                "update_entropy_tempered")):
+                        out[_pre + _name] = _pu[_j][_k] / _pu[5][_k]
         if _seat_diag:
             out.update(seat_out)
             # A seat the learner never played this iteration (a seat-locked run) has no per-seat KL: absent, not 0.

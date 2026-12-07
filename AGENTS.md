@@ -115,6 +115,8 @@ graph TD
 │   ├── training/               # train.py (CLI behind tools/train.py), nash_pg.py, rollout_buffer.py,
 │   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
 │   │                           # host, read back a chunk at a time by ChunkLoader),
+│   │                           # temperature_pairs.py (P64 --temperature-pairs: per-game (US, USSR)
+│   │                           # sampling temperatures; the value heads told the pair),
 │   │                           # opponent_pool.py, behavioral_cloning.py, warmup_dataset_loader.py,
 │   │                           # human_corpus_dataset.py, search_workers.py, start_pool.py,
 │   │                           # restart_pool.py (P48b: restarts from the run's own positions),
@@ -251,6 +253,16 @@ network exploited by an E8.1 learner). Under `--per-player-gae --update-learner-
 row in the set of the seat it is read for, so each network reads its own view, and those two flags guarantee no
 learner target reads the learner's critic at the opponent's rows (`OpponentPool.opponent_own_view`; NashPGTrainer
 refuses it otherwise, and `seat_env` re-reads the first step's rows after the env is re-seated).
+**Games at pairs of temperatures** (P64, `--temperature-pairs`, 2026-12-07): each game draws a (US, USSR) pair of
+sampling temperatures by share when it starts (torch's CPU stream) and keeps it; a row stores its decider's temperature
+and the log-probability at it, and the update reads each row's policy and pi_ref at that temperature (surrogate, KL
+stop, KL to pi_ref) while the zero-avoiding term, the entropy bonus and the logit terms stay at temperature 1. The
+critic is told the pair: LadderNet's `ValueTempInputs` adds (1 - own, 1 - opponent's) temperature to the win and VP
+heads' first layers through zero-initialised weights; callers give a row's inputs as two columns after the observation
+(`with_value_inputs`, stripped to a contiguous copy before the trunk), and a row without them is read at the network's
+recorded play pair (`value_temp.play`, the run's sharp pair -- each seat's lowest temperature). Not an observation bit
+and not the engine. A resume grows the inputs onto a state without them (same logits and values); "1.0,1.0:1" is
+today's training bit for bit (`tests/training/test_temperature_pairs.py`).
 **One iteration is one update.** By default it collects one rollout (`--num-envs` x `--buffer-size` steps) and
 updates on it. `--rollouts-per-update K` (P61, 2026-12-01) collects K consecutive rollouts from the same games under the
 frozen networks first -- each GAE'd exactly as a single rollout, its rows then copied to the host

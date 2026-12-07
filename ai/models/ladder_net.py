@@ -241,6 +241,86 @@ class RegionAttention(nn.Module):
         return x + self.out(torch.cat(outs, dim=1))
 
 
+#: P64: the value heads' temperature inputs, (1 - own temperature, 1 - the opponent's), given as this many columns after
+#: the observation.
+VALUE_TEMP_INPUTS = 2
+#: The state-dict prefixes of those inputs (the network's, and --ladder-side-nets' USSR network's): what a resume grows.
+VALUE_TEMP_PREFIXES: tuple[str, ...] = ("value_temp.", f"{SIDE_NET_COPY}.value_temp.")
+
+
+class ValueTempInputs(nn.Module):
+    """P64's temperature inputs to the win and VP heads: each head's first layer reads them through its own (width, 2)
+    weights, zero at the start (no random numbers drawn); `play` is the inputs at which the network reads a row given
+    without them, (1 - the US's, 1 - the USSR's) play temperature -- the run's sharp pair (`set_value_temp_play`)."""
+
+    play: torch.Tensor
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.win = nn.Parameter(torch.zeros(int(width), VALUE_TEMP_INPUTS))
+        self.vp = nn.Parameter(torch.zeros(int(width), VALUE_TEMP_INPUTS))
+        self.register_buffer("play", torch.zeros(VALUE_TEMP_INPUTS))
+
+
+def has_value_temp_inputs(net: Any) -> bool:
+    """Whether `net` is a LadderNet whose value heads read P64's temperature inputs."""
+    return isinstance(net, LadderNet) and net.value_temp is not None
+
+
+def value_input_width(net: Any) -> int:
+    """The columns a caller adds after the observation to give `net` its value inputs: 2 with P64's, else 0."""
+    return VALUE_TEMP_INPUTS if has_value_temp_inputs(net) else 0
+
+
+def with_value_inputs(obs: torch.Tensor, vin: torch.Tensor) -> torch.Tensor:
+    """`obs` (B, W) with each row's value inputs `vin` (B, 2) as two columns after it: what a network with P64's
+    temperature inputs reads them from. Not an observation: the network strips them before its trunk."""
+    return torch.cat([obs, vin.to(device=obs.device, dtype=obs.dtype)], dim=1)
+
+
+def temperature_value_inputs(t_own: torch.Tensor, t_opp: torch.Tensor) -> torch.Tensor:
+    """(B, 2): P64's value inputs (1 - own temperature, 1 - the opponent's) from each row's two temperatures."""
+    return torch.stack([1.0 - t_own, 1.0 - t_opp], dim=1).float()
+
+
+def value_temp_play(net: Any) -> tuple[float, float]:
+    """The (US, USSR) temperatures a network with P64's inputs reads a row without them at -- its play pair."""
+    if not has_value_temp_inputs(net):
+        raise ValueError("this network has no temperature inputs")
+    play = cast(LadderNet, net).value_temp.play.detach().cpu()           # type: ignore[union-attr]
+    return 1.0 - float(play[0]), 1.0 - float(play[1])
+
+
+@torch.no_grad()
+def set_value_temp_play(net: Any, t_us: float, t_ussr: float) -> None:
+    """Record (t_us, t_ussr) as the pair `net` reads a row given without inputs at, in the network and in a
+    --ladder-side-nets network's USSR copy alike."""
+    if not has_value_temp_inputs(net):
+        raise ValueError("this network has no temperature inputs")
+    for m in net.modules():
+        if isinstance(m, ValueTempInputs):
+            m.play.copy_(torch.tensor([1.0 - float(t_us), 1.0 - float(t_ussr)], dtype=m.play.dtype))
+
+
+def play_value_inputs(net: Any, obs: torch.Tensor) -> torch.Tensor:
+    """(B, 2): each row's value inputs at `net`'s recorded play pair, from its side (I_AM_US): a US row (1 - t_US,
+    1 - t_USSR), a USSR row the two swapped."""
+    vt = cast(LadderNet, net).value_temp
+    if vt is None:
+        raise ValueError("this network has no temperature inputs")
+    us = cast(LadderNet, net).is_us(obs).unsqueeze(1)
+    p = vt.play.to(obs.dtype)
+    return torch.where(us, p.unsqueeze(0), p.flip(0).unsqueeze(0))
+
+
+def play_obs(net: Any, obs: torch.Tensor) -> torch.Tensor:
+    """`obs` as a searcher or an agent gives it to `net` at play (P64): with the value inputs of the network's recorded
+    play pair -- the run's sharp pair -- appended explicitly where it reads them, else unchanged."""
+    if not has_value_temp_inputs(net) or obs.shape[-1] != cast(LadderNet, net).TOTAL_OBS_SIZE:
+        return obs
+    return with_value_inputs(obs, play_value_inputs(net, obs))
+
+
 class LadderNet(ColdWarNetV2):
     """A P21 rung. All structural axes are explicit; see the module docstring."""
 
@@ -306,6 +386,7 @@ class LadderNet(ColdWarNetV2):
                  side_nets: bool = False,
                  opp_card_aux: bool = False,
                  opp_hand_aux: bool = False,
+                 value_temp_inputs: bool = False,
                  **kwargs: Any) -> None:
         if input_mode not in INPUT_MODES:
             raise ValueError(f"input_mode must be one of {INPUT_MODES}; got {input_mode!r}")
@@ -861,6 +942,28 @@ class LadderNet(ColdWarNetV2):
         #   batch itself, outside the compiled region, and running each side's rows, padded to a bucket size, through
         #   `side_net(s)` under `fixed_side(s)` (ai/training/side_split.py): one copy per row, the same outputs and
         #   gradients. The rollout's CUDA graph keeps both copies: it is launch-bound, and a per-side pair was slower.
+        # P64 (owner, 2026-12-07; research/plans/P64_europe_and_late_war.md, "Games at pairs of temperatures"): the
+        # critic told the pair of temperatures its game is played at -- two extra inputs to the win and VP heads,
+        # (1 - own temperature, 1 - the opponent's), added to each head's first layer through weights that start at
+        # zero (no random numbers drawn), so a network trained at (1, 1) gives exactly the same values there. A head
+        # input, not an observation: the engine and the observation are unchanged. A caller gives a row's inputs as
+        # two columns after the observation (`with_value_inputs`); a row without them is read at the network's
+        # recorded play pair (`value_temp.play`, the run's sharp pair; `set_value_temp_play`). Registered last
+        # (before the side copies), so --ladder-side-nets' USSR network has its own; recovered from the weights
+        # (`value_temp.win`).
+        self.value_temp: ValueTempInputs | None = None
+        if value_temp_inputs:
+            if self.categorical_value:
+                raise ValueError("value_temp_inputs (P64) are built for the scalar win and VP heads, not the "
+                                 "categorical value")
+            if side_heads:
+                raise ValueError("value_temp_inputs (P64) are not defined with --ladder-side-heads (its heads split the "
+                                 "trunk's rows by side, not the inputs')")
+            _win = self.val_win_head
+            assert isinstance(_win, nn.Sequential)
+            _first = _win[0]
+            assert isinstance(_first, nn.Linear)
+            self.value_temp = ValueTempInputs(int(_first.out_features))
         if side_heads and side_nets:
             raise ValueError("side_heads and side_nets are alternatives: side_nets already gives each side its own heads")
         self.side_heads = bool(side_heads)
@@ -1251,6 +1354,7 @@ class LadderNet(ColdWarNetV2):
             **({"side_nets": True} if self.ussr_net is not None else {}),
             **({"opp_card_aux": True} if self.opp_card_aux else {}),
             **({"opp_hand_aux": True} if self.opp_hand_aux else {}),
+            **({"value_temp_inputs": True} if self.value_temp is not None else {}),
         )
 
 
@@ -1371,8 +1475,31 @@ class LadderNet(ColdWarNetV2):
         glob = torch.cat([obs[:, self.GLOBAL_OFFSET:at], obs[:, at + n:at + n + LAST_PLAY_GLOBAL]], dim=-1)
         return rows.reshape(b, 84 * self.row_features), card_raw, glob
 
+    # ------------------------------------------------- P64's temperature inputs
+
+    def _value_in(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """(the observation, the value heads' temperature inputs): the two columns after the observation where a caller
+        gave them (`with_value_inputs`), else each row's at the recorded play pair; None without the inputs."""
+        if self.value_temp is None:
+            return obs, None
+        n = self.TOTAL_OBS_SIZE
+        if obs.shape[-1] == n + VALUE_TEMP_INPUTS:
+            # A contiguous copy, not the strided view: the trunk then runs on exactly the memory layout it has without
+            # the inputs (a matmul over rows of another stride rounds differently on the CPU), so at inputs 0 every
+            # bit is what the network without them computes. The copy costs one pass over the batch's observations.
+            return obs[:, :n].contiguous(), obs[:, n:]
+        return obs, play_value_inputs(self, obs)
+
+    def _vin_term(self, head: str, vin: torch.Tensor) -> torch.Tensor:
+        vt = self.value_temp
+        if vt is None:
+            raise ValueError("this network has no temperature inputs")
+        return F.linear(vin, vt.win if head == "win" else vt.vp)
+
     def _encode(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None,
                                                   tuple[torch.Tensor, ...] | None]:
+        if self.value_temp is not None and obs.shape[-1] == self.TOTAL_OBS_SIZE + VALUE_TEMP_INPUTS:
+            obs = obs[:, :self.TOTAL_OBS_SIZE].contiguous()   # a training-only head's pass over rows with the inputs
         if obs.shape[-1] != self.TOTAL_OBS_SIZE:
             raise ValueError(
                 f"observation is {obs.shape[-1]} floats wide; this model reads "
@@ -1702,6 +1829,7 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         **({"side_nets": True} if any(k.startswith(SIDE_NET_COPY + ".") for k in sd) else {}),
         **({"opp_card_aux": True} if any(k.startswith("opp_card_head.") for k in sd) else {}),
         **({"opp_hand_aux": True} if any(k.startswith("opp_hand_head.") for k in sd) else {}),
+        **({"value_temp_inputs": True} if "value_temp.win" in sd else {}),
     )
 
 def create_ladder_net(device: torch.device | str, **config: Any) -> LadderNet:

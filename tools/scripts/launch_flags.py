@@ -144,6 +144,8 @@ _LADDER_NOT_FLAGS = frozenset({
     "num_attn_heads", "aux_heads", "card_aux", "opp_legal_aux", "opp_card_aux", "opp_hand_aux", "obs_features",
     "prior_gain",
     "per_entity_heads", "identity_dim", "drop_static", "categorical_value", "macro_influence",
+    # P64: the value heads' temperature inputs, built from --temperature-pairs (recorded at the top level)
+    "value_temp_inputs",
 })
 
 
@@ -197,6 +199,8 @@ _BEFORE_RECORDED = {
     "adv_filter_scope": lambda meta: "pooled",
     # P61 (2026-12-01): every run before --rollouts-per-update collected one rollout per update
     "rollouts_per_update": lambda meta: 1,
+    # P64 (2026-12-07): no temperature pairs before --temperature-pairs existed (None, filled in by _BEFORE_RECORDED_NONE)
+    "temperature_pairs": lambda meta: None,
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,
@@ -262,6 +266,10 @@ _BEFORE_RECORDED = {
 }
 
 
+#: Settings of _BEFORE_RECORDED whose value before they were recorded is None (off), filled in all the same.
+_BEFORE_RECORDED_NONE = frozenset({"temperature_pairs"})
+
+
 #: Defaults that changed at an engine epoch: {dest: (the first epoch with today's default, the default
 #: every earlier run was launched under)}. A run is compared against its own epoch's default, so an
 #: old run that took the default then is not read as departing from the default now -- and its A and
@@ -304,7 +312,7 @@ def recorded(run_dir: str, split: bool = True) -> dict:
     meta, dflt = _metadata(run_dir), _defaults()
     out = {}
     for k, known in _BEFORE_RECORDED.items():
-        if k not in meta and known(meta) is not None:
+        if k not in meta and (known(meta) is not None or k in _BEFORE_RECORDED_NONE):
             out[k] = known(meta)
     for k, v in meta.items():
         if k in _NOT_FLAGS:

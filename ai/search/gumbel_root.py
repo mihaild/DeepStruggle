@@ -52,6 +52,7 @@ import torch
 import ts_engine as ts
 from ai.search.dmcts import determinize
 from ai.search.pimcts import acting_player
+from ai.models.ladder_net import play_obs
 from bindings.action_encoder import ActionEncoder
 from bindings.settle import SettleMode, settle
 from bindings.ts_env import legal_mask, observe, seat_tree
@@ -180,7 +181,9 @@ class GumbelRoot:
         masks = np.stack([legal_mask(s, False, None) & legal_mask(c, False, None) for s, c in zip(states, seated)])
         dev = self.mcts.device
         with torch.no_grad():
-            lg, v, _ = self.mcts.model(torch.from_numpy(obs).to(dev), torch.from_numpy(masks).to(dev))
+            # P64: values at the network's recorded play pair (the run's sharp pair) where its value heads read one.
+            lg, v, _ = self.mcts.model(play_obs(self.mcts.model, torch.from_numpy(obs).to(dev)),
+                                       torch.from_numpy(masks).to(dev))
         return lg.float().cpu().numpy(), masks, v.float().reshape(-1).cpu().numpy()
 
     def choose(self, states: Sequence[ts.GameState],

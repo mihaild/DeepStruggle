@@ -215,7 +215,7 @@ def test_forced_setup_actions_are_stored_with_their_own_log_prob() -> None:
 
     src = inspect.getsource(BaseNashPGTrainer.collect_rollouts)
     force = src.index("_force_setup_exploration")
-    gather = src.index("log_probs_t = unscaled_log_probs.gather")
+    gather = src.index("log_probs_t = _lp_drawn.gather")
     assert force < gather, (
         "the setup override runs after the log-prob gather, so the buffer would record the "
         "log-prob of an action that was not taken")
