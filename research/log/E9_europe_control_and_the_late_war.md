@@ -1,14 +1,17 @@
 # Europe Control, the late war and the setup: is it one weakness? (2026-12-07)
 
-**Conclusion.** One weakness, with one link of the chain corrected. Europe Control against the models is won by
-people (52 of 57), late (49 from turn 7, half at final scoring) and from either seat. The main does not take the
-actions that lead to it: from the positions of people's own run-ups it puts 0.32 points a play into Europe where
-the person put 0.80, raw or searched alike, and from the start of the turn in which a person first reached
-Control of Europe it reaches Control in 15% of futures. It is not that Europe is unimportant in its own games -- a
-battleground lead there predicts the result as strongly as against people -- but that it collects on Europe only
-through scoring cards, never by ending the game; and for such a player the human USSR setup is worth nothing
-(50.1% with its own setup, 49.3% with the human one). So the setup is a consequence, and forcing it fixes
-nothing.
+**Conclusion.** One weakness, with two links of the chain corrected. Europe Control against the models is won
+by people (52 of 57), late (49 from turn 7, half at final scoring) and from either seat. The main does not take
+the actions that lead to it: from the positions of people's own run-ups it puts 0.32 points a play into Europe
+where the person put 0.80, raw or searched alike; from the start of the turn in which a person first reached
+Control of Europe it reaches Control in 15% of futures; and from its own positions a Europe Control exploiter
+holds Control in 27 to 46% of futures where the main's USSR does in 1 to 2%. But (first correction) Europe is not
+unimportant in its own games -- a battleground lead there predicts the result as strongly as against people --
+and (second) against its own US the lines it leaves are not better than what it plays: the exploiter scores 6.5
+to 8 points less than the main's USSR from the same positions. What the main is missing is the threat and, on
+the other side of the board, the defence: its US lets a determined USSR take Control of Europe in two fifths of
+games. For such a player the human USSR setup is worth nothing (50.1% with its own, 49.3% with the human one):
+the setup is a consequence, and forcing it fixes nothing.
 
 The question (owner): the USSR not taking Yugoslavia, weaker play in the late war, little Europe Control in
 self-play and losses to it against people may be one thing -- Europe Control is a late-war win, above all for the
@@ -121,6 +124,39 @@ Presence in 15. The main (raw, both seats) from the start of that turn, eight fu
 Its best status in those turns: Control 15%, Domination 73%, Presence 12%. The positions are selected on the
 person's success, the defender is the main's raw network (the people faced older searched players of about that
 strength), and each future has its own headline and dice.
+
+**The exploiter as the witness** (the owner recovered the Europe Control exploiters; read in place from
+`data/checkpoints.old/`). 600 greedy games of R185's 18,320-18,400M SWA against itself; from the position at the
+start of turns 4, 6 and 8 the USSR is played on by the main and by the fresh USSR exploiter of that state (P49c's
+read 5: paid only for Europe Control wins), each against the main's US on the same two futures
+(`data/reports/europe_takeover_r185.json`, untracked):
+
+| from the start of | positions | USSR = the main: score / wins by Europe Control / holds Control at some point | USSR = the exploiter |
+|:---|---:|---:|---:|
+| turn 4 | 589 | 48.5% / 0.6% / 2.2% | 40.4% / 25.2% / 45.8% |
+| turn 6 | 512 | 45.2% / 0.4% / 1.3% | 38.3% / 22.8% / 39.4% |
+| turn 8 | 421 | 42.9% / 0.4% / 1.3% | 36.4% / 13.1% / 26.6% |
+
+By the USSR's battlegrounds in Europe at the start (pooled), score / Europe Control wins: with two, the main
+43.1% / 0.1% and the exploiter 35.2% / 17.5%; with three, 51.6% / 1.2% and 45.2% / 26.2%; with four or five,
+56.9% / 0.5% and 47.1% / 34.3%.
+
+* **The lines exist from the main's own positions, in number:** a USSR that goes for it holds Control of Europe
+  at some point in 27 to 46% of futures and wins by it in 13 to 25%, from positions where the main's own USSR
+  does so in 1 to 2% and under 1%. In 53% of positions the exploiter reaches Control in at least one of two
+  futures.
+* **Against the main's own US, taking them is the worse policy:** the exploiter scores 6.5 to 8 points less than
+  the main's USSR from the same positions, and in the positions where it reached Control in one future it scores
+  54.8% in the other against the main's 64.2%. Choosing between the two USSRs position by position (chosen on one
+  future, scored on the other) gives 45.2% ± 0.9 against the main's 45.8%: this witness finds no set of positions
+  where going for Europe Control beats what the main does.
+* **So what the main lacks against itself is not a missed win but a missing threat, and what it lacks against
+  people is the defence:** its US lets a determined USSR take Control of Europe in two fifths of games from turn
+  4, which costs little against an opponent that gives up everything else for it and a great deal against one
+  that does not have to.
+
+The exploiter is a narrow player (one seat, 400M, no reward for any other win), so its score understates what a
+player that takes Europe Control only where it is cheap would get; no such player has been made.
 
 **3. The human USSR setup, forced** (`tools/tournament.py --seat ussr`, greedy, 2,000 deals, the same deals;
 R185's USSR against R185's US):
