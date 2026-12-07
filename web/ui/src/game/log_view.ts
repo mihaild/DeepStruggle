@@ -23,7 +23,7 @@ import { effectNameMessage } from "../cards_view";
 import { WasmEngine } from "../engine/wasm_engine";
 import { defconLine, describeAction, describeDeltas, describeEventTracks, describeRoll, influenceLine,
          milOpsLine, spaceLine, vpLine, vpOf } from "./describe";
-import { namesByValue } from "../engine/layout";
+import { isConfirmDone, namesByValue } from "../engine/layout";
 import { Message, MessageArg, message, messageIfKnown, renderEnglish } from "../i18n";
 import { CardArg, LogLine, cardArg, isCardArg, isCountryArg, lineEnglish, logLine, numParam, param, sideArg,
          strParam, verbatim } from "./log";
@@ -88,7 +88,7 @@ function classify(engine: WasmEngine, before: GameState | undefined,
   if (d === DT.SELECT_CARD && resolving === 0 && phase === "ACTION_ROUND") {
     return { kind: "play", title: message("log:entry.plays", { side: sideArg(p), card: name(card), id: card }), cards: [card] };
   }
-  const confirm = (action.flags & 0x80) !== 0 || card === 255;
+  const confirm = isConfirmDone(action);
   if ((d === DT.SELECT_PLAY_MODE || d === DT.SELECT_OP_MODE) && resolving === 0 && !confirm) {
     if (d === DT.SELECT_OP_MODE) {
       return { kind: "mode", mode: message("log:mode.ops", { ops: opsWords(namesByValue(L.op_modes)[card], card) }) };

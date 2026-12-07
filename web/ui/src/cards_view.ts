@@ -1,7 +1,7 @@
 import { GameState, CardMetadata } from "./types";
 import { CARDS_METADATA } from "./metadata";
 import { UNSEEN } from "./game/view";
-import { engineLayout } from "./engine/layout";
+import { engineLayout, holdsSpacePerk } from "./engine/layout";
 import { escapeHtml, num } from "./html";
 import { cardDescription, cardName, Message, messageIfKnown, render, sideName, t } from "./i18n";
 import { enumLabel } from "./i18n/enums";
@@ -729,22 +729,22 @@ export class CardsView {
     const usSpace = state.space?.US || 0;
     const ussrSpace = state.space?.USSR || 0;
 
-    // A space perk is held only while the opponent has not reached the same box: once
-    // both sides are on it, neither side has the ability. The engine already works this
-    // way (SpaceRace::has_animal_in_space and friends all require opp_track < box), so
-    // testing only one's own track showed perks that were not actually in effect --
+    // A space perk is held only while the opponent has not reached the same box: once both sides are on it,
+    // neither side has the ability. Who holds what is the engine's own rule (SpaceRace::has_*, exported as
+    // WasmEngine.layout.space_perks): testing only one's own track once showed perks that were not in effect --
     // "US may attempt Space Race twice" with the USSR level with them, for instance.
     const perk = (side: "US" | "USSR", title: string, desc: string) => effectCards.push({ title, side, badge: t("cards:effect.spacePerk"), desc });
     const us = sideName("US"), ussr = sideName("USSR");
-    if (usSpace >= 2 && ussrSpace < 2) perk("US", t("cards:perk.animalInSpace", { side: us }), t("cards:perk.animalInSpaceDesc", { side: us }));
-    if (usSpace >= 4 && ussrSpace < 4) perk("US", t("cards:perk.manInEarthOrbit", { side: us }), t("cards:perk.manInEarthOrbitDesc", { side: us, opponent: ussr }));
-    if (usSpace >= 6 && ussrSpace < 6) perk("US", t("cards:perk.eagleHasLanded", { side: us }), t("cards:perk.landedDesc", { side: us }));
-    if (usSpace >= 8 && ussrSpace < 8) perk("US", t("cards:perk.spaceStation", { side: us }), t("cards:perk.spaceStationDesc", { side: us }));
+    const held = (name: string, side: "US" | "USSR") => holdsSpacePerk(name, side, usSpace, ussrSpace);
+    if (held("animal_in_space", "US")) perk("US", t("cards:perk.animalInSpace", { side: us }), t("cards:perk.animalInSpaceDesc", { side: us }));
+    if (held("man_in_earth_orbit", "US")) perk("US", t("cards:perk.manInEarthOrbit", { side: us }), t("cards:perk.manInEarthOrbitDesc", { side: us, opponent: ussr }));
+    if (held("eagle_bear_landed", "US")) perk("US", t("cards:perk.eagleHasLanded", { side: us }), t("cards:perk.landedDesc", { side: us }));
+    if (held("space_station", "US")) perk("US", t("cards:perk.spaceStation", { side: us }), t("cards:perk.spaceStationDesc", { side: us }));
 
-    if (ussrSpace >= 2 && usSpace < 2) perk("USSR", t("cards:perk.animalInSpace", { side: ussr }), t("cards:perk.animalInSpaceDesc", { side: ussr }));
-    if (ussrSpace >= 4 && usSpace < 4) perk("USSR", t("cards:perk.manInEarthOrbit", { side: ussr }), t("cards:perk.manInEarthOrbitDesc", { side: ussr, opponent: us }));
-    if (ussrSpace >= 6 && usSpace < 6) perk("USSR", t("cards:perk.bearHasLanded", { side: ussr }), t("cards:perk.landedDesc", { side: ussr }));
-    if (ussrSpace >= 8 && usSpace < 8) perk("USSR", t("cards:perk.spaceStation", { side: ussr }), t("cards:perk.spaceStationDesc", { side: ussr }));
+    if (held("animal_in_space", "USSR")) perk("USSR", t("cards:perk.animalInSpace", { side: ussr }), t("cards:perk.animalInSpaceDesc", { side: ussr }));
+    if (held("man_in_earth_orbit", "USSR")) perk("USSR", t("cards:perk.manInEarthOrbit", { side: ussr }), t("cards:perk.manInEarthOrbitDesc", { side: ussr, opponent: us }));
+    if (held("eagle_bear_landed", "USSR")) perk("USSR", t("cards:perk.bearHasLanded", { side: ussr }), t("cards:perk.landedDesc", { side: ussr }));
+    if (held("space_station", "USSR")) perk("USSR", t("cards:perk.spaceStation", { side: ussr }), t("cards:perk.spaceStationDesc", { side: ussr }));
 
     if (effectCards.length === 0) {
       flagsContainer.innerHTML = `<div style="font-size: 11px; color: var(--text-dim); text-align: center; padding: 10px;">${t("cards:effect.none")}</div>`;

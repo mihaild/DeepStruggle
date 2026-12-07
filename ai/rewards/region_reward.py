@@ -47,10 +47,11 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 import ts_engine as ts
+from bindings.engine_ids import REGION_SCORING_CARD, SOUTHEAST_ASIA_SCORING
 
 #: Scoring card -> the region family it pays (Southeast Asia folds into Asia).
-SCORING_CARDS: Dict[int, str] = {1: "asia", 2: "europe", 3: "middle_east", 37: "central_america", 38: "asia",
-                                 79: "africa", 81: "south_america"}
+SCORING_CARDS: Dict[int, str] = dict(sorted({**{c: r.name.lower() for r, c in REGION_SCORING_CARD.items()},
+                                             SOUTHEAST_ASIA_SCORING: "asia"}.items()))
 REGIONS: Dict[str, "ts.Region"] = {
     "europe": ts.Region.EUROPE, "asia": ts.Region.ASIA, "middle_east": ts.Region.MIDDLE_EAST,
     "africa": ts.Region.AFRICA, "central_america": ts.Region.CENTRAL_AMERICA, "south_america": ts.Region.SOUTH_AMERICA}

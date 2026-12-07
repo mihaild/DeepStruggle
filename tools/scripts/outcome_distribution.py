@@ -39,7 +39,7 @@ from typing import Any, Dict, List
 import numpy as np
 import torch
 
-from bindings.ts_env import TsVectorizedEnv
+from bindings.ts_env import TsVectorizedEnv, agent_view, refuse_learned_order
 from tools.lib.player_agent import load_agent
 from tools.lib.engine_fingerprint import require_fresh
 
@@ -51,7 +51,13 @@ def play(checkpoint: str, games: int, num_envs: int, seed: int,
     if net is None:
         raise SystemExit("no network inside %s" % checkpoint)
 
+    # Both seats observed, ruled and masked as the agent decides (its feature set and action view).
+    view = agent_view(agent)
+    refuse_learned_order(view.features, "outcome_distribution")
     env = TsVectorizedEnv(num_envs=num_envs, base_seed=seed)
+    env.set_obs_features(view.features, view.features)
+    code = 2 if view.macro_influence else 1 if view.merged_influence else 0
+    env.set_action_views(code, code)
     obs, masks, _info = env.reset_all(base_seed=seed)
     done_games: List[Dict[str, Any]] = []
     guard = 0

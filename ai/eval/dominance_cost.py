@@ -38,7 +38,9 @@ from ai.eval.dominance import space_dominance_alternatives
 from ai.eval.playout import make_runner, model_view, play_out
 from ai.eval.positions import select_card_action
 
-SPACE_MODE = 2
+#: ts::Resolution::SPACE, read from the engine. These once held 2, the retired PlayMode's
+#: "space", which under Resolution is OPS_INFLUENCE: influence plays were counted as space plays.
+SPACE_MODE = int(ts.Resolution.SPACE)
 
 
 @dataclass
@@ -94,7 +96,7 @@ def _space_action(state: ts.GameState) -> Optional[int]:
         ma = ts.decode_flat_action(state, int(a))
         if ma.decision_type != ts.DecisionType.SELECT_PLAY_MODE:
             continue
-        if int(ma.secondary_id) == SPACE_MODE or int(ma.primary_id) == SPACE_MODE:
+        if int(ma.primary_id) == SPACE_MODE:
             return int(a)
     return None
 

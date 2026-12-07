@@ -38,6 +38,7 @@ import numpy as np
 import ts_engine as ts
 from tools.lib.engine_fingerprint import require_fresh
 
+from ai.training.warmup_dataset_loader import replay_games
 from tools.lib.corpus_driver import position_token
 from tools.lib.jsonl import read_jsonl, write_jsonl
 
@@ -61,31 +62,24 @@ def select(targets: Sequence[str], budget: str, departures: int, agreements: int
     p = {"dep": min(1.0, departures / max(1, counts["dep"])),
          "agree": min(1.0, agreements / max(1, counts["agree"]))}
     rows: List[Dict[str, Any]] = []
-    for g in read_jsonl(targets):
-        st = ts.GameState()
-        ts.Engine.init_game(st, g["seed"])
-        for idx, a in enumerate(g["actions"]):
-            rec = a.get("gchoice")
-            mask = np.asarray(ts.get_flat_action_mask(st, False))
-            fa = int(a["flat_action"])
-            if mask.sum() == 0 or mask[fa] == 0:
-                raise RuntimeError(f"game {g.get('game_id')} desynchronised on replay")
-            if rec is not None:
-                stratum = "dep" if int(rec["g"][budget]["c"]) != int(rec["raw"]) else "agree"
-                if _keep(f"{g['game_id']}|{idx}", seed, p[stratum]):
-                    tok = position_token(st)
-                    c = st.ctx()
-                    mover = c.decision_player if c.decision_player != ts.Player.NONE else st.phasing_player
-                    rows.append({"id": hashlib.sha256(tok.encode()).hexdigest()[:16], "pos": tok,
-                                 "raw": int(rec["raw"]), "recorded_search": int(rec["g"][budget]["c"]),
-                                 "stratum": stratum, "weight": round(1.0 / p[stratum], 4), "pl_incl": 1.0,
-                                 "decision_type": str(c.decision_type).split(".")[-1],
-                                 "side": "US" if mover == ts.Player.US else "USSR", "turn": int(st.turn),
-                                 "game": g.get("game_id"), "decision": idx})
-            ts.Engine.step(st, ts.decode_flat_action(st, fa))
-            while (not ts.Engine.is_terminal(st) and st.ctx().decision_player == ts.Player.NONE
-                   and st.ctx().decision_type == ts.DecisionType.ROLL_DIE):
-                ts.Engine.step(st, ts.MicroAction(ts.DecisionType.ROLL_DIE, 0, 0, 0))
+    # The engine's one replay loop: each seat ruled by the feature set its record names.
+    idx, last_game = 0, None
+    for d in replay_games(read_jsonl(targets), None, strict=True):
+        g, st = d.game, d.state
+        idx = idx + 1 if g is last_game else 0
+        last_game = g
+        rec = d.record.get("gchoice")
+        if rec is not None:
+            stratum = "dep" if int(rec["g"][budget]["c"]) != int(rec["raw"]) else "agree"
+            if _keep(f"{g['game_id']}|{idx}", seed, p[stratum]):
+                tok = position_token(st)
+                c = st.ctx()
+                rows.append({"id": hashlib.sha256(tok.encode()).hexdigest()[:16], "pos": tok,
+                             "raw": int(rec["raw"]), "recorded_search": int(rec["g"][budget]["c"]),
+                             "stratum": stratum, "weight": round(1.0 / p[stratum], 4), "pl_incl": 1.0,
+                             "decision_type": str(c.decision_type).split(".")[-1],
+                             "side": "US" if d.player == ts.Player.US else "USSR", "turn": int(st.turn),
+                             "game": g.get("game_id"), "decision": idx})
     write_jsonl(out, rows)
     srcs = [json.load(open(t + ".meta.json")) for t in targets if os.path.exists(t + ".meta.json")]
     searched = counts["dep"] + counts["agree"]

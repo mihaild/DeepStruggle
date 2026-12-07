@@ -17,6 +17,15 @@ export interface SpaceBox {
   vp_second: number;
 }
 
+/** A Space Race privilege as the engine grants it (SpaceRace::has_*): `us[a][b]` / `ussr[a][b]` whether that
+ *  side holds it with the US at box a and the USSR at box b; `box` the first box that grants it. */
+export interface SpacePerk {
+  name: string;
+  box: number;
+  us: boolean[][];
+  ussr: boolean[][];
+}
+
 export interface ActionLayout {
   size: number;
   offsets: {
@@ -40,12 +49,64 @@ export interface ActionLayout {
   rollout_leaves: string[];
   /** SpaceRace::get_box_info for boxes 0..8. */
   space_boxes: SpaceBox[];
+  /** The Space Race privileges (SpaceRace::has_*) at every pair of track positions. */
+  space_perks: SpacePerk[];
+  /** MicroAction.flags bits (ts::action_flags) by name. */
+  action_flags: { CONFIRM_DONE: number; DEFCON_VALUE: number; REGION: number };
+  /** The obs_features bits (ts::obs_features) by name. */
+  obs_features: Record<string, number>;
 }
 
-let current: ActionLayout | null = null;
+/** A MicroAction's fields, as the encoding reads them. */
+export interface ActionFields {
+  decision_type: number;
+  primary_id: number;
+  secondary_id?: number;
+  flags?: number;
+}
 
-export function setEngineLayout(layout: ActionLayout): void {
+/** The engine's own flat encoding of a MicroAction at a decision resolving `resolvingCard`
+ *  (ActionMask::encode_micro_action_212): null where no slot encodes it. */
+export type FlatEncoder = (a: ActionFields, resolvingCard: number) => number | null;
+
+let current: ActionLayout | null = null;
+let encoder: FlatEncoder | null = null;
+
+export function setEngineLayout(layout: ActionLayout, encode: FlatEncoder): void {
   current = layout;
+  encoder = encode;
+}
+
+/** The flat index of a MicroAction by the loaded engine's own encoding; null with no engine loaded, or where
+ *  no slot encodes it. `resolvingCard` is the decision's (which head a CHOOSE_BRANCH lands on). */
+export function encodeFlat(a: ActionFields, resolvingCard: number): number | null {
+  return encoder ? encoder(a, resolvingCard) : null;
+}
+
+/** Whether a MicroAction is the engine's CONFIRM_DONE: its flag (ts::action_flags, from the loaded engine) or
+ *  primary 255, as MicroAction::is_confirm_done reads it. Throws before an engine has loaded. */
+export function isConfirmDone(a: { primary_id: number; flags?: number }): boolean {
+  if (!current) throw new Error("no engine loaded: the CONFIRM_DONE flag is the engine's");
+  return ((a.flags ?? 0) & current.action_flags.CONFIRM_DONE) !== 0 || a.primary_id === 255;
+}
+
+/** An obs_features bit the engine exports by name; throws for a name it does not (a page newer than its engine). */
+export function obsFeatureBit(layout: ActionLayout, name: string): number {
+  const bit = layout.obs_features?.[name];
+  if (bit === undefined) {
+    throw new Error(`the engine exports no obs_features bit ${name}: rebuild the page (tools/scripts/build_web.sh)`);
+  }
+  return bit;
+}
+
+/** Whether `side` holds a Space Race privilege -- the one named `perk` (the engine's name: animal_in_space,
+ *  man_in_earth_orbit, eagle_bear_landed, space_station) or first granted at box `perk` -- with the tracks at `us`
+ *  and `ussr`, by the engine's table (SpaceRace::has_*). False for a box that grants none, or before an engine has
+ *  loaded. */
+export function holdsSpacePerk(perk: string | number, side: "US" | "USSR", us: number, ussr: number): boolean {
+  const entry = current?.space_perks?.find(p => (typeof perk === "number" ? p.box === perk : p.name === perk));
+  const table = entry ? (side === "US" ? entry.us : entry.ussr) : undefined;
+  return !!table?.[us]?.[ussr];
 }
 
 /** The layout of the engine the page loaded; null until one has loaded. */

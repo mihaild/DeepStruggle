@@ -41,7 +41,8 @@ if _root not in sys.path:
 import ts_engine as ts  # noqa: E402
 
 from bindings.settle import SettleMode, settle  # noqa: E402
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import (TsVectorizedEnv, agent_view, legal_mask, model_obs_features, observe,  # noqa: E402
+                             refuse_learned_order)
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 
@@ -58,11 +59,13 @@ def values_for(model: torch.nn.Module, dev: torch.device, states: Sequence["ts.G
             out[i] = float(ts.Engine.get_terminal_utility(st)) * persp[i]
         else:
             live.append(i)
+    features = model_obs_features(model)
     for s in range(0, len(live), 512):
         idx = live[s:s + 512]
         movers = [int(states[i].ctx().decision_player) for i in idx]
-        obs = np.stack([np.asarray(ts.extract_observation(states[i], ts.Player(mv))) for i, mv in zip(idx, movers)])
-        masks = np.stack([np.asarray(ts.Engine.get_flat_action_mask(states[i], False)) for i in idx])
+        # The mask first: it seats the decider in the network's set, which PLACEMENT_LEGAL / ORDER observe.
+        masks = np.stack([legal_mask(states[i], False, features) for i in idx])
+        obs = np.stack([observe(states[i], ts.Player(mv), features) for i, mv in zip(idx, movers)])
         masks[masks.sum(1) == 0] = 1
         v = model(torch.from_numpy(obs).float().to(dev), torch.from_numpy(masks).to(dev))[1]
         v = v.float().reshape(-1).cpu().numpy()
@@ -89,9 +92,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     dev = torch.device(a.device if (a.device == "cpu" or torch.cuda.is_available()) else "cpu")
     agent = NeuralAgent.from_checkpoint(a.checkpoint, device=str(dev))
     model = agent.model.eval()
+    view = agent_view(agent)
+    if view.merged_influence or view.macro_influence:
+        raise SystemExit(f"{a.checkpoint} decides in the merged (E4.1) or macro view; values_for masks in E4")
+    refuse_learned_order(view.features, "chance_sizing")
     rng = np.random.default_rng(a.seed)
     gen = torch.Generator(device=dev).manual_seed(a.seed)
     env = TsVectorizedEnv(num_envs=a.envs, base_seed=a.seed)
+    env.set_obs_features(view.features, view.features)
     obs, masks, _ = env.reset_all()
     recs: List[Dict[str, Any]] = []
     done = 0

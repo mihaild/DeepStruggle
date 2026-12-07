@@ -56,6 +56,7 @@ from tools.lib.engine_fingerprint import require_fresh
 
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.search.rollout_root import RolloutConfig, RolloutRoot
+from bindings.ts_env import agent_view, refuse_learned_order
 from tools.lib.data_root import data_path
 from tools.lib.player_agent import NeuralAgent
 from tools.lib.jsonl import sha256_file
@@ -144,6 +145,14 @@ def generate(checkpoint: str, total_games: int, batch_size: int, sims: int,
     agent = NeuralAgent.from_checkpoint(checkpoint, device=device)
     model = agent.model
     model.eval()
+    # The network reads its own feature set, and both seats play that set's rules: a zero-width
+    # feature (honest_context, relative_effects, ...) fed the base layout loads, runs and misreads.
+    view = agent_view(agent)
+    features = int(view.features)
+    refuse_learned_order(features, "tools/generate_search_targets.py")
+    if view.merged_influence or view.macro_influence:
+        raise NotImplementedError("tools/generate_search_targets.py builds E4-view masks; "
+                                  f"{checkpoint} decides in another action view")
 
     # Which decisions are searched (node filter, subsample) is this searcher's rule in both modes.
     cfg = BatchedMCTSConfig(simulations=sims, temperature=0.0, auto_advance=True,
@@ -180,6 +189,7 @@ def generate(checkpoint: str, total_games: int, batch_size: int, sims: int,
         "commit": _commit(),
         "git_dirty": _dirty(),
         "engine_obs_size": int(ts.OBS_SIZE),
+        "obs_features": features,
     }
 
     t0 = time.time()
@@ -193,11 +203,12 @@ def generate(checkpoint: str, total_games: int, batch_size: int, sims: int,
             n = min(batch_size, total_games - games_done)
             base_seed = 7_000_000 + seed_offset + games_done * 10_007 + 1
             runner = ts.VectorizedBatchRunner(n, base_seed)
+            runner.set_obs_features([features] * n, [features] * n)
             hist: List[Dict[str, Any]] = [
                 {"game_id": f"x4a_{seed_offset}_{games_done + i:06d}", "seed": base_seed + i * 10007 + 1,
                  "actions": [],
-                 # The runner is given no feature sets, so both seats play feature set 0's rules.
-                 "us_obs_features": 0, "ussr_obs_features": 0} for i in range(n)]
+                 # Both seats are the one network, observed and ruled in its feature set.
+                 "us_obs_features": features, "ussr_obs_features": features} for i in range(n)]
             done = [False] * n
 
             for _ in range(max_steps):

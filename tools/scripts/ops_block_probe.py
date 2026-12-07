@@ -32,14 +32,17 @@ import ts_engine as ts  # noqa: E402
 
 from ai.eval.ops_block import (BlockReport, analyse, enumerate_block, is_block_start,  # noqa: E402
                                play_block)
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import (TsVectorizedEnv, agent_view, legal_mask, model_obs_features, observe,  # noqa: E402
+                             refuse_learned_order)
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 
 
-def _obs_mask(states: Sequence["ts.GameState"], persp: "ts.Player", dev: torch.device):
-    obs = np.stack([np.asarray(ts.extract_observation(s, persp)) for s in states])
-    masks = np.stack([np.asarray(ts.Engine.get_flat_action_mask(s, False)) for s in states])
+def _obs_mask(states: Sequence["ts.GameState"], persp: "ts.Player", dev: torch.device, features: int):
+    """Observations from `persp` and E4 masks, in the network's feature set `features`, its decider seated
+    (seated first: PLACEMENT_LEGAL / PLACEMENT_ORDER put the mask in the observation)."""
+    masks = np.stack([legal_mask(s, False, features) for s in states])
+    obs = np.stack([observe(s, persp, features) for s in states])
     masks[masks.sum(1) == 0] = 1             # terminal states: any mask; only the value is read
     return (torch.from_numpy(obs).float().to(dev), torch.from_numpy(masks).to(dev))
 
@@ -49,8 +52,9 @@ def critic_values(model: torch.nn.Module, states: Sequence["ts.GameState"], pers
                   dev: torch.device, chunk: int = 2048) -> np.ndarray:
     """v_win of each state from `persp`'s side (the observation's perspective)."""
     out: List[np.ndarray] = []
+    features = model_obs_features(model)
     for i in range(0, len(states), chunk):
-        o, m = _obs_mask(states[i:i + chunk], persp, dev)
+        o, m = _obs_mask(states[i:i + chunk], persp, dev, features)
         _, v, _ = model(o, m)
         out.append(v.float().squeeze(-1).cpu().numpy())
     return np.concatenate(out) if out else np.zeros(0)
@@ -58,8 +62,12 @@ def critic_values(model: torch.nn.Module, states: Sequence["ts.GameState"], pers
 
 def collect_starts(agent: NeuralAgent, n: int, envs: int, seed: int, dev: torch.device,
                    max_steps: int = 4000) -> List["ts.GameState"]:
-    """Positions where an influence play starts, from the checkpoint's own self-play at 0.1."""
+    """Positions where an influence play starts, from the checkpoint's own self-play at 0.1, played in its own
+    feature set (E4 view; the callers refuse a merged or macro network)."""
+    features = agent_view(agent).features
+    refuse_learned_order(features, "ops_block_probe.collect_starts")
     env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env.set_obs_features(features, features)
     obs, masks, info = env.reset_all()
     gen = torch.Generator(device=dev).manual_seed(seed)
     out: List["ts.GameState"] = []
@@ -83,15 +91,16 @@ def collect_starts(agent: NeuralAgent, n: int, envs: int, seed: int, dev: torch.
 def probe_checkpoint(path: str, positions: int, envs: int, seed: int, dev: torch.device,
                      max_allocations: int) -> Dict[str, Any]:
     agent = NeuralAgent.from_checkpoint(path, device=str(dev))
-    if getattr(agent, "merged_influence", False):
-        raise ValueError(f"{path} decides in the merged (E4.1) view; the probe is E4 only")
+    if getattr(agent, "merged_influence", False) or getattr(agent, "macro_influence", False):
+        raise ValueError(f"{path} decides in the merged (E4.1) or macro view; the probe is E4 only")
     model = agent.model.eval()
+    features = agent_view(agent).features
     starts = collect_starts(agent, positions, envs, seed, dev)
 
     @torch.no_grad()
     def greedy(state: "ts.GameState") -> int:
         persp = ts.Player(int(state.ctx().decision_player))
-        o, m = _obs_mask([state], persp, dev)
+        o, m = _obs_mask([state], persp, dev, features)
         return int(model(o, m)[0].float().argmax(-1).item())
 
     reports: List[BlockReport] = []

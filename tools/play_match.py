@@ -33,9 +33,8 @@ from bot import (
 )
 from web.server.replay import ReplayLogger, replays_dir
 from ai.search.batched_mcts import BatchedMCTS
-from bindings.action_encoder import ActionEncoder
 from bot.heuristic_mcts_bot import HeuristicMCTSBot
-from bindings.ts_env import legal_mask, observe
+from bindings.ts_env import legal_mask, observe, seat_decider
 from tools.lib.data_root import checkpoints_dir
 from tools.lib.player_agent import NeuralAgent, OnnxAgent, load_agent, search_spec_config
 from tools.lib.self_play import generate_self_play_replay
@@ -82,8 +81,10 @@ class _SearchBot(BaseBot):
             "select_from_state (see wants_game_state)")
 
     def select_from_state(self, state: ts.GameState) -> Dict[str, Any]:
+        # It decides here, under its network's rules (as BatchedMCTSAgent seats its roots).
+        seat_decider(state, self.searcher.features)
         flat = int(self.searcher.best_actions([state])[0])
-        legal = np.asarray(ActionEncoder.get_legal_mask(state))
+        legal = legal_mask(state, False, self.searcher.features)
         if not legal[flat]:
             raise RuntimeError(
                 f"search returned flat action {flat}, illegal at decision_type="

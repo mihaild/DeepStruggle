@@ -47,6 +47,7 @@ import ts_engine as ts
 from ai.eval.paired_playouts import decider
 from ai.search.turn_pricing import Candidate, Nested, forward, price, priceable
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import legal_mask
 
 
 def turn_credit_loss(logits: torch.Tensor, target: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
@@ -100,8 +101,9 @@ def make_row(c: Candidate, obs_features: int, beta: float, k_se: float, floor: f
     logit = np.log(np.maximum(p, floor)) + beta * means
     tgt = np.exp(logit - logit.max())
     tgt /= tgt.sum()
+    # The learner's seat: a pricing worker's position comes through save JSON, which carries no seats.
+    mask = legal_mask(c.state, False, obs_features).astype(bool)
     obs = np.asarray(ts.extract_observation_features(c.state, decider(c.state), obs_features), dtype=np.float16)
-    mask = np.asarray(ActionEncoder.get_legal_mask(c.state), dtype=bool)
     full = np.zeros(mask.shape[0], dtype=np.float16)
     full[c.options] = tgt
     return Row(obs, mask, full, float(w), d, (d / se if se > 0 else 0.0))
@@ -207,9 +209,9 @@ class TurnCredit:
                 self.queue[slot] = st.clone()
 
     def _policy(self, net: Any, device: torch.device, states: List[Any]) -> List[np.ndarray]:
+        masks = np.stack([legal_mask(s, False, self.obs_features) for s in states])
         obs = np.stack([np.asarray(ts.extract_observation_features(s, decider(s), self.obs_features),
                                    dtype=np.float32) for s in states])
-        masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8) for s in states])
         lg, _ = forward(net, obs, masks, device)
         out = []
         for i in range(len(states)):

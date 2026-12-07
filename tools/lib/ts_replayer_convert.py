@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import ts_engine as ts
+from bindings.engine_ids import card_id as engine_card_id
 
 from tools.lib.ts_replayer_hands import _peeked_from_the_pile, solve_hands
 from tools.lib.ts_replayer_parse import (Entry, InfluenceLine, RE_PASSED_ROUND, Section,
@@ -408,8 +409,12 @@ def _revealed_under(e: Entry, marker: str) -> Optional[Tuple[str, int]]:
     return (m.group(1), cid) if cid else None
 
 
-_OP_MODE_NAMES = {0: "influence", 1: "coup", 2: "realignment"}
-_PLAY_MODE_NAMES = {0: "event", 1: "ops", 2: "space race", 3: "pass"}
+# Named from the engine's own enums, by the decoded action's primary id: a hand-kept table here once
+# used the retired PlayMode numbering and named a Space Race attempt "ops" and an influence play
+# "space race".
+_OP_MODE_NAMES = {int(m): m.name.lower() for m in ts.OpMode}
+_PLAY_MODE_NAMES = {int(m): m.name.lower().replace("ops_", "ops for ") for m in ts.Resolution
+                    if m != ts.Resolution.COUNT}
 
 
 def _name_options(state: ts.GameState, dt: "ts.DecisionType",
@@ -428,7 +433,7 @@ def _name_options(state: ts.GameState, dt: "ts.DecisionType",
         elif dt == ts.DecisionType.SELECT_OP_MODE:
             out.append(_OP_MODE_NAMES.get(primary, f"mode {primary}"))
         elif dt == ts.DecisionType.SELECT_PLAY_MODE:
-            out.append(_PLAY_MODE_NAMES.get(a - 110, f"play mode {a}"))
+            out.append(_PLAY_MODE_NAMES.get(primary, f"play mode {primary}"))
         else:
             out.append(f"{str(dt).split('.')[-1].lower()} {primary}")
     return out
@@ -591,15 +596,15 @@ def _cards_named_through_un_intervention(raws: List[Dict], turn: int,
     return added
 
 
-_FIVE_YEAR_PLAN = 5
-_TERRORISM = 92
-_UN_INTERVENTION = 32
-_GRAIN_SALES = 67
-_OUR_MAN_IN_TEHRAN = 108
-_MISSILE_ENVY = 49
-_STAR_WARS = 85
-_CHERNOBYL = 94
-_THE_CHINA_CARD = 6
+_FIVE_YEAR_PLAN = engine_card_id("Five Year Plan")
+_TERRORISM = engine_card_id("Terrorism")
+_UN_INTERVENTION = engine_card_id("UN Intervention")
+_GRAIN_SALES = engine_card_id("Grain Sales to Soviets")
+_OUR_MAN_IN_TEHRAN = engine_card_id("Our Man in Tehran")
+_MISSILE_ENVY = engine_card_id("Missile Envy")
+_STAR_WARS = engine_card_id("Star Wars")
+_CHERNOBYL = engine_card_id("Chernobyl")
+_THE_CHINA_CARD = engine_card_id("The China Card")
 _EAGLE_BEAR_LANDED_DISCARD = 250
 _OLYMPIC_GAMES = 20
 _HOW_I_LEARNED_TO_STOP_WORRYING = 46

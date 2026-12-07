@@ -17,6 +17,29 @@ except ImportError:
 from bot.base_bot import BaseBot
 
 
+def _card_ids(*names: str) -> List[int]:
+    """Card ids by name, read from the engine; an unknown name raises at import. The lists below were once
+    bare ids from another numbering, so the US headlined the USSR's Blockade, Warsaw Pact and Suez Crisis."""
+    by_name = {str(ts_engine.CardData.get_card_info(c)["name"]): c for c in range(1, 111)}
+    return [by_name[n] for n in names]
+
+
+#: Each side's preferred headlines, best first: its own Events (or neutral ones it gains from).
+HEADLINE_PREFERENCE: Dict[str, List[int]] = {
+    "USSR": _card_ids("Red Scare/Purge", "Socialist Governments", "Warsaw Pact Formed", "Vietnam Revolts",
+                      "Southeast Asia Scoring", "Comecon", "Korean War", "Nasser", "Decolonization",
+                      "Brezhnev Doctrine"),
+    "US": _card_ids("Defectors", "NORAD", "Marshall Plan", "US/Japan Mutual Defense Pact", "Containment",
+                    "Truman Doctrine", "Independent Reds", "John Paul II Elected Pope", "Tear Down this Wall"),
+}
+
+#: At DEFCON 2, cards whose Event lowers DEFCON when played (whoever's card it is, an opponent's card's Event
+#: fires too), so playing one loses the game: Duck and Cover, “We Will Bury You” and KAL-007 lower it
+#: outright, and Olympic Games lets the opponent boycott, which lowers it.
+DEFCON_SUICIDE_CARDS: List[int] = _card_ids("Duck and Cover", "“We Will Bury You”",
+                                            "Soviets Shoot Down KAL-007", "Olympic Games")
+
+
 class StrategicBot(BaseBot):
     """High-level strategic agent prioritizing DEFCON-2 containment, coups, realignments, and Space Race safety."""
 
@@ -139,11 +162,7 @@ class StrategicBot(BaseBot):
                     for cid in valid_ids
                     if 1 <= cid <= 110 and ts_engine.CardData.get_card_info(cid).get("is_scoring", False)
                 ]
-                headline_pref = {
-                    "USSR": [31, 7, 25, 9, 38, 14, 11, 15, 30, 50, 51],
-                    "US": [103, 106, 23, 27, 40, 10, 4, 16, 28, 68, 96],
-                }
-                preferred = [cid for cid in headline_pref.get(self.role, []) if cid in valid_ids]
+                preferred = [cid for cid in HEADLINE_PREFERENCE.get(self.role, []) if cid in valid_ids]
                 if preferred:
                     chosen = preferred[0]
                     c_name = ts_engine.CardData.get_card_name(chosen)
@@ -168,12 +187,7 @@ class StrategicBot(BaseBot):
                 return {"decision_type": d_type, "primary_id": chosen, "secondary_id": 0, "flags": 0}, strat, comm
 
             # Action Round Selection - Avoid DEFCON suicide cards when DEFCON == 2
-            suicide_cards = []
-            if defcon == 2:
-                if self.role == "USSR":
-                    suicide_cards = [4, 26, 62, 89]
-                elif self.role == "US":
-                    suicide_cards = [20, 50]
+            suicide_cards = DEFCON_SUICIDE_CARDS if defcon == 2 else []
 
             safe_cards = [cid for cid in valid_ids if cid not in suicide_cards]
             pool = safe_cards if safe_cards else valid_ids

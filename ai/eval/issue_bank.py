@@ -61,8 +61,8 @@ FORMOSAN, BLOCKADE, IND_REDS = C["Formosan Resolution"], C["Blockade"], C["Indep
 SCORING = {C["Europe Scoring"]: ts.Region.EUROPE, C["Asia Scoring"]: ts.Region.ASIA,
            C["Middle East Scoring"]: ts.Region.MIDDLE_EAST, C["Central America Scoring"]: ts.Region.CENTRAL_AMERICA,
            C["South America Scoring"]: ts.Region.SOUTH_AMERICA, C["Africa Scoring"]: ts.Region.AFRICA}
-# engine/include/ts/constants.hpp effect_bits
-BIT_NATO, BIT_NUCLEAR_SUBS, BIT_REFORMER = 1 << 0, 1 << 13, 1 << 28
+BIT_NATO, BIT_NUCLEAR_SUBS, BIT_REFORMER = (int(ts.EffectBits.NATO_ACTIVE), int(ts.EffectBits.NUCLEAR_SUBS_ACTIVE),
+                                          int(ts.EffectBits.THE_REFORMER_PLAYED))
 SELECT_CARD, SELECT_PLAY_MODE, SELECT_OP_MODE = (int(ts.DecisionType.SELECT_CARD), int(ts.DecisionType.SELECT_PLAY_MODE),
                                                  int(ts.DecisionType.SELECT_OP_MODE))
 COUNTRIES = [ts.MapData.get_country_info(i) for i in range(84)]

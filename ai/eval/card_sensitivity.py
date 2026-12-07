@@ -33,8 +33,8 @@ HANDS = {
 #: West Germany, France, Italy -- the battlegrounds the Europe-control games turn on.
 YARDSTICK_COUNTRIES = [7, 8, 10]
 #: Card-feature block: 110 cards x 14 features, after the 84 x 26 board block.
-BOARD_FLOATS = 84 * 26
-CARD_FLOATS = 110 * 14
+BOARD_FLOATS = 84 * ts.OBS_BOARD_FEATURES
+CARD_FLOATS = 110 * ts.OBS_CARD_FEATURES
 
 
 def _hand(state: ts.GameState, player: Any) -> List[int]:

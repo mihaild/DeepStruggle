@@ -50,7 +50,8 @@ if _root not in sys.path:
 import ts_engine as ts  # noqa: E402
 
 from bindings.settle import SettleMode, settle  # noqa: E402
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import (TsVectorizedEnv, agent_view, legal_mask, model_obs_features, observe,  # noqa: E402
+                             refuse_learned_order)
 from ai.eval.ops_block import NODE_OFFSET, access, controlled, country_table, influence  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
@@ -59,6 +60,17 @@ from tools.scripts.ops_block_oracle import _pair_seed, playouts  # noqa: E402
 MODE_BASE = 110
 MODES = ("event", "space", "influence", "coup", "realign")
 REALIGN = MODE_BASE + 4
+
+
+def _own_env(agent: NeuralAgent, envs: int, seed: int) -> TsVectorizedEnv:
+    """Self-play envs with both seats in the agent's own feature set; the oracle masks in the E4 view."""
+    view = agent_view(agent)
+    if view.merged_influence or view.macro_influence:
+        raise ValueError(f"{agent.name} decides in the merged (E4.1) or macro view; the oracle is E4 only")
+    refuse_learned_order(view.features, "realign_oracle")
+    env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env.set_obs_features(view.features, view.features)
+    return env
 
 
 def collect(agent: NeuralAgent, per_class: int, envs: int, seed: int, dev: torch.device,
@@ -70,7 +82,7 @@ def collect(agent: NeuralAgent, per_class: int, envs: int, seed: int, dev: torch
     every stage of them instead of filling up from the opening of the first batch."""
     rng = np.random.default_rng(seed)
     model = agent.model
-    env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env = _own_env(agent, envs, seed)
     obs, masks, _info = env.reset_all()
     gen = torch.Generator(device=dev).manual_seed(seed)
     got: Dict[str, List[Dict[str, Any]]] = {"defcon2": [], "defcon3+": []}
@@ -226,7 +238,7 @@ def collect_locked(agent: NeuralAgent, n: int, envs: int, seed: int, dev: torch.
     """Every play-mode node of the locked-battleground scenario in self-play at temperature 0.1,
     until `n` of them are declines; the realigning ones are counted but not kept."""
     model = agent.model
-    env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env = _own_env(agent, envs, seed)
     obs, masks, _info = env.reset_all()
     gen = torch.Generator(device=dev).manual_seed(seed)
     keep: List[Dict[str, Any]] = []
@@ -272,6 +284,7 @@ def _drive_realign(model: torch.nn.Module, dev: torch.device, start: "ts.GameSta
     round greedily."""
     st = start.clone()
     st.rng_state = int(rng)
+    features = model_obs_features(model)
     mover = int(st.ctx().decision_player)
     turn, ar = st.turn, st.action_round
     ts.Engine.step_flat(st, REALIGN, False)
@@ -280,11 +293,11 @@ def _drive_realign(model: torch.nn.Module, dev: torch.device, start: "ts.GameSta
         if ts.Engine.is_terminal(st) or (st.turn, st.action_round) != (turn, ar) \
                 or int(st.ctx().decision_player) != mover:
             return st
-        mask = np.asarray(ts.Engine.get_flat_action_mask(st, False))
+        mask = legal_mask(st, False, features)
         if st.ctx().op_mode == ts.OpMode.REALIGN and mask[NODE_OFFSET + target]:
             a = NODE_OFFSET + target
         else:
-            o = torch.from_numpy(np.asarray(ts.extract_observation(st, ts.Player(mover)))[None]).float().to(dev)
+            o = torch.from_numpy(observe(st, ts.Player(mover), features)[None]).float().to(dev)
             a = int(model(o, torch.from_numpy(mask[None]).to(dev))[0].float().argmax(-1).item())
         ts.Engine.step_flat(st, a, False)
         settle(st, SettleMode.CHANCE)

@@ -187,6 +187,7 @@
   },
   "ReplayMetadataDict": {
     "created_at": "str",
+    "engine_fingerprint": "str",
     "game_id": "str",
     "players": "dict[str, str]",
     "result": "NoneType | ReplayResultDict",
@@ -225,9 +226,11 @@
     "ar": "int",
     "critic": "ReplayCriticDict",
     "description": "str",
+    "event_tracks": "list[EventTrackDict]",
     "phase": "str",
     "player": "str",
     "policy": "ReplayPolicyDict",
+    "rolls": "list[DieRollDict]",
     "state_snapshot": "GameStateDict",
     "step_index": "int",
     "turn": "int"

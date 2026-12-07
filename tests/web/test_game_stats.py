@@ -15,13 +15,14 @@ from pathlib import Path
 from typing import Any, Dict
 
 import pytest
+import ts_engine as ts
 
 from tests.web.js_runner import PUBLIC, run_ts
 from tools import game_stats as cli
 from tools.lib.engine_fingerprint import fingerprint
 from tests.game_stats_helpers import tiny_checkpoint
-from tools.lib.game_stats import (BuildHistory, ModelFiles, ReplayContext, SubmissionDict, decode_log,
-                                  summarize_submission, verify)
+from tools.lib.game_stats import (PERSON_RULES_HISTORY, BuildHistory, ModelFiles, ReplayContext, SubmissionDict,
+                                  decode_log, summarize_submission, verify)
 
 
 @pytest.fixture(scope="module")
@@ -143,3 +144,18 @@ def test_the_worker_keeps_a_game_once_and_refuses_junk(played: Dict[str, Any]) -
     assert r["third"]["body"] == {"ok": True, "stored": True}
     assert r["fourth"]["status"] == 429
     assert played["stored_body_is_submission"]
+
+
+def test_the_worker_keeps_no_unsalted_address(played: Dict[str, Any]) -> None:
+    # Without the IP_SALT secret the address hash would be reversible (all 2^32 IPv4 addresses): nothing is stored.
+    r = played["responses"]["no_salt"]
+    assert (r["status"], r["body"]) == (500, {"error": "the stats server is misconfigured"})
+    assert played["no_salt_stored_nothing"]
+
+
+def test_a_reload_tries_the_person_rules_python_verifies_with(played: Dict[str, Any]) -> None:
+    # game/resume.ts personRuleCandidates and tools/lib/game_stats.py PERSON_RULES_HISTORY name the same rule bits, in
+    # the same order (a history entry whose seating cannot be reproduced, bits None, has no bits to try).
+    history = list(dict.fromkeys(r.bits for r in PERSON_RULES_HISTORY if r.bits is not None))
+    assert history[0] == ts.OBS_FEATURES_PERSON_RULES, "the newest history entry is the engine's current person rules"
+    assert played["person_rules"] == history

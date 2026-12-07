@@ -18,7 +18,7 @@ import ts_engine as ts
 
 _CMC, _LONE_GUNMAN, _ORTEGA, _CHE = 40, 62, 91, 107
 _CUBA, _COSTA_RICA = 71, 68
-_INFLUENCE_SLOT = 112     # OPS_INFLUENCE: on an opponent's card, Ops first, then its event
+_INFLUENCE_SLOT = ts.FLAT_RESOLUTION + int(ts.Resolution.OPS_INFLUENCE)     # OPS_INFLUENCE: on an opponent's card, Ops first, then its event
 _NODE = 116               # POINT_NODE slots: 116 + country id
 
 

@@ -57,7 +57,7 @@ from ai.search.belief import BeliefTracker
 from ai.search.gumbel_root import sigma_completed
 from ai.search.pimcts import acting_player
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import model_obs_features, observe, seat_decider, seat_tree
+from bindings.ts_env import legal_mask, model_obs_features, observe, seat_decider, seat_tree
 
 #: A playout that has not met its horizon in this many plies is an error, not a leaf: reading an
 #: unfinished rollout where it stands would value it silently at a depth nobody asked for.
@@ -606,8 +606,8 @@ class TeacherPolicyTargets:
         states = list(states)
         if not states:
             return []
+        masks = np.stack([legal_mask(s, False, self.features) for s in states])   # the teacher's seat
         obs = np.stack([observe(s, acting_player(s), self.features) for s in states])
-        masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8) for s in states])
         with torch.no_grad():
             lg, _v, _ = self.model(torch.from_numpy(obs).to(self.device), torch.from_numpy(masks).to(self.device))
         lg_np = lg.float().cpu().numpy()

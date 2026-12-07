@@ -52,9 +52,9 @@ BRANCH_BLOCK = ActionEncoder.BASE_ACTION_SIZE - ActionEncoder.BRANCH_OFFSET
 #: The play-mode block (EVENT, SPACE, OPS_INFLUENCE, OPS_COUP, OPS_REALIGN).
 PLAY_MODE_BLOCK = 5
 #: Card-feature slot 13: 1.0 for the card the decision is about (engine/include/ts/game_state.hpp).
-ACTIVE_CARD_SLOT = 13
+ACTIVE_CARD_SLOT = ts.OBS_CARD_ACTIVE
 #: The card row's "in my hand" slot (card_slots::MY_HAND): the asymmetric token layout's hand slots read it.
-MY_HAND_SLOT = 1
+MY_HAND_SLOT = ts.OBS_CARD_MY_HAND
 #: Global feature 61, I_AM_US: 1.0 when the observation is the US's, 0.0 the USSR's (engine/src/observation.cpp).
 #: A side-split network (--ladder-side-heads / --ladder-side-nets) routes each row by it; tests/training check it
 #: against the engine.

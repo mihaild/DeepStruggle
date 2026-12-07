@@ -22,6 +22,7 @@
  */
 import { MicroAction } from "../types";
 import { deflateBytes, fromBase64Url, inflateBytes, toBase64Url } from "./position";
+import { sha256Hex } from "./sha256";
 
 export const LOG_VERSION = 1;
 const STEP_BYTES = 7;
@@ -173,12 +174,9 @@ export interface Submission {
   final_hash: string;
 }
 
-/** sha256, hex. Rejects where the browser has no crypto.subtle (a page not on https or localhost). */
-export async function sha256Hex(data: string | Uint8Array): Promise<string> {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-}
+/** sha256, hex: crypto.subtle where the page has it, game/sha256.ts's own where it has not (plain http on a
+ *  LAN address), so a record never names a model or a position by anything but its real hash. */
+export { sha256Hex } from "./sha256";
 
 export async function buildSubmission(rec: GameRecordData, result: GameOutcome, finalSave: string, build: BuildInfo,
                                        playdek: { login: string; rating: number }, note: string): Promise<Submission> {

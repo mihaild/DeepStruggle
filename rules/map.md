@@ -11,9 +11,9 @@ This document provides the exhaustive country-by-country graph topology of the D
 | **Europe** | $0$ | 21 | 5 | #2 (Europe Scoring) | Western Europe (14), Eastern Europe (9) *(Austria & Finland in both)* | Canada, Turkey are in Europe |
 | **Middle East** | $2$ | 10 | 6 | #3 (Middle East Scoring) | — | Libya, Egypt are in Middle East |
 | **Asia** | $1$ | 15 | 6 | #1 (Asia Scoring), #38 (SE Asia) | Southeast Asia (7) | — |
-| **Africa** | $3$ | 18 | 5 | #78 (Africa Scoring) | — | — |
+| **Africa** | $3$ | 18 | 5 | #79 (Africa Scoring) | — | — |
 | **Central America** | $4$ | 10 | 3 | #37 (Central America Scoring) | — | — |
-| **South America** | $5$ | 10 | 4 | #39 (South America Scoring) | — | — |
+| **South America** | $5$ | 10 | 4 | #81 (South America Scoring) | — | — |
 | **TOTAL** | — | **84** | **29** | — | — | — |
 
 ---

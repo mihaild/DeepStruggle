@@ -27,6 +27,7 @@ import numpy as np
 import torch
 
 import ts_engine as ts
+from bindings.engine_ids import card_id
 from bindings.action_encoder import ActionEncoder as _A
 from tools.lib.scripted_rules import SCRIPTS
 
@@ -276,10 +277,11 @@ class ScenarioSeeder:
 #: Card ids and the condition under which their event is plainly worth playing, from the side that
 #: plays it (owner, 2026-10-06): Wargames at DEFCON 2 with a lead of 7+ VP (the event hands the
 #: opponent 6 VP and ends the game), Arms Race ahead in military Ops, One Small Step behind in space.
-APPLICABLE_EVENTS: Dict[str, int] = {"wargames": 100, "arms_race": 39, "one_small_step": 80,
+APPLICABLE_EVENTS: Dict[str, int] = {"wargames": card_id("Wargames"), "arms_race": card_id("Arms Race"),
+                                     "one_small_step": card_id("“One Small Step…”"),
                                      # Wargames at DEFCON 2 at ANY lead: its event then reaches the
                                      # branch (end the game / pass), where both outcomes are on offer
-                                     "wargames_branch": 100}
+                                     "wargames_branch": card_id("Wargames")}
 
 
 def event_applicable(name: str, state: object, side: int) -> bool:

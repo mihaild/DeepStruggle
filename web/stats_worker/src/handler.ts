@@ -25,7 +25,8 @@ export interface Env {
   DB: D1Database;
   /** Comma-separated origins allowed to submit (the page's); unset or "*": any. */
   ALLOWED_ORIGINS?: string;
-  /** Salt for the hashed client address the rate limit counts by (a secret). */
+  /** Salt for the hashed client address the rate limit counts by (a secret). Required: without it no game is
+   *  stored (500), since an unsalted hash of an IPv4 address is reversed by trying all 2^32 of them. */
   IP_SALT?: string;
   /** Submissions per address per hour (default 30). */
   RATE_PER_HOUR?: string;
@@ -158,7 +159,14 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   if (why) return reply(400, { error: why }, origin);
   const sub = body as Submission;
 
-  const ipHash = await sha256Hex(`${env.IP_SALT ?? ""}|${req.headers.get("CF-Connecting-IP") ?? ""}`);
+  // The address is kept only as a salted hash: the rate limit counts by it (games.ip_hash, NOT NULL). With no salt
+  // set the Worker is misconfigured -- an unsalted hash of an IPv4 address is reversed by trying all 2^32 -- so it
+  // stores nothing rather than store that, and says so in its log.
+  if (!env.IP_SALT) {
+    console.error("stats worker: the IP_SALT secret is not set (npx wrangler secret put IP_SALT); refusing to store games");
+    return reply(500, { error: "the stats server is misconfigured" }, origin);
+  }
+  const ipHash = await sha256Hex(`${env.IP_SALT}|${req.headers.get("CF-Connecting-IP") ?? ""}`);
   const limit = Number(env.RATE_PER_HOUR ?? "30");
   const since = new Date(Date.now() - 3600_000).toISOString();
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM games WHERE ip_hash = ? AND received_at > ?")

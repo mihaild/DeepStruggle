@@ -43,6 +43,7 @@ import ts_engine as ts
 
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import legal_mask, model_obs_features, observe
 from tools.lib.player_agent import load_agent
 from tools.lib.engine_fingerprint import require_fresh
 
@@ -120,6 +121,7 @@ def target_entropy(net_ckpt: str, states: List[ts.GameState], sims: int,
             subsample=1.0))
     res = searcher.run([s.clone() for s in states])
 
+    feats = model_obs_features(net)
     out: dict = {}
     for seat in ("US", "USSR", "all"):
         out[seat] = {"ent": [], "top": [], "ce": []}
@@ -139,10 +141,9 @@ def target_entropy(net_ckpt: str, states: List[ts.GameState], sims: int,
         # the policy's own distribution at this state, for the CE the training term minimises
         pl = st.ctx().decision_player
         seat = "US" if pl == ts.Player.US else "USSR"
-        obs = torch.from_numpy(
-            np.asarray(ts.extract_observation(st, pl), dtype=np.float32)).unsqueeze(0).to(device)
-        mask = torch.from_numpy(
-            np.asarray(ActionEncoder.get_legal_mask(st), dtype=np.uint8)).unsqueeze(0).to(device)
+        # In this network's own feature set, its decider seated first (PLACEMENT_LEGAL / ORDER observe the mask).
+        mask = torch.from_numpy(legal_mask(st, False, feats)).unsqueeze(0).to(device)
+        obs = torch.from_numpy(observe(st, pl, feats)).unsqueeze(0).to(device)
         with torch.no_grad():
             logits, _, _ = net(obs, mask)
             log_p = torch.log_softmax(logits, dim=-1)[0].cpu().numpy()

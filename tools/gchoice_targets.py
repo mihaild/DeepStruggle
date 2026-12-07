@@ -56,6 +56,8 @@ import numpy as np
 import torch
 
 import ts_engine as ts
+from ai.training.warmup_dataset_loader import replay_games
+from bindings.ts_env import model_obs_features, observe
 from tools.lib.engine_fingerprint import require_fresh
 from tools.lib.jsonl import read_jsonl
 from tools.lib.player_agent import NeuralAgent
@@ -166,34 +168,25 @@ def arm(inputs: Sequence[str], form: str, budget: str, min_margin: float, out: s
 
 @dataclass(frozen=True)
 class SearchedRecord:
-    """A searched record of a game, as `replay` reaches it."""
-    obs: np.ndarray
+    """A searched record of a game, as `replay` reaches it: the position (a copy), its decider, and
+    the mask in the seat's recorded rules and view. Observations are built per network (`observe`
+    with that network's own feature set), never in the base layout: a network trained with a
+    zero-width feature fed the base observation loads, runs and silently misreads."""
+    state: "ts.GameState"
+    player: "ts.Player"
     mask: np.ndarray
     gchoice: Dict[str, Any]
     decision_type: int
 
 
 def replay(paths: Sequence[str]) -> Iterator[SearchedRecord]:
-    """Every searched record of the games, replayed through the engine as `WarmupDataset.stream_policy_transitions` does."""
-    for game in read_jsonl(paths):
-        st = ts.GameState()
-        ts.Engine.init_game(st, game["seed"])
-        for a in game["actions"]:
-            p_ = (st.ctx().decision_player
-                  if st.ctx().decision_player != ts.Player.NONE else st.phasing_player)
-            mask = np.array(ts.get_flat_action_mask(st, False), copy=True)
-            fa = int(a["flat_action"])
-            if mask.sum() == 0 or fa < 0 or fa >= mask.shape[0] or mask[fa] == 0:
-                raise RuntimeError(f"game {game.get('game_id')} desynchronised on replay: "
-                                   "the engine is not the one that generated it")
-            rec = a.get("gchoice")
-            if rec is not None:
-                yield SearchedRecord(np.array(ts.extract_observation(st, p_), copy=True), mask, rec,
-                                     int(st.ctx().decision_type))
-            ts.Engine.step(st, ts.decode_flat_action(st, fa))
-            while (not ts.Engine.is_terminal(st) and st.ctx().decision_player == ts.Player.NONE
-                   and st.ctx().decision_type == ts.DecisionType.ROLL_DIE):
-                ts.Engine.step(st, ts.MicroAction(ts.DecisionType.ROLL_DIE, 0, 0, 0))
+    """Every searched record of the games, replayed through the engine's one replay loop
+    (`replay_games`, which seats each side with the feature set and view its record names)."""
+    for d in replay_games(read_jsonl(paths), None, strict=True):
+        rec = d.record.get("gchoice")
+        if rec is not None:
+            yield SearchedRecord(d.state.clone(), d.player, np.array(d.mask, copy=True), rec,
+                                 int(d.state.ctx().decision_type))
 
 
 def _policies(model: Any, obs: np.ndarray, masks: np.ndarray) -> np.ndarray:
@@ -214,6 +207,7 @@ def check(inputs: Sequence[str], base: str, model: str, budget: str,
     """Where did `model` move against `base` on the held-out searched positions?"""
     nb = NeuralAgent.from_checkpoint(base, device="cpu").model.eval()
     nm = NeuralAgent.from_checkpoint(model, device="cpu").model.eval()
+    fb, fm = model_obs_features(nb), model_obs_features(nm)
     b = str(budget)
     dep: List[Dict[str, Any]] = []
     agr: List[Dict[str, float]] = []
@@ -225,9 +219,10 @@ def check(inputs: Sequence[str], base: str, model: str, budget: str,
     def flush() -> None:
         if not rows:
             return
-        obs = np.stack([r.obs for r in rows])
         masks = np.stack([r.mask for r in rows])
-        pb, pm = _policies(nb, obs, masks), _policies(nm, obs, masks)
+        obs_b = np.stack([observe(r.state, r.player, fb) for r in rows])
+        obs_m = np.stack([observe(r.state, r.player, fm) for r in rows])
+        pb, pm = _policies(nb, obs_b, masks), _policies(nm, obs_m, masks)
         ent_b.extend(_entropy(pb).tolist())
         ent_m.extend(_entropy(pm).tolist())
         for i, row in enumerate(rows):

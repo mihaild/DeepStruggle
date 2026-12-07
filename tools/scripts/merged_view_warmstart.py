@@ -32,7 +32,7 @@ if _root not in sys.path:
 
 import ts_engine as ts  # noqa: E402
 
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import TsVectorizedEnv, model_obs_features, observe, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent, resolve_device  # noqa: E402
 
 from tools.lib.merged_targets import (INFL, NODE, OP_CHOICE, factorised_policy,  # noqa: E402
@@ -41,8 +41,11 @@ from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 
 
 def collect(model: Any, games: int, device: torch.device) -> List[ts.GameState]:
-    """Op-choice states with influence legal, from the model's own E4 self-play."""
+    """Op-choice states with influence legal, from the model's own E4 self-play (both seats in its feature set)."""
+    features = model_obs_features(model)
+    refuse_learned_order(features, "merged_view_warmstart")
     env = TsVectorizedEnv(num_envs=games, base_seed=424_242)
+    env.set_obs_features(features, features)
     obs, masks, _ = env.reset_all()
     done = np.zeros(games, dtype=bool)
     out: List[ts.GameState] = []
@@ -65,8 +68,8 @@ def collect(model: Any, games: int, device: torch.device) -> List[ts.GameState]:
 
 def policy(model: Any, states: List[ts.GameState], masks: np.ndarray,
            device: torch.device) -> np.ndarray:
-    obs = np.stack([np.asarray(ts.extract_observation(s, s.ctx().decision_player), np.float32)
-                    for s in states])
+    features = model_obs_features(model)
+    obs = np.stack([observe(s, s.ctx().decision_player, features) for s in states])
     with torch.no_grad():
         logits, _, _ = model(torch.from_numpy(obs).to(device), torch.from_numpy(masks).to(device))
         return F.softmax(logits.float(), dim=-1).cpu().numpy()

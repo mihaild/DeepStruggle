@@ -28,7 +28,7 @@ import ts_engine as ts
 from ai.eval.leak_critic import LeakPair, load_pairs, load_screen_pairs
 from ai.models.ladder_net import region_bounds
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import model_obs_features
+from bindings.ts_env import legal_mask, model_obs_features
 from ai.eval.loading import load_for_eval
 
 
@@ -50,8 +50,9 @@ def _region(country: int, bounds: Sequence[tuple[int, int]]) -> int:
 def _logits(model: Any, device: torch.device, pairs: Sequence[LeakPair], bypass: bool = False) -> np.ndarray:
     """The policy's masked logits at each pair's position, the region layer bypassed if asked."""
     feats = model_obs_features(model)
+    # The mask first: it seats the decider (a bank position carries no seats), and the observation reads that seat.
+    masks = np.stack([legal_mask(p.state, False, feats) for p in pairs])
     obs = np.stack([np.asarray(ts.extract_observation_features(p.state, p.mover, feats)) for p in pairs])
-    masks = np.stack([np.asarray(ts.get_flat_action_mask(p.state, False)) for p in pairs])
     layer = getattr(model, "region_attn", None)
     saved = None
     if bypass and layer is not None:

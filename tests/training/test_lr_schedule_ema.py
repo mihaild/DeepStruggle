@@ -3,12 +3,44 @@
 from __future__ import annotations
 
 import math
+from typing import Dict
 
 import pytest
 import torch
 import torch.nn as nn
 
+from ai.training.generic_trainer import resolve_lr_schedule_start
 from ai.training.schedule import WeightEMA, scheduled_lr, warmup_factor
+
+
+def _leg(start_steps: int, **kw: object) -> Dict[str, object]:
+    leg: Dict[str, object] = {"lr": 3e-4, "lr_schedule": "step", "lr_schedule_every": 110_000_000,
+                              "lr_schedule_values": [1e-4, 3e-5], "lr_schedule_span": 200_000_000, "lr_min": 3e-5,
+                              "lr_schedule_start": None, "start_steps": start_steps}
+    leg.update(kw)
+    return leg
+
+
+def test_an_unchanged_continuation_keeps_counting_its_schedule() -> None:
+    """R8 launched at 0 and continued in place at 165M: the schedule still counts from 0, so 230M runs 3e-5, where
+    restarting it at the leg ran 3e-4 again."""
+    legs = [_leg(0), _leg(165_000_000)]
+    start = resolve_lr_schedule_start(None, 165_000_000, legs, in_place=True)
+    assert start == 0
+    assert scheduled_lr(230_000_000, 3e-4, "step", start=start, every=110_000_000, values=(1e-4, 3e-5)) == 3e-5
+    # A third leg reads the second's recorded resolution.
+    legs = [_leg(0, lr_schedule_start_resolved=0), _leg(165_000_000, lr_schedule_start_resolved=0),
+            _leg(300_000_000)]
+    assert resolve_lr_schedule_start(None, 300_000_000, legs, in_place=True) == 0
+
+
+def test_a_branch_a_changed_schedule_or_an_explicit_start_counts_from_its_own() -> None:
+    legs = [_leg(0), _leg(165_000_000)]
+    assert resolve_lr_schedule_start(None, 165_000_000, legs, in_place=False) == 165_000_000   # a branch
+    assert resolve_lr_schedule_start(40, 165_000_000, legs, in_place=True) == 40                # explicit
+    changed = [_leg(0, lr_schedule="constant"), _leg(165_000_000)]                              # switched on here
+    assert resolve_lr_schedule_start(None, 165_000_000, changed, in_place=True) == 165_000_000
+    assert resolve_lr_schedule_start(None, 0, [_leg(0)], in_place=False) == 0                  # a new run
 
 
 def test_constant_is_the_base_rate_everywhere() -> None:

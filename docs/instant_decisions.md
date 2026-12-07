@@ -41,9 +41,10 @@ not, so playing against it never punished these.
 
 ## 3. Couping a battleground at DEFCON 2
 
-Any battleground coup degrades DEFCON (`ops.cpp`), and at DEFCON 2 coups are still allowed in
-Africa and Central/South America. The observation already carries the answer: board slot 7 is
-"couping here takes DEFCON to 1" (`observation.cpp`).
+Any battleground coup degrades DEFCON (`ops.cpp`) -- except a US one under Nuclear Subs -- and at
+DEFCON 2 coups are still allowed in Africa and Central/South America. The observation already carries
+the answer: board slot 7 is "couping here takes DEFCON to 1" (`observation.cpp`), read from the same
+`Operations::coup_lowers_defcon` the coup itself applies.
 
 ## 4. Wargames (#100)
 

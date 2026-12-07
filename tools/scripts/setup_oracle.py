@@ -42,6 +42,7 @@ import ts_engine as ts  # noqa: E402
 
 from ai.eval.ops_block import NODE_OFFSET, country_table  # noqa: E402
 from bindings.settle import SettleMode, settle  # noqa: E402
+from bindings.ts_env import model_obs_features, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 from tools.scripts.ops_block_oracle import playouts  # noqa: E402
@@ -65,15 +66,20 @@ def parse_opening(spec: str, ids: Dict[str, int]) -> Tuple[str, List[int]]:
 
 @torch.no_grad()
 def _greedy(model: torch.nn.Module, dev: torch.device, st: "ts.GameState") -> int:
-    o, m = _obs_mask([st], ts.Player(int(st.ctx().decision_player)), dev)
+    o, m = _obs_mask([st], ts.Player(int(st.ctx().decision_player)), dev, model_obs_features(model))
     return int(model(o, m)[0].float().argmax(-1).item())
 
 
 def setup_start(model: torch.nn.Module, dev: torch.device, seed: int,
                 side: "ts.Player" = ts.Player.US) -> "ts.GameState":
-    """A fresh deal, played by the checkpoint up to `side`'s first setup placement."""
+    """A fresh deal, played by the checkpoint up to `side`'s first setup placement. The checkpoint plays
+    both seats, so both play the rules its feature set names."""
     st = ts.GameState()
     ts.Engine.init_game(st, seed)
+    features = model_obs_features(model)
+    refuse_learned_order(features, "setup_oracle")
+    st.seat_obs_features(ts.Player.US, features)
+    st.seat_obs_features(ts.Player.USSR, features)
     settle(st, SettleMode.CHANCE)
     while st.ctx().decision_player != side:
         ts.Engine.step_flat(st, _greedy(model, dev, st), False)
@@ -110,7 +116,7 @@ def _critic_us(model: torch.nn.Module, dev: torch.device, states: Sequence["ts.G
     out = np.zeros(len(states))
     for i, st in enumerate(states):
         mover = ts.Player(int(st.ctx().decision_player))
-        o, m = _obs_mask([st], mover, dev)
+        o, m = _obs_mask([st], mover, dev, model_obs_features(model))
         v = float(model(o, m)[1].float().reshape(-1)[0].item())
         out[i] = v if mover == ts.Player.US else -v
     return out
@@ -129,7 +135,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     a = ap.parse_args(argv)
     require_fresh()
     dev = torch.device(a.device if torch.cuda.is_available() else "cpu")
-    model = NeuralAgent.from_checkpoint(a.checkpoint, device=str(dev)).model.eval()
+    agent = NeuralAgent.from_checkpoint(a.checkpoint, device=str(dev))
+    if getattr(agent, "merged_influence", False) or getattr(agent, "macro_influence", False):
+        raise SystemExit(f"{a.checkpoint} decides in the merged (E4.1) or macro view; the oracle is E4 only")
+    model = agent.model.eval()
     ids = _country_ids()
     names = {v: k for k, v in ids.items()}
     openings = dict(parse_opening(s, ids) for s in a.opening)

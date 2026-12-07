@@ -25,6 +25,7 @@
 import { ActionLogItem, GameState } from "../types";
 import { message } from "../i18n";
 import { sideArg, strParam } from "./log";
+import { holdsSpacePerk } from "../engine/layout";
 
 export type ViewMode = "DEV" | "US" | "USSR";
 
@@ -107,12 +108,13 @@ export function redactState(s: GameState, view: ViewMode): GameState {
   r.unseen_count = (s.draw_deck_count || 0) + hidden;
 
   // A headline chosen but still in the hand is face down -- unless this side holds the space
-  // race's Man in Earth Orbit perk (box 4, the other side not there), which makes the other side
-  // reveal its headline first.
+  // race's Man in Earth Orbit perk (box 4, the other side not there; the engine's rule,
+  // SpaceRace::has_man_in_earth_orbit), which makes the other side reveal its headline first. Before an engine
+  // has loaded no side holds it, so the headline stays face down.
   const hlKey = opp === "US" ? "headline_us_card" : "headline_ussr_card";
   const hl = s[hlKey];
   const me = opp === "US" ? "USSR" : "US";
-  const perk = (s.space?.[me] ?? 0) >= 4 && (s.space?.[opp] ?? 0) < 4;
+  const perk = holdsSpacePerk("man_in_earth_orbit", me, s.space?.US ?? 0, s.space?.USSR ?? 0);
   const faceDownHeadline = !!hl && !perk && (locs[String(hl)] || "").startsWith(`HAND_${opp}`);
   if (faceDownHeadline) r[hlKey] = 0;
 

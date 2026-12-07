@@ -210,3 +210,15 @@ def test_every_position_the_learners_critic_is_read_at_stays_trained() -> None:
     idx = torch.cat(seen)
     want = torch.nonzero(learner.view(-1)).squeeze(1)
     assert sorted(idx.tolist()) == sorted(want.tolist() * t.num_epochs)
+
+
+def test_a_forced_learner_move_keeps_the_learners_seat() -> None:
+    """The seat record is about the seat, not about who chose the move. Every learner setup of a USSR-locked run made
+    uniformly random (--setup-random-frac 1.0, the learner's own setup moves turned into environment moves) used to
+    record the opponent's seat (+1) at those rows, so the pre-deal and afterstate critic targets kept the US rows and
+    dropped the learner's own there."""
+    t = _locked(True, setup_random_frac=1.0)
+    t.collect_rollouts()
+    assert t.setup_random_games > 0 or bool(t._rs_game.any()), "the run must force some learner setups"
+    assert t._learner_seat_rows is not None
+    assert set(np.unique(t._learner_seat_rows).tolist()) == {-1}

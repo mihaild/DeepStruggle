@@ -10,12 +10,15 @@
  */
 import { GameSession } from "./session";
 import { GameRecordData, ModelInfo } from "./record";
+import { engineLayout, obsFeatureBit } from "../engine/layout";
 
 /** The rule bits a person's side has played on this site, newest first after the page's current ones:
- *  opp_event_gated (f383abd, 2026-11-06), then none. Mirrors tools/lib/game_stats.py. */
-const OPP_EVENT_GATED = 1 << 3;
+ *  opp_event_gated (f383abd, 2026-11-06), then none -- tools/lib/game_stats.py's PERSON_RULES_HISTORY, whose
+ *  distinct rule bits tests/web/test_game_stats.py holds this list to. The bit is the engine's own export. */
 export function personRuleCandidates(current: number): number[] {
-  return [...new Set([current, OPP_EVENT_GATED, 0])];
+  const layout = engineLayout();
+  if (!layout) throw new Error("no engine loaded: the person rules are the engine's bits");
+  return [...new Set([current, obsFeatureBit(layout, "OPP_EVENT_GATED"), 0])];
 }
 
 /** A model file the record names: its sha256 and the obs_features it reads. Rejects when it cannot be had. */

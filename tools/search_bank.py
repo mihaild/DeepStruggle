@@ -113,6 +113,7 @@ from tools.lib.engine_fingerprint import require_fresh
 from ai.eval.paired_playouts import compare
 from ai.eval.subs_followup import BRANCHES, COUNTS, NUCLEAR_SUBS, subs_branches
 from bindings.action_encoder import ActionEncoder
+from bindings.engine_ids import card_id
 from ai.models.head_registry import is_side_split
 from tools.lib.corpus_driver import load_policy, position_token, selfplay, selfplay_seeded, state_from_token
 from tools.lib.player_agent import NeuralAgent, OnnxAgent, load_agent
@@ -751,7 +752,7 @@ def subs_analysis(bank: Sequence[Dict[str, Any]], rows: Sequence[Dict[str, Any]]
     return "\n".join(md), num
 
 
-CHINA = 5   # the flat SELECT_CARD action of card 6, the China Card
+CHINA = ts.FLAT_CARD + card_id("The China Card") - 1   # the flat SELECT_CARD action of the China Card
 
 
 def is_china_decision(r: Dict[str, Any]) -> bool:

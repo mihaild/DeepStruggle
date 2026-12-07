@@ -162,9 +162,10 @@ void extract_into(const GameState& state, Player perspective, float* board, floa
         board[offset + 5] = (ctrl == my_player) ? 1.0f : 0.0f;
         board[offset + 6] = (ctrl == opp_player) ? 1.0f : 0.0f;
 
-        // 1.0 if couping here would take DEFCON to 1 and lose the game outright: a coup in a
-        // battleground lowers DEFCON by 1, so at DEFCON 2 a legal one there is a nuclear loss.
-        board[offset + 7] = (state.defcon <= 2 && c_info.battleground && has(my_coup, i)) ? 1.0f : 0.0f;
+        // 1.0 if couping here would take DEFCON to 1 and lose the game outright: a coup that lowers
+        // DEFCON (a battleground, unless Nuclear Subs spares a US coup) at DEFCON 2 is a nuclear loss.
+        board[offset + 7] = (state.defcon <= 2 && has(my_coup, i)
+                             && Operations::coup_lowers_defcon(state, my_player, i)) ? 1.0f : 0.0f;
 
         bool can_my_place = false;
         bool can_opp_place = false;

@@ -2,7 +2,7 @@
 
 import random
 from typing import Dict, Any, Optional
-from bot.base_bot import BaseBot
+from bot.base_bot import CONFIRM_DONE_FLAG, BaseBot
 
 
 class RandomBot(BaseBot):
@@ -21,7 +21,7 @@ class RandomBot(BaseBot):
                 "decision_type": d_type,
                 "primary_id": 0,
                 "secondary_id": 0,
-                "flags": 0x80,
+                "flags": CONFIRM_DONE_FLAG,
             }
 
         # 15% chance to stop early if allowed
@@ -30,7 +30,7 @@ class RandomBot(BaseBot):
                 "decision_type": d_type,
                 "primary_id": 0,
                 "secondary_id": 0,
-                "flags": 0x80,  # CONFIRM_DONE
+                "flags": CONFIRM_DONE_FLAG,  # CONFIRM_DONE
             }
 
         choice = random.choice(valid_ids)

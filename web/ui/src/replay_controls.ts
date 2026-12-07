@@ -187,6 +187,7 @@ export class ReplayControls {
   }
 
   public loadReplayData(replayData: ReplayFile) {
+    this.stop();   // the previous replay's playback does not run on into this one
     if (replayData.steps && replayData.steps.length > 0) {
       this.steps = replayData.steps;
     } else if (replayData.logs && replayData.logs.length > 0) {
@@ -293,11 +294,14 @@ export class ReplayControls {
 
   public play() {
     if (this.steps.length === 0) return;
+    this.stop();   // never two intervals
     this.isPlaying = true;
     this.renderPlayButton();
     const interval = parseInt(this.speedSelect.value, 10) || 500;
     this.timer = window.setInterval(() => {
-      if (this.currentStep >= this.steps.length - 1) {
+      // Playback belongs to replay mode: once the page has left it (the live toggle, a player's
+      // view, a new game), a tick would pull the page back into the replay's developer view.
+      if (!this.watching || this.currentStep >= this.steps.length - 1) {
         this.stop();
         return;
       }

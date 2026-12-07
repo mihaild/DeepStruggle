@@ -11,6 +11,7 @@ import torch
 import ts_engine as ts
 from ai.eval import option_pricing as op
 from ai.models.ladder_net import create_ladder_net
+from bindings.ts_env import model_obs_features
 from tools.lib.self_play import generate_self_play_replay
 
 CFG = dict(input_mode="grouped", aggregation="flatten", entity_dim=16, entity_proj_dim=64,
@@ -31,7 +32,7 @@ def test_priced_positions_rebuild_and_branch(tmp_path) -> None:
     c = turn1[len(turn1) // 2]
     g = games[c.game]
     # The rebuilt position is the priced one, bit for bit.
-    assert op.rebuild(g.seed, g.choices[:c.choice]).to_save_json() == c.state.to_save_json()
+    assert op.rebuild(g.seed, g.choices[:c.choice], model_obs_features(net)).to_save_json() == c.state.to_save_json()
     op.price(net, dev, [c], worlds=4, seed=3)
     assert c.values is not None and c.values.shape[0] == len(c.options) and c.values.shape[1] >= 1
     assert bool((abs(c.values) <= 1.0 + 1e-5).all())

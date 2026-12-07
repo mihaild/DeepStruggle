@@ -47,10 +47,14 @@ def probe(checkpoint: str, num_envs: int, steps: int, device: str,
 
     # NeuralAgent rather than load_agent: only the neural agent carries `.model`, and the
     # probe needs the network itself to drive a rollout.
-    net = NeuralAgent.from_checkpoint(checkpoint, device=device).model
+    agent = NeuralAgent.from_checkpoint(checkpoint, device=device)
+    net = agent.model
     env = TsVectorizedEnv(num_envs=num_envs, base_seed=seed)
+    # The trainer seats the env in the network's feature set; its action view is the checkpoint's.
     trainer = NashPGTrainer(env=env, active_net=net, num_envs=num_envs,
-                            buffer_size=steps, device=device)
+                            buffer_size=steps, device=device,
+                            merged_influence=bool(getattr(agent, "merged_influence", False)),
+                            macro_influence=bool(getattr(agent, "macro_influence", False)))
     trainer.collect_rollouts()
     buf = trainer.buffer
 

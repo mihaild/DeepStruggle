@@ -34,34 +34,34 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 import ts_engine as ts
+from bindings.engine_ids import card_id, country_id
 from bindings.settle import SettleMode, settle
 
 from ai.eval import dominance
 from ai.eval.playout import Sampler, check_finished, make_env, model_view
 from ai.stats import wilson_interval
 
-# --- card ids, from engine/include/ts/constants.hpp -------------------------------------------
-DUCK_AND_COVER = 4
-FIVE_YEAR_PLAN = 5
-OLYMPIC_GAMES = 20
-CIA_CREATED = 26
-HOW_I_LEARNED = 46
-JUNTA = 47
-WE_WILL_BURY_YOU = 50
-LONE_GUNMAN = 62
-GRAIN_SALES = 67
-STAR_WARS = 85
-KAL_007 = 89
-ORTEGA_ELECTED = 91
-TEAR_DOWN_THIS_WALL = 96
+# --- card ids, read from the engine by name -----------------------------------------------------
+DUCK_AND_COVER = card_id("Duck and Cover")
+FIVE_YEAR_PLAN = card_id("Five Year Plan")
+OLYMPIC_GAMES = card_id("Olympic Games")
+CIA_CREATED = card_id("CIA Created")
+HOW_I_LEARNED = card_id("How I Learned to Stop Worrying")
+JUNTA = card_id("Junta")
+WE_WILL_BURY_YOU = card_id("\u201cWe Will Bury You\u201d")
+LONE_GUNMAN = card_id("\u201cLone Gunman\u201d")
+GRAIN_SALES = card_id("Grain Sales to Soviets")
+STAR_WARS = card_id("Star Wars")
+KAL_007 = card_id("Soviets Shoot Down KAL-007")
+ORTEGA_ELECTED = card_id("Ortega Elected in Nicaragua")
+TEAR_DOWN_THIS_WALL = card_id("Tear Down this Wall")
 
 #: Country ids, likewise. Ortega's free coup reaches Cuba, the one battleground adjacent to
 #: Nicaragua, so US influence there is what makes the card dangerous to hold.
-CUBA = 71
+CUBA = country_id("Cuba")
 
-#: effect_bits::NUCLEAR_SUBS_ACTIVE. The bit values are not bound to Python, so this mirrors
-#: engine/include/ts/constants.hpp:304 and is asserted against the engine in the tests.
-NUCLEAR_SUBS_ACTIVE = 1 << 13
+#: effect_bits::NUCLEAR_SUBS_ACTIVE, read from the engine.
+NUCLEAR_SUBS_ACTIVE = int(ts.EffectBits.NUCLEAR_SUBS_ACTIVE)
 
 EUROPE, ASIA, MIDDLE_EAST, AFRICA, CENTRAL_AMERICA, SOUTH_AMERICA = 0, 1, 2, 3, 4, 5
 

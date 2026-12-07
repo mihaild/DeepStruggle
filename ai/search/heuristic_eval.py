@@ -46,17 +46,11 @@ from typing import Dict, List, Optional
 import numpy as np
 
 import ts_engine as ts
+from bindings.engine_ids import REGION_SCORING_CARD
 
 #: Scoring card -> the region it pays for. Southeast Asia Scoring (38) is deliberately absent: it
 #: scores a set of countries rather than a `Region`, so it has no `evaluate_region` to weight.
-SCORING_CARD_FOR_REGION: Dict[int, int] = {
-    int(ts.Region.ASIA): 1,
-    int(ts.Region.EUROPE): 2,
-    int(ts.Region.MIDDLE_EAST): 3,
-    int(ts.Region.CENTRAL_AMERICA): 37,
-    int(ts.Region.AFRICA): 79,
-    int(ts.Region.SOUTH_AMERICA): 81,
-}
+SCORING_CARD_FOR_REGION: Dict[int, int] = {int(r): c for r, c in REGION_SCORING_CARD.items()}
 
 _REGIONS: List[int] = list(SCORING_CARD_FOR_REGION)
 

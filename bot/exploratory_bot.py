@@ -14,7 +14,7 @@ except ImportError:
         sys.path.insert(0, _build)
     import ts_engine
 
-from bot.base_bot import BaseBot
+from bot.base_bot import CONFIRM_DONE_FLAG, BaseBot
 
 
 class ExploratoryBot(BaseBot):
@@ -35,7 +35,7 @@ class ExploratoryBot(BaseBot):
             # The engine guarantees CONFIRM_DONE is legal whenever no other action is
             # (its own anti-deadlock fallback), regardless of allow_early_stop -- flags=0
             # here would be a real (illegal) target/card/mode, not a pass.
-            return {"decision_type": d_type, "primary_id": 0, "secondary_id": 0, "flags": 0x80}
+            return {"decision_type": d_type, "primary_id": 0, "secondary_id": 0, "flags": CONFIRM_DONE_FLAG}
 
         # 1. SELECT_CARD (1)
         if d_type == 1:
@@ -104,7 +104,7 @@ class ExploratoryBot(BaseBot):
             # Check if stopping early (e.g. 5% chance if allowed); valid_ids is non-empty here,
             # the empty case having already returned CONFIRM_DONE above.
             if allow_early_stop and self.rng.random() < 0.05:
-                return {"decision_type": d_type, "primary_id": 0, "secondary_id": 0, "flags": 0x80}
+                return {"decision_type": d_type, "primary_id": 0, "secondary_id": 0, "flags": CONFIRM_DONE_FLAG}
 
             # No dice in the action (this used to put two random "rolls" in secondary_id and
             # flags): a coup or realignment is rolled by the engine from its own RNG.

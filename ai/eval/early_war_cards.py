@@ -37,7 +37,7 @@ from ai.eval.card_probe import (DECOLONIZATION, DE_STALINIZATION, MODE_NAMES, No
 from ai.eval.positions import select_card_action
 from tools.lib.corpus_paths import corpus_path
 
-EVENT, OPS, SPACE = 0, 1, 2
+EVENT = int(ts.Resolution.EVENT)
 EARLY_WAR_TURNS = (1, 2, 3)
 
 

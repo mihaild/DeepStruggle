@@ -36,12 +36,13 @@ _root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _root not in sys.path:
     sys.path.insert(0, _root)
 
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+import ts_engine as ts  # noqa: E402
+from bindings.ts_env import TsVectorizedEnv, model_obs_features, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from ai.eval.critic_boundary import _auc  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 
-_GLOBAL = 84 * 26 + 110 * 14
+_GLOBAL = ts.OBS_GLOBAL_OFFSET
 _OBS = _GLOBAL + 100                                       # the v2.3 base layout
 _PHASE, _TURN = _GLOBAL + 9, _GLOBAL + 6
 PHASES = {0: "setup", 1: "headline", 2: "action round"}
@@ -50,7 +51,11 @@ PHASES = {0: "setup", 1: "headline", 2: "action round"}
 @torch.no_grad()
 def collect(model: nn.Module, dev: torch.device, games: int, envs: int, record_prob: float,
             seed: int, raw_obs: bool = False) -> Dict[str, np.ndarray]:
+    # Both seats in the network's own feature set; masks in E4 (main refuses a merged or macro network).
+    features = model_obs_features(model)
+    refuse_learned_order(features, "oracle_sizing")
     env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env.set_obs_features(features, features)
     obs, masks, _ = env.reset_all()
     rng = np.random.default_rng(seed)
     gen = torch.Generator(device=dev).manual_seed(seed)
@@ -171,6 +176,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     require_fresh()
     dev = torch.device(a.device if torch.cuda.is_available() else "cpu")
     agent = NeuralAgent.from_checkpoint(a.checkpoint, device=str(dev))
+    if getattr(agent, "merged_influence", False) or getattr(agent, "macro_influence", False):
+        raise SystemExit(f"{a.checkpoint} decides in the merged (E4.1) or macro view; collect masks in E4")
     model = agent.model.eval()
     d = collect(model, dev, a.games, a.envs, a.record_prob, a.seed, a.raw_obs)
     games = np.unique(d["game"])

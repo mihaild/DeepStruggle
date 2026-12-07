@@ -60,6 +60,7 @@ import ts_engine as ts
 
 from ai.eval.paired_playouts import compare, decider, pair_start, paired_diff
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import legal_mask, observe
 from tools.lib.corpus_driver import load_policy, require_e4_view, state_from_token
 from tools.lib.hidden_draws import ManyDraws, step_outcomes
 from tools.lib.jsonl import read_jsonl, sha256_file, write_jsonl
@@ -288,8 +289,9 @@ class Picker:
 
     def pick(self, st: ts.GameState, seed: int) -> int:
         if self.logits is not None:
-            obs = np.asarray(ts.extract_observation_features(st, decider(st), self.features), dtype=np.float32)
-            mask = np.asarray(ActionEncoder.get_legal_mask(st), dtype=np.uint8)
+            # A bank position carries no seats: seat the network's decider first (PLACEMENT_LEGAL / ORDER observe it).
+            mask = legal_mask(st, False, self.features)
+            obs = observe(st, decider(st), self.features)
             return int(np.asarray(self.logits(obs[None], mask[None]))[0].argmax())
         assert self.agent is not None
         if isinstance(self.agent, Reseedable):

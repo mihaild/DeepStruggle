@@ -13,6 +13,7 @@
  * The Cache API exists only in a secure context (https, localhost); elsewhere every load is a
  * download, as before.
  */
+import { sha256Hex } from "../game/sha256";
 
 const CACHE_NAME = "ts-models-v1";
 /** Each model is ~12 MB; the oldest stored go first beyond this many. */
@@ -38,11 +39,6 @@ export async function hfFileSha256(repo: string, revision: string, path: string)
   const entries: Array<{ path: string; lfs?: { oid?: string } }> = await res.json();
   const oid = entries.find((e) => e.path === path)?.lfs?.oid;
   return oid && /^[0-9a-f]{64}$/.test(oid) ? oid : null;
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
-  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export async function cachedModel(sha256: string): Promise<Uint8Array | null> {

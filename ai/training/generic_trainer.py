@@ -1409,6 +1409,55 @@ def record_start_steps(metadata_path: str, steps: int) -> None:
         json.dump(meta, f, indent=2)
 
 
+#: The metadata fields that define a learning-rate schedule: a continuation leg whose fields all match its
+#: predecessor's is the same schedule, still counting from where that one started.
+_LR_SCHEDULE_FIELDS: Final = ("lr", "lr_schedule", "lr_schedule_every", "lr_schedule_values", "lr_schedule_span",
+                              "lr_min")
+
+
+def resolve_lr_schedule_start(given: Optional[int], resume_steps: int, legs: Sequence[Dict[str, Any]],
+                              in_place: bool) -> int:
+    """The step the learning-rate schedule counts from (P28 step 2).
+
+    An explicit --lr-schedule-start wins. A new run or a branch counts from its own start, so a schedule
+    switched on at a resume point leaves the steps already trained as they were. An unchanged continuation
+    in place (`legs`: the run's metadata legs, this one last) keeps counting from where the schedule began:
+    restarting it at each leg ran a step schedule's first rate again (R8 continued at 165M ran 3e-4 at 230M,
+    not 3e-5). It walks back through the legs with the same schedule and takes the earliest one's start --
+    its recorded resolution, or its explicit start, or the step it started from.
+    """
+    if given is not None:
+        return int(given)
+    if not in_place or len(legs) < 2:
+        return int(resume_steps)
+    current = legs[-1]
+    start = int(resume_steps)
+    for leg in reversed(legs[:-1]):
+        if any(leg.get(k) != current.get(k) for k in _LR_SCHEDULE_FIELDS):
+            break
+        if leg.get("lr_schedule_start_resolved") is not None:
+            return int(leg["lr_schedule_start_resolved"])
+        if leg.get("lr_schedule_start") is not None:
+            return int(leg["lr_schedule_start"])
+        start = int(leg.get("start_steps", 0) or 0)
+    return start
+
+
+def record_lr_schedule_start(metadata_path: str, start: int) -> None:
+    """Note the step this leg's learning-rate schedule counts from, once resolved, so a later
+    continuation keeps it and launch_flags.py can show it."""
+    try:
+        with open(metadata_path, encoding="utf-8") as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        return
+    meta["lr_schedule_start_resolved"] = int(start)
+    if meta.get("legs"):
+        meta["legs"][-1]["lr_schedule_start_resolved"] = int(start)
+    with open(metadata_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+
+
 def locate_pool_members(saved_pool: Dict[str, Any],
                         run_snapshots: Dict[int, str]) -> Tuple[List[int], List[str]]:
     """The recorded pool members whose weights can still be found: (steps, paths), in order.
@@ -2130,13 +2179,14 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
 #: a rule bit (ENG-9): no width, the rule the network's seat plays. So are `canonical_first` / `canonical_last`
 #: (P43): every placement run placed in non-decreasing country rank, most important first or last, one action
 #: sequence per board (at most one of the two).
-OBS_FEATURE_BITS: Dict[str, int] = {"ops_budget": 1 << 1, "headline_reveal": 1 << 2,
-                                    "opp_event_gated": 1 << 3, "canonical_first": 1 << 4,
-                                    "canonical_last": 1 << 5, "canonical_learned": 1 << 6,
-                                    "placement_legal": 1 << 7, "placement_order": 1 << 8,
-                                    "uncapped_deficit": 1 << 11, "honest_context": 1 << 12,
-                                    "relative_effects": 1 << 13, "last_play": 1 << 14,
-                                    "own_known": 1 << 15}
+#: The bit of each feature a network can be trained with, read from the engine (ts.OBS_FEATURE_<NAME>) rather than
+#: kept as a second copy of engine/include/ts/game_state.hpp's numbers. own_event_gated and always_ask_discard are
+#: rule bits a person plays and no network does, so they have no training name.
+OBS_FEATURE_BITS: Dict[str, int] = {
+    name: int(getattr(ts, f"OBS_FEATURE_{name.upper()}"))
+    for name in ("ops_budget", "headline_reveal", "opp_event_gated", "canonical_first", "canonical_last",
+                 "canonical_learned", "placement_legal", "placement_order", "uncapped_deficit", "honest_context",
+                 "relative_effects", "last_play", "own_known")}
 #: A new network's set when `--obs-features` is not given: headline_reveal since E8 (owner, 2026-10-20),
 #: plus opp_event_gated since 2026-11-06 (E8.1), plus three view fixes since 2026-11-26 (owner): uncapped_deficit
 #: (board slots 24-25 without their cap of 10 points), honest_context (the decision-context slots 80-82, 86 and 87 say
@@ -4048,8 +4098,15 @@ def train_pipeline(
     # this run's starting point, and an eval of it costs real time, so both have to see
     # the resumed policy rather than a fresh initialisation.
     # P28 step 2. The schedule counts from where this run starts unless told otherwise, so a
-    # schedule switched on at a resume point leaves the steps already trained as they were.
-    _lr_start = int(trainer.total_env_steps) if lr_schedule_start is None else int(lr_schedule_start)
+    # schedule switched on at a resume point leaves the steps already trained as they were; an
+    # unchanged continuation in place keeps counting from where its schedule began.
+    try:
+        with open(metadata_path, encoding="utf-8") as f:
+            _legs = list(json.load(f).get("legs") or [])
+    except (OSError, ValueError):
+        _legs = []
+    _lr_start = resolve_lr_schedule_start(lr_schedule_start, int(trainer.total_env_steps), _legs, bool(in_place))
+    record_lr_schedule_start(metadata_path, _lr_start)
 
     def _lr_now(steps: int) -> float:
         return scheduled_lr(steps, lr, lr_schedule, start=_lr_start, every=int(lr_schedule_every),

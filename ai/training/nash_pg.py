@@ -2576,6 +2576,11 @@ class BaseNashPGTrainer:
                 learner_np = np.ones(self.num_envs, dtype=bool)
             if self.searched_opp is not None:
                 learner_np = self.searched_opp.learner_acts(_dp, learner_np)
+            # Whose seat each decision is, before any override below (the seeders, random setups, the event
+            # forcer, active search) turns a forced learner move into an environment move: the learner's seat
+            # record (--update-learner-rows-only) is about the seat, not about who chose this move, and read
+            # from the overridden mask it recorded the opponent's seat at every forced learner decision.
+            _learner_seat_np = np.array(learner_np, dtype=bool, copy=True)
             if self.learner_rule is not None:
                 # P58: the rule restricts the mask of the learner's rows before anything reads it, so the sampled
                 # move, the stored log-prob, the stored mask and the update all see the restricted distribution.
@@ -2917,7 +2922,7 @@ class BaseNashPGTrainer:
                     self._learner_seat_rows = np.zeros((self.buffer.buffer_size, self.num_envs), dtype=np.int8)
                 _acting = np.asarray(self._info["acting_players"], dtype=np.int8)
                 self._learner_seat_rows[self.buffer.step] = np.where(
-                    self._selfplay_mask, 0, np.where(np.asarray(learner_np, dtype=bool), _acting, -_acting))
+                    self._selfplay_mask, 0, np.where(_learner_seat_np, _acting, -_acting))
             if self.value_selfplay_only or self.value_learner_only:
                 if self._value_rows is None or tuple(self._value_rows.shape) != (self.buffer.buffer_size, self.num_envs):
                     self._value_rows = torch.ones((self.buffer.buffer_size, self.num_envs), dtype=torch.float32,

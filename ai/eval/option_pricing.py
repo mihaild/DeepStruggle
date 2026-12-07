@@ -45,7 +45,7 @@ import ts_engine as ts
 from ai.eval.paired_playouts import decider
 from ai.search.turn_pricing import Candidate, Nested, forward, price, priceable
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import model_obs_features
+from bindings.ts_env import legal_mask, model_obs_features, refuse_learned_order
 from tools.lib.game_loop import GameLoop, SettlePolicy
 from ai.eval.loading import load_for_eval
 from tools.lib.self_play import generate_self_play_replay
@@ -78,6 +78,17 @@ def _focus(st: ts.GameState, legal: Sequence[int], targets: Sequence[int],
     return 0, -1
 
 
+def _new_game(seed: int, features: int) -> ts.GameState:
+    """A fresh game with both seats playing the rules of the network's feature set: it plays both sides
+    here, and `generate_self_play_replay` seats its replays the same way, so a priced position and the
+    replay drawn from it are the same game."""
+    st = ts.GameState()
+    ts.Engine.init_game(st, int(seed))
+    st.seat_obs_features(ts.Player.US, int(features))
+    st.seat_obs_features(ts.Player.USSR, int(features))
+    return st
+
+
 class _Recorder:
     """A greedy source for GameLoop that notes every decision's move and samples candidates."""
 
@@ -91,7 +102,7 @@ class _Recorder:
 
     def choose(self, st: ts.GameState, /) -> Optional[ts.MicroAction]:
         mover = decider(st)
-        mask = np.asarray(ActionEncoder.get_legal_mask(st), dtype=np.uint8)
+        mask = legal_mask(st, False, self.feats)
         obs = np.asarray(ts.extract_observation_features(st, mover, self.feats), dtype=np.float32)
         lg, _ = forward(self.model, obs[None], mask[None], self.device)
         legal = np.flatnonzero(mask)
@@ -118,8 +129,7 @@ def play_games(model: Any, device: torch.device, seeds: Sequence[int], sample_p:
     cands: List[Candidate] = []
     for g, seed in enumerate(seeds):
         rec = Game(seed=int(seed))
-        st = ts.GameState()
-        ts.Engine.init_game(st, int(seed))
+        st = _new_game(int(seed), model_obs_features(model))
         src = _Recorder(model, device, g, rec, cands, sample_p, max_options, rng, targets, headline_targets)
         GameLoop(st, {ts.Player.US: src, ts.Player.USSR: src},
                  settle=SettlePolicy.RECORD_FORCED).run()
@@ -127,11 +137,11 @@ def play_games(model: Any, device: torch.device, seeds: Sequence[int], sample_p:
     return games, cands
 
 
-def rebuild(seed: int, choices: Sequence[int]) -> ts.GameState:
+def rebuild(seed: int, choices: Sequence[int], features: int) -> ts.GameState:
     """The position before decision len(choices) of the game, rebuilt from its seed and moves the
-    way the replay writer rebuilds it (GameLoop, forced steps settled)."""
-    st = ts.GameState()
-    ts.Engine.init_game(st, int(seed))
+    way the replay writer rebuilds it (GameLoop, forced steps settled), both seats in `features`
+    (the playing network's set, as `play_games` seated them)."""
+    st = _new_game(int(seed), features)
 
     class _Prefix:
         def __init__(self) -> None:
@@ -199,9 +209,8 @@ def continue_record(model: Any, device: torch.device, seed: int, prefix: Sequenc
     """The decisions after `prefix` to the end of `turn` in the real game: the opponent greedy, the
     decider's next `lookahead` small decisions priced (depth 1) as in the depth-2 mode -- so a replay
     of prefix + these shows the follow-up the verdict assumed, in the real deal."""
-    st = ts.GameState()
-    ts.Engine.init_game(st, int(seed))
     feats = model_obs_features(model)
+    st = _new_game(int(seed), feats)
     out: List[int] = []
     rng = random.Random(rseed)
 
@@ -215,7 +224,7 @@ def continue_record(model: Any, device: torch.device, seed: int, prefix: Sequenc
                 self.k += 1
                 return ts.ActionMask.decode_flat_action(s, int(prefix[self.k - 1]))
             mover = decider(s)
-            mask = np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8)
+            mask = legal_mask(s, False, feats)
             obs = np.asarray(ts.extract_observation_features(s, mover, feats), dtype=np.float32)
             lg, _ = forward(model, obs[None], mask[None], device)
             legal = [int(a) for a in np.flatnonzero(mask)]
@@ -305,6 +314,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # Every mask here, and the turn-end pricing's, is in the E4 view: a merged-view network is
     # refused rather than priced as a policy it is not.
     model = load_for_eval(args.model, device, merged_ok=False).model
+    # GameLoop gives no CANONICAL_LEARNED (V3) run its order.
+    refuse_learned_order(model_obs_features(model), "option_pricing")
     rng = random.Random(args.seed)
     seeds = [args.seed + i for i in range(args.games)]
     games, all_cands = play_games(model, device, seeds, args.sample, args.max_options, rng,
@@ -322,7 +333,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     def replay_pair(r: str, c: Candidate, a_opt: int, b_opt: int, b_tail: Sequence[int] = ()) -> Dict[str, str]:
         g = games[c.game]
-        if rebuild(g.seed, g.choices[:c.choice]).to_save_json() != c.state.to_save_json():
+        if rebuild(g.seed, g.choices[:c.choice], model_obs_features(model)).to_save_json() != c.state.to_save_json():
             raise RuntimeError(f"example {r}: the rebuilt position differs from the priced one")
         files = {}
         for tag, opt, tail in (("A", a_opt, ()), ("B", b_opt, b_tail)):

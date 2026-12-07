@@ -1,7 +1,7 @@
 import gzip
 import json
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -46,6 +46,48 @@ def _side_obs_features(game: Dict[str, Any], player: "ts.Player") -> int:
     return int(game.get(key, 0))
 
 
+def replay_games(games: Iterable[Dict[str, Any]], merged: Optional[bool],
+                 strict: bool = False) -> Iterator[ReplayedDecision]:
+    """The one replay loop: every recorded decision of every game, at its replayed position.
+
+    `merged` is the action view the games were played in: a bool for a dataset whose sidecar
+    names one view for both seats (tools/generate_policy_targets.py), None to read each side's
+    view from the game record (tools/generate_dataset.py, `_side_merged`). A composed E4.1
+    action is applied as the two E4 steps it names. Each seat is seated with the feature set the
+    record says it played (`_side_obs_features`), so the mask is the rule that seat played.
+
+    Datasets are generated through VectorizedBatchRunner::step_flat_all, which resolves
+    ROLL_DIE chance nodes internally and therefore records only player decisions. The same
+    chance nodes are drained here or the replay stalls at the first die roll, misapplies every
+    subsequent recorded action, and diverges the RNG stream along with the hands.
+
+    A record the replay cannot play -- an empty mask, or a demonstrated action outside it --
+    ends that game: a desynchronised replay is a different game from there on, and training
+    on it would regress cross-entropy against masked logits. `strict` raises instead, for a
+    caller whose games must replay whole.
+    """
+    for game in games:
+        st = ts.GameState()
+        ts.Engine.init_game(st, game["seed"])
+        for seat in (ts.Player.US, ts.Player.USSR):
+            st.seat_obs_features(seat, _side_obs_features(game, seat))
+        for rec in game["actions"]:
+            drain_chance(st)
+            p = st.ctx().decision_player if st.ctx().decision_player != ts.Player.NONE else st.phasing_player
+            view = _side_merged(game, p) if merged is None else merged
+            # The seats were seated from the record above; the replay must not reseat them.
+            mask = legal_mask(st, view, None)
+            flat_act = int(rec["flat_action"])
+            if mask.sum() == 0 or flat_act < 0 or flat_act >= mask.shape[0] or mask[flat_act] == 0:
+                if strict:
+                    raise RuntimeError(f"game {game.get('game_id')} desynchronised on replay: "
+                                       "the engine is not the one that generated it")
+                break
+            yield ReplayedDecision(game=game, record=rec, state=st, player=p, mask=mask, action=flat_act)
+            # Raises if the engine refuses an action its own mask offered (an engine defect).
+            ts.Engine.step_flat(st, flat_act, False, view)
+
+
 class WarmupDataset:
     """
     Forward-compatible Warmup Dataset Loader.
@@ -75,39 +117,8 @@ class WarmupDataset:
 
     def _replay(self, max_games: Optional[int],
                 merged: Optional[bool]) -> Iterator[ReplayedDecision]:
-        """The one replay loop: every recorded decision of every game, at its replayed position.
-
-        `merged` is the action view the games were played in: a bool for a dataset whose sidecar
-        names one view for both seats (tools/generate_policy_targets.py), None to read each side's
-        view from the game record (tools/generate_dataset.py, `_side_merged`). A composed E4.1
-        action is applied as the two E4 steps it names.
-
-        Datasets are generated through VectorizedBatchRunner::step_flat_all, which resolves
-        ROLL_DIE chance nodes internally and therefore records only player decisions. The same
-        chance nodes are drained here or the replay stalls at the first die roll, misapplies every
-        subsequent recorded action, and diverges the RNG stream along with the hands.
-
-        A record the replay cannot play -- an empty mask, or a demonstrated action outside it --
-        ends that game: a desynchronised replay is a different game from there on, and training
-        on it would regress cross-entropy against masked logits.
-        """
-        for game in self._games(max_games):
-            st = ts.GameState()
-            ts.Engine.init_game(st, game["seed"])
-            for seat in (ts.Player.US, ts.Player.USSR):
-                st.seat_obs_features(seat, _side_obs_features(game, seat))
-            for rec in game["actions"]:
-                drain_chance(st)
-                p = st.ctx().decision_player if st.ctx().decision_player != ts.Player.NONE else st.phasing_player
-                view = _side_merged(game, p) if merged is None else merged
-                # The seats were seated from the record above; the replay must not reseat them.
-                mask = legal_mask(st, view, None)
-                flat_act = int(rec["flat_action"])
-                if mask.sum() == 0 or flat_act < 0 or flat_act >= mask.shape[0] or mask[flat_act] == 0:
-                    break
-                yield ReplayedDecision(game=game, record=rec, state=st, player=p, mask=mask, action=flat_act)
-                # Raises if the engine refuses an action its own mask offered (an engine defect).
-                ts.Engine.step_flat(st, flat_act, False, view)
+        """Every recorded decision of every game of this dataset (`replay_games`)."""
+        return replay_games(self._games(max_games), merged)
 
     @staticmethod
     def _returns(game: Dict[str, Any], player: "ts.Player") -> Tuple[float, float]:

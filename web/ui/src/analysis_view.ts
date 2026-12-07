@@ -14,7 +14,7 @@
  * carries the sum of all of them -- the probability the model puts on choosing influence at all.
  */
 import { GameState } from "./types";
-import { engineLayout } from "./engine/layout";
+import { engineLayout, isConfirmDone } from "./engine/layout";
 import {
   BadgeMark, clearDecorations, fmtP, htmlBadge, probColor, svgBadge, valueSidesHtml,
 } from "./trace_view";
@@ -87,8 +87,6 @@ interface ModelList {
   loose: string[];
 }
 
-const FLAG_CONFIRM_DONE = 0x80;
-
 /** The run select's value for checkpoints outside any run (its label is `analysis:local.looseGroup`). */
 const LOOSE_GROUP = "(loose checkpoints)";
 const TOP_LISTED = 8;
@@ -107,7 +105,7 @@ function snapshotLabel(name: string): string {
 
 /** What a HUD button with these attributes sends, as a lookup key. */
 function clickKey(primary: number, flags: number): string {
-  return (flags & FLAG_CONFIRM_DONE) ? "done" : `p${primary}`;
+  return isConfirmDone({ primary_id: primary, flags }) ? "done" : `p${primary}`;
 }
 
 function esc(s: string): string {
@@ -691,8 +689,9 @@ export class AnalysisPanel {
     const dType = state.decision_context?.decision_type;
     if (dType === undefined || a.decision_type !== dType) return;
     const favIdx = this.favourite() ?? a.policy.argmax_idx;
-    const DT = engineLayout()?.decision_types;
-    if (!DT) return;
+    const L = engineLayout();
+    if (!L) return;
+    const DT = L.decision_types;
 
     type Cell = { p: number; fav: boolean; note?: string };
     const add = (m: Map<string | number, Cell>, k: string | number, p: number, fav: boolean, note?: string) => {
@@ -712,8 +711,8 @@ export class AnalysisPanel {
         continue;
       }
       add(buttons, key, c.p, fav);
-      if (dType === DT.SELECT_CARD && !(c.flags! & FLAG_CONFIRM_DONE)) cards.set(c.primary_id!, { p: c.p, fav });
-      if (dType === DT.POINT_NODE && !(c.flags! & FLAG_CONFIRM_DONE)) countries.set(c.primary_id!, { p: c.p, fav });
+      if (dType === DT.SELECT_CARD && !(c.flags! & L.action_flags.CONFIRM_DONE)) cards.set(c.primary_id!, { p: c.p, fav });
+      if (dType === DT.POINT_NODE && !(c.flags! & L.action_flags.CONFIRM_DONE)) countries.set(c.primary_id!, { p: c.p, fav });
     }
     const mark = (cell: Cell): BadgeMark => (cell.fav ? "favourite" : null);
 

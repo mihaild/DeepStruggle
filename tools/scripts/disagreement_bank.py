@@ -46,6 +46,7 @@ import ts_engine as ts
 
 from ai.eval.paired_playouts import decider
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import legal_mask, observe
 from tools.lib.corpus_driver import (feed_corpus_game, load_policy, position_token, read_corpus_game,
                                      require_e4_view, rules_json)
 from tools.lib.corpus_paths import distinct_corpus_files
@@ -129,9 +130,12 @@ def scan(paths: Sequence[str], net_spec: str, search_spec: str, kinds: Sequence[
         first = len(rows)
         counts: Dict[str, Dict[str, int]] = {k: {"decisions": 0, **{p: 0 for p in PATTERNS}} for k in kinds}
         states = [s for s, _, _ in col.seen]
-        obs = np.stack([np.asarray(ts.extract_observation_features(s, decider(s), features), dtype=np.float32)
-                        for s in states])
-        masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8) for s in states])
+        # The network reads each position with its own seat seated (a corpus position need not carry its
+        # seats), on clones so the rows below and position_token(st) read the state as the game had it. The mask
+        # first: PLACEMENT_LEGAL / ORDER observe it.
+        seated = [s.clone() for s in states]
+        masks = np.stack([legal_mask(s, False, features) for s in seated])
+        obs = np.stack([observe(s, decider(s), features) for s in seated])
         logits = net_fn(obs, masks)
         v_win = _v_win(net_spec, obs, masks)
         if hasattr(searcher, "reseed"):

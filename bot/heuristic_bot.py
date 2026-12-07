@@ -14,7 +14,7 @@ except ImportError:
         sys.path.insert(0, _build)
     import ts_engine
 
-from bot.base_bot import BaseBot
+from bot.base_bot import CONFIRM_DONE_FLAG, BaseBot
 
 
 class HeuristicBot(BaseBot):
@@ -30,7 +30,7 @@ class HeuristicBot(BaseBot):
             # anti-deadlock fallback), regardless of allow_early_stop -- e.g. a mandatory-removal
             # event (Suez Crisis, East European Unrest, Muslim Revolution, Truman Doctrine) that
             # has run out of legal targets still needs to be closed out.
-            return {"decision_type": d_type, "primary_id": 0, "secondary_id": 0, "flags": 0x80}
+            return {"decision_type": d_type, "primary_id": 0, "secondary_id": 0, "flags": CONFIRM_DONE_FLAG}
 
         # 1. SETUP: Prefer key battlegrounds
         if state.get("current_phase") == 0:  # SETUP

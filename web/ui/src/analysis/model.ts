@@ -22,6 +22,7 @@ import ortMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
 import { onnxMetadata } from "./onnx_meta";
 import { cachedModel, hfFileSha256, storeModel } from "./model_cache";
 import { hfFileUrl } from "./hf_catalog";
+import { engineLayout, obsFeatureBit } from "../engine/layout";
 
 // The runtime is served from this build, not a CDN, and single-threaded: GitHub Pages cannot send
 // the cross-origin-isolation headers threads need, and one position is well under a millisecond.
@@ -115,7 +116,31 @@ export interface Forward {
   vVp: Float32Array;      // rows
 }
 
+/**
+ * A learned-order model (P43 V3, obs_features CANONICAL_LEARNED) is refused, loudly, before a session opens. Its
+ * seat's placement runs follow the network's own priority, which the harness must hand the engine at each run's
+ * first decision (bindings/ts_env.py give_state_priority) -- the engine refuses the run's placements until it has
+ * -- and the page cannot keep that promise everywhere it plays a seat: a reload replays the stored record
+ * without the network, the rollout root's playouts give no priorities (Python's seat_tree refuses V3 too), and
+ * tools/lib/game_stats.py cannot verify such a game. Seating it anyway would stall the game at its first
+ * placement. tools/export_onnx.py refuses to export one for the same reason.
+ */
+function refuseLearnedOrder(label: string, features: number): void {
+  const layout = engineLayout();
+  if (!layout) throw new Error(`${label}: no engine loaded to check the model's observation features against`);
+  if (features & obsFeatureBit(layout, "CANONICAL_LEARNED")) {
+    throw new Error(`${label} plays the learned placement order (P43 V3, canonical_learned): its placements follow `
+      + `the network's own priority, which the page cannot give its seat on every path (a reload, the rollout root), `
+      + `so it is refused rather than left to stall at its first placement.`);
+  }
+}
+
 export class Model {
+  /** Forwards in flight: `release` waits for them before it frees the session. */
+  private running = 0;
+  private idle: Array<() => void> = [];
+  private released = false;
+
   private constructor(
     readonly source: ModelSource,
     readonly meta: ModelMeta,
@@ -136,7 +161,7 @@ export class Model {
    * network's logits are the base slots (`baseActionSize`); `run` pads them to the engine's width.
    */
   static async fromBytes(source: ModelSource, bytes: Uint8Array, obsSizeFor: (features: number) => number,
-                         actionSize: number, fromCache = false, baseActionSize = 220): Promise<Model> {
+                         actionSize: number, fromCache: boolean, baseActionSize: number): Promise<Model> {
     let raw: Record<string, string>;
     try {
       raw = onnxMetadata(bytes);
@@ -158,6 +183,7 @@ export class Model {
       raw,
     };
     const features = featureBits(raw);
+    refuseLearnedOrder(meta.label, features);
     let obsSize: number;
     try {
       obsSize = obsSizeFor(features);
@@ -182,7 +208,7 @@ export class Model {
   }
 
   static async fetch(source: ModelSource, obsSizeFor: (features: number) => number, actionSize: number,
-                     fileBytes?: Uint8Array, baseActionSize = 220): Promise<Model> {
+                     fileBytes: Uint8Array | undefined, baseActionSize: number): Promise<Model> {
     if (source.kind === "file") {
       if (!fileBytes) throw new Error("a dropped model needs its bytes");
       return Model.fromBytes(source, fileBytes, obsSizeFor, actionSize, false, baseActionSize);
@@ -207,6 +233,28 @@ export class Model {
   /** One forward over `rows` positions: observations and masks row-major, masks at the engine's width. A base
    *  network sees the base slots of each mask and its logits are padded with the mask's fill (P42). */
   async run(obs: Float32Array, masks: Uint8Array, rows: number): Promise<Forward> {
+    if (this.released) throw new Error(`${this.meta.label} was released: another model replaced it`);
+    this.running++;
+    try {
+      return await this.forward(obs, masks, rows);
+    } finally {
+      if (--this.running === 0) for (const wake of this.idle.splice(0)) wake();
+    }
+  }
+
+  /**
+   * Free the onnxruntime session -- its WebAssembly memory, which is otherwise kept for the page's lifetime --
+   * once no forward is using it: a forward in flight finishes first. Runs after this are refused. Called when the
+   * model is replaced (another pick, a failed reload, analysis off).
+   */
+  async release(): Promise<void> {
+    if (this.released) return;
+    this.released = true;
+    if (this.running > 0) await new Promise<void>(wake => this.idle.push(wake));
+    await this.session.release();
+  }
+
+  private async forward(obs: Float32Array, masks: Uint8Array, rows: number): Promise<Forward> {
     const own = this.meta.actionSize, full = this.engineActionSize;
     let m = masks;
     if (own < full) {

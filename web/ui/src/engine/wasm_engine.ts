@@ -8,7 +8,7 @@
  * grows, and a view into it would silently change under the caller.
  */
 import { DieRollState, EventTrackState, GameState, MicroAction, RegionScores } from "../types";
-import { ActionLayout, setEngineLayout } from "./layout";
+import { ActionFields, ActionLayout, setEngineLayout } from "./layout";
 
 /** The flat action space's layout and the engine's enums, from the engine itself (engine/layout.ts). */
 export type { ActionLayout } from "./layout";
@@ -35,7 +35,7 @@ export class WasmEngine {
     this.baseActionSize = M._ts_base_action_size();
     this.layout = JSON.parse(this.str(M._ts_action_layout_json()));
     this.stateSize = M._ts_state_size();
-    setEngineLayout(this.layout);
+    setEngineLayout(this.layout, (a, resolvingCard) => this.encodeFlat(a, resolvingCard));
   }
 
   /**
@@ -175,6 +175,14 @@ export class WasmEngine {
     const p = ptr >> 2;
     const h = this.M.HEAP32;
     return { decision_type: h[p], primary_id: h[p + 1], secondary_id: h[p + 2], flags: h[p + 3] };
+  }
+
+  /** The flat index of a MicroAction at a decision resolving `resolvingCard` (the engine's
+   *  ActionMask::encode_micro_action_212, which reads only that card of the position); null where no slot
+   *  encodes it. Any snapshot's decision can be encoded, not only the position held. */
+  encodeFlat(a: ActionFields, resolvingCard: number): number | null {
+    const idx = this.M._ts_encode_flat(resolvingCard, a.decision_type, a.primary_id, a.secondary_id ?? 0, a.flags ?? 0);
+    return idx >= 0 ? idx : null;
   }
 
   isMergedInfluenceAction(idx: number): boolean {

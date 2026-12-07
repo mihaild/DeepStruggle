@@ -37,7 +37,7 @@ from ai.eval.policy_readout import (
 )
 from ai.eval.replay_critic import load_actions, verify
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import check_obs_width
+from bindings.ts_env import check_obs_width, legal_mask, model_obs_features, observe
 from tools.lib.engine_fingerprint import fingerprint as engine_fingerprint, require_fresh
 from tools.lib.game_step import drain_chance
 from tools.lib.player_agent import NeuralAgent, load_agent
@@ -71,6 +71,7 @@ def annotate(
     state = ts.GameState()
     ts.Engine.init_game(state, seed)
     drain_chance(state, context="annotate_replay chance node")
+    features = model_obs_features(model)
 
     by_index = {int(s["step_index"]): s for s in doc["steps"]}
 
@@ -97,13 +98,17 @@ def annotate(
         if n_legal <= 1:
             policy = unasked_readout(flat, state)
         else:
-            obs_np = np.asarray(
-                ts.extract_observation(state, _acting(state)), dtype=np.float32).reshape(1, -1)
+            # The model reads the position as it would decide it: its own feature set, its seat (on a
+            # copy -- the re-drive keeps the replay's game). A recorded move its seat does not allow
+            # is listed (`include`) at probability 0.
+            seated = state.clone()
+            own_mask = legal_mask(seated, False, features).reshape(1, -1)
+            obs_np = observe(seated, _acting(seated), features).reshape(1, -1)
             device = next(model.parameters()).device
             _, policy = read_policy(
                 model,
                 torch.from_numpy(obs_np).float().to(device),
-                torch.from_numpy(mask_np).to(device),
+                torch.from_numpy(own_mask).to(device),
                 temperature=1.0,
                 deterministic=True,   # nothing is being played; do not touch the torch RNG
                 state=state,
@@ -116,7 +121,8 @@ def annotate(
             # "chosen" fields must describe it and not the model's own preference. `include`
             # guarantees it is listed even when it falls below the floor -- which is precisely
             # the case worth reading.
-            p_recorded = next(e["p"] for e in policy["top"] if e["idx"] == flat)
+            # 0.0 when the model's own seat does not allow the recorded move (unlisted with top_k 0).
+            p_recorded = next((e["p"] for e in policy["top"] if e["idx"] == flat), 0.0)
             policy["chosen_idx"] = flat
             policy["p_chosen"] = p_recorded
             policy["p_chosen_sampled"] = p_recorded
@@ -207,6 +213,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     agent = load_agent(args.model, device=args.device)
     if not isinstance(agent, NeuralAgent):
         print(f"--model must be a checkpoint, not {args.model!r}", file=sys.stderr)
+        return 2
+    if agent.merged_influence or agent.macro_influence:
+        print(f"--model {args.model!r} decides in the merged / macro view; a replay's moves and this "
+              f"annotator's masks are E4", file=sys.stderr)
         return 2
     model = agent.model
     model.eval()

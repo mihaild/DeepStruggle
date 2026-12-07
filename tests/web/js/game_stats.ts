@@ -11,7 +11,7 @@ import { GameSession } from "../../../web/ui/src/game/session";
 import { MoveHow, Submission, buildSubmission, decodeLog } from "../../../web/ui/src/game/record";
 import { D1Database, D1Statement, handle, invalid } from "../../../web/stats_worker/src/handler";
 import { SEATS, sideRules } from "../../../web/ui/src/game/seats";
-import { replayToPosition, withModelBits } from "../../../web/ui/src/game/resume";
+import { personRuleCandidates, replayToPosition, withModelBits } from "../../../web/ui/src/game/resume";
 
 const engine = await WasmEngine.load(pathToFileURL(process.argv[2]).href);
 const BUILD = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false, engine_fingerprint: engine.fingerprint };
@@ -207,15 +207,22 @@ const db: D1Database = {
     return st;
   },
 };
-const env = { DB: db, ALLOWED_ORIGINS: "https://mihaild.github.io,http://localhost:5173", RATE_PER_HOUR: "3" };
-async function post(body: unknown, origin = "https://mihaild.github.io") {
+const env = { DB: db, ALLOWED_ORIGINS: "https://mihaild.github.io,http://localhost:5173", RATE_PER_HOUR: "3",
+              IP_SALT: "test-salt" };
+async function post(body: unknown, origin = "https://mihaild.github.io", using: typeof env = env) {
   const res = await handle(new Request("https://stats.example/games", {
     method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }), env);
+  }), using);
   return { status: res.status, body: await res.json().catch(() => null), cors: res.headers.get("Access-Control-Allow-Origin") };
 }
 const noLogin = { ...clean, playdek: { login: "", rating: 1650 } };
+// A Worker deployed without its IP_SALT secret stores nothing (it would keep an unsalted address hash).
+const unsalted = { ...env, IP_SALT: "" };
+const rowsBeforeUnsalted = rows.size;
+const noSalt = await post({ ...clean, id: "d0000000-0000-0000-0000-000000000000" }, "https://mihaild.github.io", unsalted);
+const noSaltStoredNothing = rows.size === rowsBeforeUnsalted;
 const responses = {
+  no_salt: noSalt,
   first: await post(clean),
   again: await post(clean),
   other_origin: await post({ ...messy, id: "f0000000-0000-0000-0000-000000000000" }, "https://evil.example"),
@@ -230,5 +237,6 @@ const stored = rows.get(clean.id)!;
 console.log(JSON.stringify({
   fingerprint: engine.fingerprint, clean, messy, resumed, seated_resume: seatedResume, roundtrip,
   invalid_clean: invalid(clean), invalid_no_login: invalid(noLogin),
-  responses, stored_body_is_submission: stored[19] === JSON.stringify(clean),
+  responses, stored_body_is_submission: stored[19] === JSON.stringify(clean), no_salt_stored_nothing: noSaltStoredNothing,
+  person_rules: personRuleCandidates(engine.currentRules),
 }));

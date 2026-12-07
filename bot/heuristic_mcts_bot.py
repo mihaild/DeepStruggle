@@ -27,6 +27,7 @@ import numpy as np
 import ts_engine as ts
 from ai.search.heuristic_mcts import HeuristicMCTSConfig, make_heuristic_mcts_agent
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import legal_mask
 from bot.base_bot import BaseBot
 
 
@@ -68,7 +69,7 @@ class HeuristicMCTSBot(BaseBot):
         if player == ts.Player.NONE:
             player = state.phasing_player
         flat = self.select_flat_action(state, player)
-        legal = np.asarray(ts.Engine.get_flat_action_mask(state))
+        legal = legal_mask(state, False, None)     # a rule-based search: seats nobody, plays the state's seats
         if not legal[flat]:
             # Refused rather than fixed up. An illegal action here means the search and the mask
             # disagree, and the loop would re-offer the same node forever while the bot kept

@@ -13,20 +13,13 @@ from __future__ import annotations
 from typing import Dict, List, Tuple
 
 import ts_engine as ts
+from bindings.engine_ids import REGION_SCORING_CARD, SOUTHEAST_ASIA_SCORING
 
 NUM_COUNTRIES: int = 84
 
 #: Each regional scoring card and the region it scores.
 REGION_SCORING_CARDS: Dict[int, Tuple[ts.Region, str]] = {
-    1: (ts.Region.ASIA, "ASIA"),
-    2: (ts.Region.EUROPE, "EUROPE"),
-    3: (ts.Region.MIDDLE_EAST, "MIDDLE EAST"),
-    37: (ts.Region.CENTRAL_AMERICA, "CENTRAL AMERICA"),
-    79: (ts.Region.AFRICA, "AFRICA"),
-    81: (ts.Region.SOUTH_AMERICA, "SOUTH AMERICA"),
-}
-
-SOUTHEAST_ASIA_SCORING: int = 38
+    c: (r, r.name.replace("_", " ")) for r, c in REGION_SCORING_CARD.items()}
 
 
 def _side_name(player: ts.Player) -> str:

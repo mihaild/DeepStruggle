@@ -878,6 +878,21 @@ NB_MODULE(ts_engine, m) {
             return d;
         });
 
+    // The Space Race track as the engine plays it, so rules/rules.json's copy (which the page and the docs read) is
+    // tested against it (tests/bindings/test_rules_spec_matches_engine.py).
+    m.def("space_box_info", [](uint8_t box) {
+              if (box > 8) throw std::out_of_range("Space Race box must be 0..8");
+              const auto& b = ts::SpaceRace::get_box_info(box);
+              nb::dict d;
+              d["min_ops"] = b.min_ops;
+              d["max_roll"] = b.max_roll;
+              d["vp_first"] = b.vp_first;
+              d["vp_second"] = b.vp_second;
+              return d;
+          }, nb::arg("box"),
+          "The Space Race box `box` (0 = start, 1..8): the Ops an attempt needs, the highest successful roll, "
+          "and the VP for reaching it first and second.");
+
     m.def("state_to_dict", &game_state_to_dict, "Convert GameState to Python dictionary");
     m.def("state_from_save_dict", &game_state_from_save_dict,
           "Rebuild a position from to_save_dict output, mid-game included. Missing keys take their "
@@ -1779,6 +1794,16 @@ NB_MODULE(ts_engine, m) {
     //: The width under a name that carries no version. There is one layout, and code saying
     //: OBS_SIZE cannot be misread as choosing between several.
     m.attr("OBS_SIZE") = static_cast<int>(ts::OBS_SIZE_V23);
+    //: The base layout's blocks and the named slots Python reads, so no module re-derives them: 84 board rows of
+    //: OBS_BOARD_FEATURES, 110 card rows of OBS_CARD_FEATURES, then the global block at OBS_GLOBAL_OFFSET (its
+    //: decision context from OBS_GLOBAL_CONTEXT). Literal global slots the engine does not name are pinned against
+    //: observations by tests/bindings/test_obs_slot_constants.py.
+    m.attr("OBS_BOARD_FEATURES") = static_cast<int>(ts::V23_BOARD_FEATURES);
+    m.attr("OBS_CARD_FEATURES") = static_cast<int>(ts::card_slots::V23_FEATURES);
+    m.attr("OBS_GLOBAL_OFFSET") = static_cast<int>(84 * ts::V23_BOARD_FEATURES + 110 * ts::card_slots::V23_FEATURES);
+    m.attr("OBS_GLOBAL_CONTEXT") = static_cast<int>(ts::ctx_slots::BASE);
+    m.attr("OBS_CARD_MY_HAND") = static_cast<int>(ts::card_slots::MY_HAND);
+    m.attr("OBS_CARD_ACTIVE") = static_cast<int>(ts::card_slots::ACTIVE_CARD);
 
     //: The flat action space's slots (ts::flat_slots), so Python reads them instead of keeping
     //: a copy (bindings/action_encoder.py).
@@ -1790,6 +1815,8 @@ NB_MODULE(ts_engine, m) {
     m.attr("FLAT_NODE") = static_cast<int>(ts::flat_slots::NODE);
     m.attr("FLAT_BRANCH") = static_cast<int>(ts::flat_slots::BRANCH);
     m.attr("FLAT_CONFIRM_DONE") = static_cast<int>(ts::flat_slots::CONFIRM_DONE);
+    //: The MicroAction flag that closes a node (action_flags::CONFIRM_DONE), for callers that build a MicroAction.
+    m.attr("ACTION_FLAG_CONFIRM_DONE") = static_cast<int>(ts::action_flags::CONFIRM_DONE);
     m.attr("FLAT_DEFCON_VALUE") = static_cast<int>(ts::flat_slots::DEFCON_VALUE);
     m.attr("FLAT_REGION") = static_cast<int>(ts::flat_slots::REGION);
     m.attr("FLAT_BASE_SIZE") = static_cast<int>(ts::flat_slots::BASE_SIZE);

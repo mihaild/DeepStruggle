@@ -48,7 +48,7 @@ if _root not in sys.path:
 
 import ts_engine as ts  # noqa: E402
 
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import TsVectorizedEnv, agent_view, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 
 from ai.training.card_event_targets import (BOARD_W, CARD_OFFSET, CARD_W, DECISION_TYPE,  # noqa: E402,F401
@@ -61,7 +61,13 @@ from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 def collect(agent: NeuralAgent, games: int, envs: int, seed: int, sample_frac: float, temperature: float,
             dev: torch.device, game_offset: int) -> Dict[str, np.ndarray]:
     model: Any = agent.model
+    # Both seats observed, ruled and masked as the agent decides (its feature set and action view).
+    view = agent_view(agent)
+    refuse_learned_order(view.features, "card_board_targets")
     env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env.set_obs_features(view.features, view.features)
+    code = 2 if view.macro_influence else 1 if view.merged_influence else 0
+    env.set_action_views(code, code)
     obs, masks, _ = env.reset_all()
     rng = np.random.default_rng(seed)
     gen = torch.Generator(device=dev).manual_seed(seed)

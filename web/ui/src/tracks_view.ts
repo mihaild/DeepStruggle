@@ -1,5 +1,5 @@
 import { GameState } from './types';
-import { engineLayout } from './engine/layout';
+import { engineLayout, holdsSpacePerk } from './engine/layout';
 import { escapeHtml, num } from './html';
 import { sideName, t } from './i18n';
 
@@ -90,8 +90,9 @@ export class TracksView {
 
     const usTurnsUsed = num(state.space_turns_used?.US ?? 0);
     const ussrTurnsUsed = num(state.space_turns_used?.USSR ?? 0);
-    const maxUsAttempts = (usSpace >= 2 && ussrSpace < 2) ? 2 : 1;
-    const maxUssrAttempts = (ussrSpace >= 2 && usSpace < 2) ? 2 : 1;
+    // Animal in Space's second attempt, as the engine grants it (SpaceRace::has_animal_in_space).
+    const maxUsAttempts = holdsSpacePerk("animal_in_space", "US", usSpace, ussrSpace) ? 2 : 1;
+    const maxUssrAttempts = holdsSpacePerk("animal_in_space", "USSR", usSpace, ussrSpace) ? 2 : 1;
 
     // Needle pos in percentage: -20 (USSR) is 0%, 0 is 50%, +20 (US) is 100%
     const needlePercent = Math.max(0, Math.min(100, ((vp + 20) / 40) * 100));
@@ -262,8 +263,9 @@ export class TracksView {
     const usTurnsUsed = num(state.space_turns_used?.US ?? 0);
     const ussrTurnsUsed = num(state.space_turns_used?.USSR ?? 0);
 
-    const maxUsAttempts = (usSpace >= 2 && ussrSpace < 2) ? 2 : 1;
-    const maxUssrAttempts = (ussrSpace >= 2 && usSpace < 2) ? 2 : 1;
+    // Animal in Space's second attempt, as the engine grants it (SpaceRace::has_animal_in_space).
+    const maxUsAttempts = holdsSpacePerk("animal_in_space", "US", usSpace, ussrSpace) ? 2 : 1;
+    const maxUssrAttempts = holdsSpacePerk("animal_in_space", "USSR", usSpace, ussrSpace) ? 2 : 1;
 
     let leadText = t('tracks:modal.tied');
     let leadClass = "tie";
@@ -297,7 +299,7 @@ export class TracksView {
             </div>
             <div class="summary-stat-row">
               <span>${t('tracks:modal.activePerks')}</span>
-              <em class="perk-highlight">${this.getActivePerkSummary(ussrSpace, usSpace)}</em>
+              <em class="perk-highlight">${this.getActivePerkSummary("USSR", usSpace, ussrSpace)}</em>
             </div>
           </div>
 
@@ -325,7 +327,7 @@ export class TracksView {
             </div>
             <div class="summary-stat-row">
               <span>${t('tracks:modal.activePerks')}</span>
-              <em class="perk-highlight">${this.getActivePerkSummary(usSpace, ussrSpace)}</em>
+              <em class="perk-highlight">${this.getActivePerkSummary("US", usSpace, ussrSpace)}</em>
             </div>
           </div>
         </div>
@@ -343,15 +345,9 @@ export class TracksView {
             const isPassedByUs = usSpace > box.box && box.box > 0;
             const isPassedByUssr = ussrSpace > box.box && box.box > 0;
 
-            const isUsActivePerk = (box.box === 2 && usSpace >= 2 && ussrSpace < 2) ||
-                                  (box.box === 4 && usSpace >= 4 && ussrSpace < 4) ||
-                                  (box.box === 6 && usSpace >= 6 && ussrSpace < 6) ||
-                                  (box.box === 8 && usSpace >= 8 && ussrSpace < 8);
-
-            const isUssrActivePerk = (box.box === 2 && ussrSpace >= 2 && usSpace < 2) ||
-                                    (box.box === 4 && ussrSpace >= 4 && usSpace < 4) ||
-                                    (box.box === 6 && ussrSpace >= 6 && usSpace < 6) ||
-                                    (box.box === 8 && ussrSpace >= 8 && usSpace < 8);
+            // Who holds this box's privilege: the engine's rule (SpaceRace::has_*), not a copy of it.
+            const isUsActivePerk = holdsSpacePerk(box.box, "US", usSpace, ussrSpace);
+            const isUssrActivePerk = holdsSpacePerk(box.box, "USSR", usSpace, ussrSpace);
 
             return `
               <div class="space-box-card ${occupancyClass}" data-box="${box.box}">
@@ -413,12 +409,13 @@ export class TracksView {
     modalContainer.classList.remove('hidden');
   }
 
-  private getActivePerkSummary(myStep: number, oppStep: number): string {
+  private getActivePerkSummary(side: "US" | "USSR", usStep: number, ussrStep: number): string {
     const perks: string[] = [];
-    if (myStep >= 2 && oppStep < 2) perks.push(t("tracks:perk.twoAttempts"));
-    if (myStep >= 4 && oppStep < 4) perks.push(t("tracks:perk.opponentRevealsHeadline"));
-    if (myStep >= 6 && oppStep < 6) perks.push(t("tracks:perk.discardHeldCard"));
-    if (myStep >= 8 && oppStep < 8) perks.push(t("tracks:perk.eighthActionRound"));
+    const held = (perk: string) => holdsSpacePerk(perk, side, usStep, ussrStep);
+    if (held("animal_in_space")) perks.push(t("tracks:perk.twoAttempts"));
+    if (held("man_in_earth_orbit")) perks.push(t("tracks:perk.opponentRevealsHeadline"));
+    if (held("eagle_bear_landed")) perks.push(t("tracks:perk.discardHeldCard"));
+    if (held("space_station")) perks.push(t("tracks:perk.eighthActionRound"));
     return perks.length > 0 ? perks.join(", ") : t("tracks:none");
   }
 }

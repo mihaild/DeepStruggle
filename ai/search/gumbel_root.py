@@ -54,7 +54,7 @@ from ai.search.dmcts import determinize
 from ai.search.pimcts import acting_player
 from bindings.action_encoder import ActionEncoder
 from bindings.settle import SettleMode, settle
-from bindings.ts_env import observe, seat_tree
+from bindings.ts_env import legal_mask, observe, seat_tree
 
 if TYPE_CHECKING:
     from ai.search.batched_mcts import BatchedMCTS, _BNode
@@ -167,9 +167,17 @@ class GumbelRoot:
         self.last_stats: List[GumbelStats] = []
 
     def _network(self, states: Sequence[ts.GameState]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Logits, legal masks and the mover's value at the real positions."""
-        obs = np.stack([observe(s, acting_player(s), self.mcts.features) for s in states])
-        masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8) for s in states])
+        """Logits, legal masks and the mover's value at the real positions. The network reads each position
+        with both sides seated in its rule bits, as its tree plays them, and its mask is the moves legal under
+        those rules AND under the caller's own seats (`RolloutRoot._forward`'s rule): a caller handing in a
+        position with no seats (a bank's, from save JSON) is not given moves the network's seat does not have."""
+        seated = []
+        for s in states:
+            c = s.clone()
+            seat_tree(c, self.mcts.features)
+            seated.append(c)
+        obs = np.stack([observe(c, acting_player(c), self.mcts.features) for c in seated])
+        masks = np.stack([legal_mask(s, False, None) & legal_mask(c, False, None) for s, c in zip(states, seated)])
         dev = self.mcts.device
         with torch.no_grad():
             lg, v, _ = self.mcts.model(torch.from_numpy(obs).to(dev), torch.from_numpy(masks).to(dev))

@@ -72,7 +72,8 @@ the old Python session, the readout against `read_policy` / `read_critic`).
     declared: `tests/bindings/test_state_dict_keys_are_typed.py` walks real positions' dicts and
     the source's literal keys (`replay_schema.golden.json`, generated from the TypedDicts, cannot
     see an engine key they lack). A new engine key goes into its TypedDict, then the golden is
-    regenerated.
+    regenerated. The web workbench's export (`web/ui/src/game/session.ts` `replay()`) is declared too:
+    a step's `rolls` and `event_tracks`, the metadata's `engine_fingerprint`.
 
 ---
 

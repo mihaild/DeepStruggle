@@ -34,7 +34,7 @@ if _root not in sys.path:
 
 import ts_engine as ts  # noqa: E402
 
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import TsVectorizedEnv, agent_view, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 
@@ -43,7 +43,7 @@ MODE_BASE = 110
 MODES = ("event", "space", "influence", "coup", "realign")
 REALIGN = 4
 #: global_features start after the 84x26 board and the 110x14 card block
-_GLOBAL = 84 * 26 + 110 * 14
+_GLOBAL = ts.OBS_GLOBAL_OFFSET
 _DEFCON = _GLOBAL + 1
 _TURN = _GLOBAL + 6
 
@@ -60,7 +60,12 @@ def self_play(checkpoint: str, games: int, envs: int, seed: int, temperature: fl
               dev: torch.device, max_steps: int = 200_000) -> Dict[str, Any]:
     agent = NeuralAgent.from_checkpoint(checkpoint, device=str(dev))
     model = agent.model.eval()
+    view = agent_view(agent)
+    if view.merged_influence or view.macro_influence:
+        raise ValueError(f"{agent.name} decides in the merged (E4.1) or macro view; this probe masks in E4")
+    refuse_learned_order(view.features, "play_mode_census")
     env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env.set_obs_features(view.features, view.features)
     obs, masks, _info = env.reset_all()
     gen = torch.Generator(device=dev).manual_seed(seed)
     rows: List[Dict[str, Any]] = []

@@ -9,14 +9,17 @@ database run on Cloudflare's free plan (100k requests and 100k rows written a da
 * `POST /games` -- one submission (`web/ui/src/game/record.ts` `Submission`), at most 64 KB.
   Answers `{"ok": true, "stored": true}`, or `"stored": false` for an id it has already (a
   double click, a retried request). 400 for a malformed game, 403 for an origin not in
-  `ALLOWED_ORIGINS`, 429 past `RATE_PER_HOUR` submissions from one address.
+  `ALLOWED_ORIGINS`, 429 past `RATE_PER_HOUR` submissions from one address, 500 (and an error in the
+  Worker's log) when the `IP_SALT` secret is not set -- nothing is stored without it.
 * `GET /health` -- `{"ok": true}`.
 * Nothing reads games back over HTTP: the Playdek logins stay with the database's owner. The
   leaderboard publishes only aggregates fitted from them (below).
 
 The checks are against junk and accidents, not cheating -- anyone can post anything, and
 re-driving a game in the engine (`tools/game_stats.py verify`) is what tells a game from a story.
-The client's address is kept only as a salted hash, for the rate limit.
+The client's address is kept only as a salted hash, for the rate limit. The salt (`IP_SALT`) is required: a
+Worker without it refuses every game rather than keep an unsalted hash, which for an IPv4 address is
+reversed by trying all 2^32 of them.
 
 ## Setting it up (once)
 

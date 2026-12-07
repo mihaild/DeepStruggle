@@ -41,12 +41,13 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import ts_engine as ts
+from bindings.engine_ids import card_id
 
-FIVE_YEAR_PLAN = 5
-CHINA_CARD = 6
+FIVE_YEAR_PLAN = card_id("Five Year Plan")
+CHINA_CARD = card_id("The China Card")
 
-QUAGMIRE_ACTIVE = 1 << 14
-BEAR_TRAP_ACTIVE = 1 << 15
+QUAGMIRE_ACTIVE = int(ts.EffectBits.QUAGMIRE_ACTIVE)
+BEAR_TRAP_ACTIVE = int(ts.EffectBits.BEAR_TRAP_ACTIVE)
 
 
 def _side_of(card_id: int) -> str:

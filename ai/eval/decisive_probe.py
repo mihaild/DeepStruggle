@@ -138,8 +138,8 @@ def measure_decisive(
         st_out.add_wins(win_decisions)
     return st_out
 
-INFLUENCE_SLOT = 112
-CONFIRM_SLOT = 208
+INFLUENCE_SLOT = ts.FLAT_RESOLUTION + int(ts.Resolution.OPS_INFLUENCE)
+CONFIRM_SLOT = ts.FLAT_CONFIRM_DONE
 
 
 def classify_in_view(state: ts.GameState, player: ts.Player,

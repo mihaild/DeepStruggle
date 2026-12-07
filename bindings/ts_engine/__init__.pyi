@@ -877,6 +877,11 @@ class CardData:
     @staticmethod
     def get_card_info(arg: int, /) -> dict: ...
 
+def space_box_info(box: int) -> dict:
+    """
+    The Space Race box `box` (0 = start, 1..8): the Ops an attempt needs, the highest successful roll, and the VP for reaching it first and second.
+    """
+
 def state_to_dict(arg: GameState, /) -> dict:
     """Convert GameState to Python dictionary"""
 
@@ -1308,6 +1313,18 @@ OBS_SIZE_V23: int = 3824
 
 OBS_SIZE: int = 3824
 
+OBS_BOARD_FEATURES: int = 26
+
+OBS_CARD_FEATURES: int = 14
+
+OBS_GLOBAL_OFFSET: int = 3724
+
+OBS_GLOBAL_CONTEXT: int = 72
+
+OBS_CARD_MY_HAND: int = 1
+
+OBS_CARD_ACTIVE: int = 13
+
 FLAT_ACTION_SPACE_SIZE: int = 304
 
 FLAT_CARD: int = 0
@@ -1323,6 +1340,8 @@ FLAT_NODE: int = 116
 FLAT_BRANCH: int = 200
 
 FLAT_CONFIRM_DONE: int = 208
+
+ACTION_FLAG_CONFIRM_DONE: int = 128
 
 FLAT_DEFCON_VALUE: int = 209
 

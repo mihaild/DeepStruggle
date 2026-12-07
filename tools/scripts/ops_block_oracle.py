@@ -41,6 +41,7 @@ import ts_engine as ts  # noqa: E402
 
 from ai.eval.ops_block import (NODE_OFFSET, Allocation, analyse, contested_battlegrounds,  # noqa: E402
                                controlled, country_table, force_take, influence, play_block)
+from bindings.ts_env import agent_view, model_obs_features, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 from tools.scripts.ops_block_probe import _obs_mask, collect_starts, critic_values  # noqa: E402
@@ -56,9 +57,13 @@ def _pair_seed(base: int, position: int, k: int) -> int:
 def playouts(model: torch.nn.Module, dev: torch.device, states: Sequence["ts.GameState"],
              seeds: Sequence[int], temperature: float, max_steps: int = 6000) -> np.ndarray:
     """Play every state to the end, the checkpoint on both sides; the result from the US side
-    (+1 win, -1 loss, 0 draw). Each state's engine RNG is replaced by its seed first."""
+    (+1 win, -1 loss, 0 draw). Each state's engine RNG is replaced by its seed first. Both sides are
+    observed and ruled in the network's own feature set (`set_state` seats them so); E4 masks."""
     n = len(states)
+    features = model_obs_features(model)
+    refuse_learned_order(features, "ops_block_oracle.playouts")
     runner = ts.VectorizedBatchRunner(n, 0)
+    runner.set_obs_features([features] * n, [features] * n)
     for i, (s, seed) in enumerate(zip(states, seeds)):
         st = s.clone()
         st.rng_state = int(seed)
@@ -98,12 +103,13 @@ def build_branches(agent: NeuralAgent, starts: Sequence["ts.GameState"], dev: to
                    ) -> List[Dict[str, Any]]:
     """The missed positions and their two branches."""
     model = agent.model
+    features = agent_view(agent).features
     _, _, names = country_table()
 
     @torch.no_grad()
     def logits_of(state: "ts.GameState") -> np.ndarray:
         persp = ts.Player(int(state.ctx().decision_player))
-        o, m = _obs_mask([state], persp, dev)
+        o, m = _obs_mask([state], persp, dev, features)
         return model(o, m)[0].float()[0].cpu().numpy()
 
     def greedy(state: "ts.GameState") -> int:
@@ -140,8 +146,8 @@ def build_branches(agent: NeuralAgent, starts: Sequence["ts.GameState"], dev: to
 def run(checkpoint: str, positions: int, pairs: int, envs: int, seed: int, dev: torch.device,
         temperature: float, chunk_envs: int) -> Dict[str, Any]:
     agent = NeuralAgent.from_checkpoint(checkpoint, device=str(dev))
-    if getattr(agent, "merged_influence", False):
-        raise ValueError(f"{checkpoint} decides in the merged (E4.1) view; the oracle is E4 only")
+    if getattr(agent, "merged_influence", False) or getattr(agent, "macro_influence", False):
+        raise ValueError(f"{checkpoint} decides in the merged (E4.1) or macro view; the oracle is E4 only")
     model = agent.model.eval()
     t0 = time.time()
     starts = collect_starts(agent, positions, envs, seed, dev)

@@ -28,6 +28,10 @@ Two properties are checked on real positions and the export is refused if either
 * **ONNX Runtime agrees with torch**: the same favourite move on every position, probabilities
   within 1e-3 and values within 1e-4. An export that runs but computes something else is the
   failure this exists to catch.
+
+A network playing the learned placement order (obs_features canonical_learned, P43 V3) is refused
+before anything is written: its runs need their priority from the network at each run's start, which
+no ONNX consumer gives (the page refuses one at load too, web/ui/src/analysis/model.ts).
 """
 from __future__ import annotations
 
@@ -47,7 +51,7 @@ import torch
 import ts_engine as ts
 from ai.models.ladder_net import I_AM_US_GLOBAL, LadderNet
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import legal_mask, observe
+from bindings.ts_env import CANONICAL_LEARNED, legal_mask, observe
 from tools.lib.engine_fingerprint import fingerprint
 from tools.lib.game_step import drain_chance
 from tools.lib.player_agent import NeuralAgent
@@ -96,6 +100,13 @@ def _sha256(path: str) -> str:
 def export(checkpoint: str, out: str, *, positions: int = 128) -> Dict[str, str]:
     """Write `checkpoint` as ONNX to `out`, verified. Returns the metadata written."""
     agent = NeuralAgent.from_checkpoint(checkpoint, device="cpu")
+    if int(agent.obs_features) & CANONICAL_LEARNED:
+        # P43 V3: the seat's placement runs follow the network's own logits, handed to the engine at each run's
+        # start (bindings/ts_env.py give_state_priority). No consumer of an ONNX file can do that -- the page
+        # replays a reload without the network and its rollout root gives no priorities, and OnnxAgent refuses
+        # it (tools/lib/batch_tournament.py) -- so an export would load and then stall at its first placement.
+        raise ExportRefused(f"{agent.name} plays the learned placement order (canonical_learned, P43 V3), which no "
+                            f"ONNX consumer can give its run priorities; not exported")
     model = agent.model.eval()
     obs, masks = _positions(positions, agent.merged_influence, agent.obs_features, agent.macro_influence)
     obs_t, masks_t = torch.from_numpy(obs), torch.from_numpy(masks)

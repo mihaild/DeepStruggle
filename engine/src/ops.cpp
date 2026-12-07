@@ -262,6 +262,11 @@ bool Operations::can_coup(const GameState& state, Player p, uint8_t country_id) 
     return true;
 }
 
+bool Operations::coup_lowers_defcon(const GameState& state, Player p, uint8_t country_id) noexcept {
+    if (!MapData::get_country(country_id).battleground) return false;
+    return !(p == Player::US && state.has_flag(effect_bits::NUCLEAR_SUBS_ACTIVE));
+}
+
 CoupResult Operations::execute_coup(GameState& state, Player p, uint8_t country_id, uint8_t ops_value, uint8_t forced_roll) noexcept {
     CoupResult res{};
     if (country_id >= 84 || p == Player::NONE) return res;
@@ -319,9 +324,8 @@ CoupResult Operations::execute_coup(GameState& state, Player p, uint8_t country_
     }
 
     // 3. DEFCON Degradation on Battleground Coup
-    if (c_info.battleground) {
-        bool nuc_subs_immune = (p == Player::US && state.has_flag(effect_bits::NUCLEAR_SUBS_ACTIVE));
-        if (!nuc_subs_immune) {
+    {
+        if (coup_lowers_defcon(state, p, country_id)) {
             if (state.defcon > 1) {
                 state.defcon--;
                 res.defcon_degraded = true;

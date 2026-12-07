@@ -32,13 +32,15 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 import ts_engine as ts
+from bindings.engine_ids import card_id
+from bindings.ts_env import legal_mask
 
-N_COUNTRIES, BOARD_W, N_CARDS, CARD_W = 84, 26, 110, 14
+N_COUNTRIES, BOARD_W, N_CARDS, CARD_W = 84, ts.OBS_BOARD_FEATURES, 110, ts.OBS_CARD_FEATURES
 CARD_OFFSET = N_COUNTRIES * BOARD_W
 GLOBAL_OFFSET = CARD_OFFSET + N_CARDS * CARD_W
-MY_HAND = 1
-DECISION_TYPE = GLOBAL_OFFSET + 72
-CHINA = 6
+MY_HAND = ts.OBS_CARD_MY_HAND
+DECISION_TYPE = GLOBAL_OFFSET + ts.OBS_GLOBAL_CONTEXT
+CHINA = card_id("The China Card")
 MAX_HAND = 12
 T2_NAMES = ("effective Ops", "countries to control", "battlegrounds to control", "best coup chance",
             "best battleground coup chance")
@@ -215,7 +217,8 @@ def resolve_choices(x: "ts.GameState", card: int) -> bool:
         if ts.Engine.is_terminal(x):
             return True
         p = int(x.ctx().decision_player)
-        legal = [int(a) for a in np.flatnonzero(np.asarray(ts.Engine.get_flat_action_mask(x, False)))]
+        # The engine's own resolution, no network deciding: seats nobody, plays the state's own seats.
+        legal = [int(a) for a in np.flatnonzero(legal_mask(x, False, None))]
         if not legal:
             return False
         # An event fired outside its normal place in the turn can leave the mask offering an action

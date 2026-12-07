@@ -14,7 +14,7 @@ import { DieRollState, EventTrackState, GameState, MicroAction } from "../types"
 import { CARDS_METADATA } from "../metadata";
 import { branchMeta } from "./branches";
 import { WasmEngine } from "../engine/wasm_engine";
-import { cardId, namesByValue } from "../engine/layout";
+import { cardId, isConfirmDone, namesByValue } from "../engine/layout";
 import { Message, MessageArg, MessageKey, message, messageIfKnown } from "../i18n";
 import { LogLine, cardArg, countryArg, logLine, sideArg, signed } from "./log";
 
@@ -41,10 +41,6 @@ function cardIds(engine: WasmEngine) {
  *  CHOOSE_TIMING_BRANCH said. */
 function modeWords(kind: "playMode" | "opMode", name: string | undefined, value: number): MessageArg {
   return (name ? messageIfKnown(`log:${kind}.${name}`) : null) ?? String(value);
-}
-
-function isConfirmDone(a: Required<MicroAction>): boolean {
-  return (a.flags & 0x80) !== 0 || a.primary_id === 255;
 }
 
 /** A score as the log says it: "+3 (US)", "-2 (USSR)", "0 (Tie)". */
@@ -139,7 +135,7 @@ export function describeAction(
       say("log:action.plays", card);
     }
   } else if (d === DT.POINT_NODE) {
-    if (isConfirmDone(action) || primary === 255 || (primary === 0 && (flags & 128))) {
+    if (isConfirmDone(action)) {   // the flag, or primary 255 (MicroAction::is_confirm_done)
       say("log:action.confirmPoints");
     } else {
       const country = primary < 84 ? countryArg(primary, engine.countryName(primary)) : message("log:node", { n: primary });

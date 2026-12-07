@@ -22,7 +22,7 @@ PLAYER_DECISION_TYPES = frozenset({1, 2, 4, 5, 6})
 
 #: The action that closes a node: the engine guarantees it is legal whenever nothing else is (its
 #: own anti-deadlock rule), whatever `allow_early_stop` says.
-CONFIRM_DONE_FLAG = 0x80
+CONFIRM_DONE_FLAG = int(ts.ACTION_FLAG_CONFIRM_DONE)
 
 
 class BaseBot(ABC):

@@ -40,7 +40,7 @@ if _root not in sys.path:
 
 import ts_engine as ts  # noqa: E402
 
-from bindings.ts_env import TsVectorizedEnv  # noqa: E402
+from bindings.ts_env import TsVectorizedEnv, agent_view, refuse_learned_order  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 
@@ -64,7 +64,13 @@ def collect(agent: NeuralAgent, games: int, envs: int, seed: int, sample_frac: f
             temperature: float, dev: torch.device) -> Dict[str, np.ndarray]:
     """Sampled positions with the head's absolute probabilities, the board then, and the final one."""
     model: Any = agent.model
+    # Both seats observed, ruled and masked as the agent decides (its feature set and action view).
+    view = agent_view(agent)
+    refuse_learned_order(view.features, "aux_ownership_probe")
     env = TsVectorizedEnv(num_envs=envs, base_seed=seed)
+    env.set_obs_features(view.features, view.features)
+    code = 2 if view.macro_influence else 1 if view.merged_influence else 0
+    env.set_action_views(code, code)
     env.record_final_control = True
     obs, masks, _ = env.reset_all()
     rng = np.random.default_rng(seed)

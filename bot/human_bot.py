@@ -13,7 +13,7 @@ except ImportError:
         sys.path.insert(0, _build)
     import ts_engine
 
-from bot.base_bot import BaseBot
+from bot.base_bot import CONFIRM_DONE_FLAG, BaseBot
 
 
 class HumanBot(BaseBot):
@@ -146,7 +146,7 @@ class HumanBot(BaseBot):
                 "decision_type": d_type,
                 "primary_id": 0,
                 "secondary_id": 0,
-                "flags": 0x80,
+                "flags": CONFIRM_DONE_FLAG,
             })
 
         return choices

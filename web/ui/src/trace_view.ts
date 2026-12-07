@@ -23,39 +23,18 @@
  */
 import { ReplayStep, PolicyTrace, CriticTrace } from "./replay_controls";
 import { GameState } from "./types";
-import { engineLayout } from "./engine/layout";
+import { encodeFlat, engineLayout } from "./engine/layout";
 import { escapeHtml, num } from "./html";
 import { sideName, t } from "./i18n";
 
-const FLAG_CONFIRM_DONE = 0x80;
-
 /**
- * The flat action index for a decision + primary id, or null when it does not map to one. The
- * layout is the engine's own (engine/layout.ts): a second copy maintained here would eventually
- * disagree with the engine, and every probability would then be painted on the wrong card or
- * country while still looking entirely plausible.
+ * The flat action index for a decision + primary id at a decision resolving `resolvingCard`, or null when it does
+ * not map to one: the engine's own encoding (ActionMask::encode_micro_action_212, engine/layout.ts encodeFlat). A
+ * second copy kept here drifted -- it put Summit's DEFCON choice and Chernobyl's region on the plain branch slots --
+ * and every probability would then be painted on the wrong button while still looking entirely plausible.
  */
-function flatIndex(decisionType: number, primaryId: number, flags: number): number | null {
-  const actionSpace = engineLayout();
-  if (!actionSpace) return null;
-  const dt = actionSpace.decision_types;
-  const off = actionSpace.offsets;
-  if (flags & FLAG_CONFIRM_DONE) return actionSpace.confirm_done_index;
-  switch (decisionType) {
-    case dt.SELECT_CARD:
-      return primaryId >= 1 && primaryId <= 110 ? off.card + primaryId - 1 : null;
-    case dt.SELECT_PLAY_MODE:
-      return off.play_mode + primaryId;
-    // CHOOSE_TIMING_BRANCH is retired (P17) and has no flat slots: nothing to paint.
-    case dt.SELECT_OP_MODE:
-      return off.op_mode + primaryId;
-    case dt.POINT_NODE:
-      return off.node + primaryId;
-    case dt.CHOOSE_BRANCH:
-      return off.branch + primaryId;
-    default:
-      return null;
-  }
+function flatIndex(decisionType: number, primaryId: number, flags: number, resolvingCard: number): number | null {
+  return encodeFlat({ decision_type: decisionType, primary_id: primaryId, flags }, resolvingCard);
 }
 
 /** Colour for a probability: the redder, the less the policy expected that move. */
@@ -402,6 +381,7 @@ export function decorateChoices(policy: PolicyTrace | undefined, state: GameStat
 
   const dType = state.decision_context?.decision_type;
   if (dType === undefined) return;
+  const resolving = state.decision_context?.resolving_card ?? 0;
 
   const p = new Map<number, number>();
   entries.forEach(e => p.set(e.idx, e.p));
@@ -413,7 +393,7 @@ export function decorateChoices(policy: PolicyTrace | undefined, state: GameStat
     const primary = parseInt(btn.getAttribute("data-primary") || "", 10);
     if (Number.isNaN(primary)) return;
     const flags = parseInt(btn.getAttribute("data-flags") || "0", 10) || 0;
-    const idx = flatIndex(dType, primary, flags);
+    const idx = flatIndex(dType, primary, flags, resolving);
     if (idx === null || !p.has(idx)) return;
     const prob = p.get(idx)!;
     const played = idx === chosen;
@@ -425,7 +405,7 @@ export function decorateChoices(policy: PolicyTrace | undefined, state: GameStat
   if (dType === dt.SELECT_CARD) {
     document.querySelectorAll<HTMLElement>(".card-item[data-card-id]").forEach(el => {
       const cid = parseInt(el.getAttribute("data-card-id") || "", 10);
-      const idx = flatIndex(dType, cid, 0);
+      const idx = flatIndex(dType, cid, 0, resolving);
       if (idx === null || !p.has(idx)) return;
       const prob = p.get(idx)!;
       const played = idx === chosen;
@@ -438,7 +418,7 @@ export function decorateChoices(policy: PolicyTrace | undefined, state: GameStat
   if (dType === dt.POINT_NODE) {
     document.querySelectorAll(".svg-country-node[data-id]").forEach(g => {
       const cid = parseInt(g.getAttribute("data-id") || "", 10);
-      const idx = flatIndex(dType, cid, 0);
+      const idx = flatIndex(dType, cid, 0, resolving);
       if (idx === null || !p.has(idx)) return;
       const prob = p.get(idx)!;
       const played = idx === chosen;

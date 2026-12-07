@@ -42,7 +42,7 @@ import torch
 import ts_engine as ts
 from ai.search.pimcts import acting_player
 from ai.search.rollout_root import STOPS, RolloutConfig, RolloutRoot
-from bindings.ts_env import model_obs_features
+from bindings.ts_env import legal_mask, model_obs_features
 from tools.lib.corpus_driver import state_from_token
 from ai.eval.loading import load_for_eval
 
@@ -320,7 +320,7 @@ def deal_test(model: Any, device: Any, bounds: Sequence[Boundary], deals: int, s
             mover_obs.append(np.asarray(ts.extract_observation_features(s, _PLAYER[b.side], feats)))
             dec_obs.append(np.asarray(ts.extract_observation_features(s, _PLAYER[dp], feats)))
             signs.append(1.0 if dp == b.side else -1.0)
-            masks.append(np.asarray(ts.get_flat_action_mask(s, False)))
+            masks.append(legal_mask(s, False, feats))
         if len(mover_obs) < 2:
             continue
         m = np.asarray(masks)
@@ -367,7 +367,7 @@ def leaf_perspective(model: Any, device: Any, states: Sequence[ts.GameState], ch
                 off += 1
                 m_obs.append(np.asarray(ts.extract_observation_features(s, _PLAYER[movers[r]], feats)))
                 d_obs.append(np.asarray(ts.extract_observation_features(s, _PLAYER[dp], feats)))
-                msk.append(np.asarray(ts.get_flat_action_mask(s, False)))
+                msk.append(legal_mask(s, False, feats))
             if m_obs:
                 m = np.asarray(msk)
                 d = (_values(model, device, np.asarray(m_obs, dtype=np.float32), m)

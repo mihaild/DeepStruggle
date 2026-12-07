@@ -185,7 +185,11 @@ are cited from elsewhere; keep them.
   an engine enum or table**, so `ts_action_layout_json` carries, besides the flat offsets, the
   DecisionType / Resolution / OpMode / Region names, the `ts::card_ids` the page words on its own,
   the rollout root's stop rules and leaf sides in enum order (`ts_rollout_reset` takes the index),
-  and the Space Race track (`SpaceRace::get_box_info`); and `ts_region_scores_json` scores any
+  and the Space Race track (`SpaceRace::get_box_info`), with `space_perks` (`SpaceRace::has_*` at every pair of
+  track positions, so the page re-derives no perk), `action_flags` (the MicroAction flags such as CONFIRM_DONE) and
+  `obs_features` (the feature bits by name); `ts_encode_flat` encodes a MicroAction with the engine's own
+  `encode_micro_action_212` (the page's trace once kept a copy that misplaced Summit's and How I Learned's DEFCON
+  choices and Chernobyl's region); and `ts_region_scores_json` scores any
   display state the page draws (its countries and flags; the flag names are read off the display
   writer itself) with `Scoring::evaluate_region` / `score_southeast_asia`: per region each side's
   status, the counts the scoring counted (Shuttle Diplomacy's left-out USSR country found by
@@ -520,3 +524,19 @@ PYTHONPATH=.:build/release .venv/bin/python -m pytest -q tests/bindings    # pyt
   return per side (`RolloutBuffer._vp_returns_per_player`), so under `--per-player-gae` no side's VP target reads
   the other side's VP estimate.
 * `GameState.headline_first_owner` / `headline_second_owner` are exposed read-only; `EffectBits.HELD_SCORING_LOSS`.
+
+## Engine tables Python reads instead of copying (review fixes, 2026-12-07)
+
+* `space_box_info(box)`: the Space Race track as the engine plays it (Ops needed, highest successful roll, VP first
+  and second). `tests/bindings/test_rules_spec_matches_engine.py` holds `rules/rules.json`'s track to it, and
+  `rules/cards.json` / `rules/map.json` (which the page bundles) to `CardData` / `MapData`.
+* `OBS_BOARD_FEATURES`, `OBS_CARD_FEATURES`, `OBS_GLOBAL_OFFSET`, `OBS_GLOBAL_CONTEXT`, `OBS_CARD_MY_HAND`,
+  `OBS_CARD_ACTIVE`: the base layout's blocks and named slots, so no module writes `84 * 26 + 110 * 14`. The global
+  slots the engine writes as literals (turn, action round, phasing, phase, decision type, control) are pinned against
+  real observations by `tests/bindings/test_obs_slot_constants.py`.
+* `ACTION_FLAG_CONFIRM_DONE`: the MicroAction flag the bots set to close a node (`bot/base_bot.CONFIRM_DONE_FLAG`).
+* `bindings/engine_ids.py`: `card_id(name)` / `country_id(name)` (raising on an unknown name, where the engine's own
+  lookups answer card 0 or country 255) and `REGION_SCORING_CARD`, the one Python table of scoring cards by region.
+  A module that names a specific card or country uses these, never a bare id.
+* `ai.training.warmup_dataset_loader.replay_games`: the one loop that replays `(seed, actions)` games, seating each
+  side with the feature set its record names; `strict=True` raises on a desynchronised game.

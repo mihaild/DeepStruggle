@@ -50,6 +50,7 @@ import ts_engine as ts  # noqa: E402
 
 from ai.eval.ops_block import (NODE_OFFSET, Allocation, _ctx, _in_block, _legal, influence,  # noqa: E402
                                play_block)
+from bindings.ts_env import agent_view  # noqa: E402
 from tools.lib.player_agent import NeuralAgent  # noqa: E402
 from tools.lib.engine_fingerprint import require_fresh  # noqa: E402
 from tools.scripts.card_country_interaction_probe import CARD_OFFSET, CARD_W, MY_HAND, REGIONS, _regions  # noqa: E402
@@ -102,12 +103,13 @@ def none_in(start: "ts.GameState", countries: Sequence[int], logits_of: Callable
 def build(agent: NeuralAgent, starts: Sequence["ts.GameState"], dev: torch.device, per_cell: int,
           seed: int, direction: str = "in") -> List[Dict[str, Any]]:
     model = agent.model
+    features = agent_view(agent).features
     rng = np.random.default_rng(seed)
 
     @torch.no_grad()
     def logits_of(state: "ts.GameState") -> np.ndarray:
         persp = ts.Player(int(state.ctx().decision_player))
-        o, m = _obs_mask([state], persp, dev)
+        o, m = _obs_mask([state], persp, dev, features)
         return model(o, m)[0].float()[0].cpu().numpy()
 
     def greedy(state: "ts.GameState") -> int:
@@ -151,6 +153,8 @@ def build(agent: NeuralAgent, starts: Sequence["ts.GameState"], dev: torch.devic
 def run(checkpoint: str, n_starts: int, per_cell: int, pairs: int, envs: int, seed: int, dev: torch.device,
         temperature: float, chunk_envs: int, direction: str = "in") -> Dict[str, Any]:
     agent = NeuralAgent.from_checkpoint(checkpoint, device=str(dev))
+    if getattr(agent, "merged_influence", False) or getattr(agent, "macro_influence", False):
+        raise ValueError(f"{checkpoint} decides in the merged (E4.1) or macro view; the oracle is E4 only")
     model = agent.model.eval()
     t0 = time.time()
     starts = collect_starts(agent, n_starts, envs, seed, dev)

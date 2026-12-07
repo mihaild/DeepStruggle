@@ -60,15 +60,15 @@ CARD_OPS: npt.NDArray[np.int64] = np.array([0] + [int(ts.CardData.get_card_info(
 MAX_REPAIR = 3
 
 # Flat action slots (bindings/action_encoder.py).
-CARD_OFFSET = 0
-NODE_OFFSET = 116
-INFLUENCE_SLOT = 112          # OPS_INFLUENCE: the same slot at SELECT_PLAY_MODE and SELECT_OP_MODE
+CARD_OFFSET = ts.FLAT_CARD
+NODE_OFFSET = ts.FLAT_NODE
+INFLUENCE_SLOT = ts.FLAT_RESOLUTION + int(ts.Resolution.OPS_INFLUENCE)          # OPS_INFLUENCE: the same slot at SELECT_PLAY_MODE and SELECT_OP_MODE
 
 # The observation's base layout (v2.3, engine/src/observation.cpp).
-_BOARD_WIDTH = 26
-_GLOBAL = 84 * _BOARD_WIDTH + 110 * 14
+_BOARD_WIDTH = ts.OBS_BOARD_FEATURES
+_GLOBAL = ts.OBS_GLOBAL_OFFSET
 _G_TURN, _G_AR, _G_PHASING, _G_PHASE = _GLOBAL + 6, _GLOBAL + 7, _GLOBAL + 8, _GLOBAL + 9
-_G_DECISION_TYPE = _GLOBAL + 72      # ctx_slots::DECISION_TYPE, one-hot by DecisionType value
+_G_DECISION_TYPE = _GLOBAL + ts.OBS_GLOBAL_CONTEXT      # ctx_slots::DECISION_TYPE, one-hot by DecisionType value
 _SLOT_MY_CONTROL, _SLOT_OPP_CONTROL = 5, 6
 _AR_PHASES = (int(ts.Phase.ACTION_ROUND), int(ts.Phase.INTERRUPT))
 _DT_CARD = int(ts.DecisionType.SELECT_CARD)

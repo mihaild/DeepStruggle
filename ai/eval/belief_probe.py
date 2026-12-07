@@ -34,8 +34,8 @@ import ts_engine as ts
 from bindings.ts_env import model_obs_features
 from ai.eval.loading import load_for_eval
 
-CARD_OFFSET = 84 * 26
-CARD_WIDTH = 110 * 14
+CARD_OFFSET = 84 * ts.OBS_BOARD_FEATURES
+CARD_WIDTH = 110 * ts.OBS_CARD_FEATURES
 GLOBAL_OFFSET = CARD_OFFSET + CARD_WIDTH
 GLOBAL_WIDTH = 100
 

@@ -24,7 +24,7 @@ import ts_engine as ts
 from bindings.ts_env import legal_mask as bindings_legal_mask
 
 CARD_ACTION_START = 0
-PLAY_MODE_START = 110
+PLAY_MODE_START = ts.FLAT_RESOLUTION
 
 #: P17: a card play is ONE decision now. `ops` no longer exists on its own -- the Ops mode is
 #: chosen at the same node -- so it is an alias for placement, which is the mode that is always

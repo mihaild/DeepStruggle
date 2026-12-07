@@ -42,6 +42,7 @@ from ai.search.batched_mcts import BatchedMCTS, settle
 from ai.search.dmcts import determinize
 from ai.eval.paired_playouts import decider
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import seat_tree
 from tools.lib.corpus_driver import require_e4_view, state_from_token
 from tools.lib.player_agent import load_agent
 from tools.lib.position_bank import move_name
@@ -107,6 +108,9 @@ def value_moves_per_world(mcts: Any, states: Sequence[ts.GameState], moves: Sequ
     for i, (st, ms) in enumerate(zip(states, moves)):
         for w in range(worlds):
             world = determinize(st.clone(), decider(st), rng)
+            # Both sides under the network's rules, as its search plays them (bank positions carry no seats):
+            # the move is applied, and its legality judged, under the rules the child is searched in.
+            seat_tree(world, sub.features)
             world.rng_state = rng.getrandbits(64) % _UINT64
             for a in ms:
                 child = world.clone()

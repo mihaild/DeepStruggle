@@ -51,7 +51,7 @@ from ai.eval.paired_playouts import compare, paired_diff
 from ai.search.batched_mcts import BatchedMCTS
 from ai.search.pimcts import acting_player
 from ai.search.rollout_root import RolloutRoot, rollout_spec_config
-from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import legal_mask, model_obs_features, observe
 from tools.lib.corpus_driver import load_policy, state_from_token
 from tools.lib.player_agent import NeuralAgent, search_spec_config
 from tools.lib.jsonl import read_jsonl, write_jsonl, sha256_file
@@ -86,14 +86,17 @@ class RawPicker:
 
     def __init__(self, net: Any) -> None:
         self.net = net
+        self.features = model_obs_features(net)
         self.rows = 0
 
     def reseed(self, seed: int) -> None:
         pass
 
     def choose(self, states: Sequence[Any]) -> List[int]:
-        obs = np.stack([np.asarray(ts.extract_observation(s, acting_player(s)), dtype=np.float32) for s in states])
-        masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8) for s in states])
+        # The network's own feature set, and its seat's rules: a zero-width feature fed the base
+        # layout loads, runs and misreads.
+        masks = np.stack([legal_mask(s, False, self.features) for s in states])
+        obs = np.stack([observe(s, acting_player(s), self.features) for s in states])
         with torch.no_grad():
             lg, _v, _ = self.net(torch.from_numpy(obs), torch.from_numpy(masks))
         z = np.where(masks.astype(bool), lg.float().numpy(), -np.inf)
@@ -133,8 +136,10 @@ def search(bank: str, model: str, specs: Sequence[Tuple[str, str]], seeds: int, 
         paths[2] = model2
     torch.set_grad_enabled(False)
     searchers: Dict[str, Tuple[Any, str]] = {}
+    which_net: Dict[str, int] = {}
     for name, fields in specs:
         which = 2 if fields.startswith("@2:") else 1
+        which_net[name] = which
         body = fields[3:] if which == 2 else fields
         if which not in nets:
             raise ValueError(f"{name} runs on --model2, which was not given")
@@ -169,7 +174,7 @@ def search(bank: str, model: str, specs: Sequence[Tuple[str, str]], seeds: int, 
                     evals = [float(sum(gs["n"].values())) for gs in mcts.gumbel_stats]
                 secs[name] += time.time() - t
                 for r, a, e in zip(batch, picks, evals):
-                    if not ActionEncoder.get_legal_mask(state_from_token(r["pos"]))[int(a)]:
+                    if not legal_mask(state_from_token(r["pos"]), False, model_obs_features(nets[which_net[name]]))[int(a)]:
                         raise RuntimeError(f"{name} picked an illegal move at {r['id']}")
                     res[str(r["id"])]["picks"][name].append(int(a))
                     res[str(r["id"])]["evals"][name].append(e)

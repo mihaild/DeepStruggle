@@ -12,7 +12,7 @@ import ts_engine as ts
 from ai.models.coldwar_net import ColdWarNet
 from ai.models.hyperspherical import register_sphere_projection
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import model_obs_features, observe
+from bindings.ts_env import legal_mask, model_obs_features, observe, refuse_learned_order
 from tools.lib.game_step import drain_chance
 # ArenaEvaluator imported in train.py
 
@@ -372,18 +372,23 @@ class BehavioralCloningTrainer:
 
         total_steps = 0
         features = model_obs_features(self.model)
+        # The heuristic places no V3 run in the network's order.
+        refuse_learned_order(features, "BehavioralCloningTrainer.collect_demonstrations")
         for g_idx in range(num_games):
             state = ts.GameState()
             seed = int(np.random.randint(1, 1_000_000_000))
             ts.Engine.init_game(state, seed)
+            # The student's game: both seats play the rules of its feature set, as its masks below say.
+            state.seat_obs_features(ts.Player.US, features)
+            state.seat_obs_features(ts.Player.USSR, features)
 
             game_start_idx = len(all_obs)
             drain_chance(state)
             while not ts.Engine.is_terminal(state) and (len(all_obs) - game_start_idx) < 5000:
                 p = state.ctx().decision_player if state.ctx().decision_player != ts.Player.NONE else state.phasing_player
                 # In the student's feature set: a featured network fed the base layout misreads.
+                mask = legal_mask(state, False, features)
                 obs = observe(state, p, features)
-                mask = ActionEncoder.get_legal_mask(state)
 
                 action_idx = HeuristicPolicy.select_action(state)
 

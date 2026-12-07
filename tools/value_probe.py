@@ -49,7 +49,7 @@ from ai.eval.paired_playouts import apply_move, compare, decider, pair_start, pa
 from ai.models.head_registry import refuse_side_split
 from ai.search.pimcts import acting_player
 from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import model_obs_features
+from bindings.ts_env import legal_mask, model_obs_features, seat_tree
 from tools.lib.corpus_driver import load_policy, position_token, selfplay, state_from_token
 from tools.lib.engine_fingerprint import require_fresh
 from tools.lib.jsonl import read_jsonl, sha256_file, write_jsonl
@@ -87,9 +87,10 @@ def label(model: str, games: int, rate: float, k: int, pairs: int, part: str, se
     print(f"{len(sampled)} positions from {games} games in {time.time() - t0:.0f}s", file=sys.stderr)
 
     states = [state_from_token(tok) for tok, _ in sampled]
+    # A token carries no seats: the network's seat first, then its observation of it.
+    masks = np.stack([legal_mask(s, False, feats) for s in states])
     obs = np.stack([np.asarray(ts.extract_observation_features(s, acting_player(s), feats), dtype=np.float32)
                     for s in states])
-    masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(s), dtype=np.uint8) for s in states])
     lg = np.where(masks.astype(bool), np.asarray(logits_fn(obs, masks)), -np.inf)
     rows, positions = [], []
     for (tok, info), s, z in zip(sampled, states, lg):
@@ -129,6 +130,7 @@ def child_features(model: Any, feats: int, pos: str, moves: Sequence[int], world
     opponent, who cannot see it), "mover" as the player who chose (who can)."""
 
     st = state_from_token(pos)
+    seat_tree(st, feats)      # a token carries no seats: both sides under the network's rules, as a search's leaf
     mover = decider(st)
     rows, keys, signs = [], [], []
     for w in range(worlds):

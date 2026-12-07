@@ -53,6 +53,43 @@ export const DEFAULT_ROLLOUT: RolloutSpec = { k: 4, worlds: 32, horizon: 4, rule
 /** ai/search/rollout_root.py's `belief` with no count. */
 export const DEFAULT_BELIEF_HANDS = 2048;
 
+// C's strtod over a whole string (the "C" locale, as the engine runs): optional C whitespace and sign, then a decimal
+// number with an optional exponent, a hex number with an optional binary exponent, inf / infinity or nan, any case.
+const STRTOD = /^[ \t\n\v\f\r]*([+-]?)(?:((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)|0x((?:[0-9a-f]+\.?[0-9a-f]*|\.[0-9a-f]+))(?:p([+-]?\d+))?|(inf(?:inity)?)|nan(?:\([0-9a-z_]*\))?)$/i;
+
+/** The double C's strtod reads from all of `t`, or NaN where it would stop short of the end -- enough of it to tell
+ *  the sign: the engine only asks whether the number is above 0. */
+function strtodWhole(t: string): number {
+  const m = STRTOD.exec(t);
+  if (!m) return NaN;
+  const [, sign, dec, hex, exp2, inf] = m;
+  let v: number;
+  if (dec !== undefined) v = Number(dec);
+  else if (inf !== undefined) v = Infinity;
+  else if (hex !== undefined) {
+    // The leading nonzero hex digit and its weight: 0 where every digit is 0, or past the smallest double.
+    const [whole, frac = ""] = hex.split(".");
+    const digits = whole + frac;
+    const lead = digits.search(/[1-9a-f]/i);
+    if (lead < 0) v = 0;
+    else v = parseInt(digits[lead], 16) * Math.pow(2, 4 * (whole.length - 1 - lead) + Number(exp2 ?? "0"));
+  } else v = NaN;   // nan
+  return sign === "-" ? -v : v;
+}
+
+/**
+ * Whether the engine takes `rule` (rollout::parse_rule, bindings/rollout_batch.cpp, which ts_rollout_decide runs on
+ * it): `argmax`, or `kl` / `z` and a number above 0 as C's strtod reads the rest -- all of it -- or nothing for the
+ * default. So `z.5`, `z2.` and `kl1e2` are rules and `z0`, `kl0` and `z-1` are not. tests/web/test_rollout_spec.py
+ * feeds one table of rules to this and to the engine's parser (ts.rollout_parse_rule) and holds them equal.
+ */
+export function ruleAccepted(rule: string): boolean {
+  if (rule === "argmax") return true;
+  const rest = rule.startsWith("kl") ? rule.slice(2) : rule.startsWith("z") ? rule.slice(1) : null;
+  if (rest === null) return false;
+  return rest === "" || strtodWhole(rest) > 0;
+}
+
 /** "rollout" or "rollout:k:worlds:horizon:rule[:stop][:leaf][:keyed|keyed2|keyedsym][:aligned][:box4][:belief[N]][:race<n>]", an omitted field the
  *  built-in default's; null otherwise. "rollout" alone is DEFAULT_ROLLOUT, the default when this page was
  *  built -- links written before the default moved to the Hugging Face repo keep their meaning. */
@@ -96,7 +133,7 @@ export function parseRolloutParam(s: string | null): RolloutSpec | null {
   if (spec.keyed2 || spec.keyedsym) spec.keyed = false;
   if ([spec.k, spec.worlds, spec.horizon].some(v => Number.isNaN(v))) return null;
   if (spec.race && !(spec.race > 0 && spec.race < spec.worlds)) return null;
-  if (!/^(argmax|z(\d+(\.\d+)?)?|kl(\d+(\.\d+)?)?)$/.test(spec.rule)) return null;
+  if (!ruleAccepted(spec.rule)) return null;
   return spec;
 }
 

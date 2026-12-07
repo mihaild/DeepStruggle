@@ -53,8 +53,8 @@ BATTLEGROUNDS: np.ndarray = np.array([c for c in range(84) if bool(ts.MapData.ge
                                      dtype=np.int64)
 
 #: The observation's layout (v2.3, observation.cpp): 84 country rows of 26, 110 card rows of 14, then the globals.
-BOARD_WIDTH = 26
-GLOBAL_OFFSET = 84 * BOARD_WIDTH + 110 * 14
+BOARD_WIDTH = ts.OBS_BOARD_FEATURES
+GLOBAL_OFFSET = ts.OBS_GLOBAL_OFFSET
 SLOT_MY_CONTROL, SLOT_OPP_CONTROL = 5, 6
 GLOBAL_TURN, GLOBAL_PHASE = 6, 9
 HEADLINE = int(ts.Phase.HEADLINE)

@@ -272,6 +272,73 @@ TS_API const char* ts_action_layout_json() {
         boxes.push(std::move(box));
     }
     v.set("space_boxes", std::move(boxes));
+    // The Space Race privileges as the engine grants them (SpaceRace::has_*), at every pair of track
+    // positions: `us[a][b]` / `ussr[a][b]` say whether that side holds the privilege with the US at box a
+    // and the USSR at box b, and `box` is the first box that grants it. The page draws who holds what
+    // from this table, never from its own copy of the rule (a privilege lapses once the other side
+    // reaches the same box). The has_* functions read only the two tracks, so the table is the rule.
+    struct Perk { const char* name; bool (*has)(const ts::GameState&, ts::Player) noexcept; };
+    static const Perk kPerks[] = {
+        {"animal_in_space", &ts::SpaceRace::has_animal_in_space},
+        {"man_in_earth_orbit", &ts::SpaceRace::has_man_in_earth_orbit},
+        {"eagle_bear_landed", &ts::SpaceRace::has_eagle_bear_landed},
+        {"space_station", &ts::SpaceRace::has_space_station_ar8},
+    };
+    sj::Value perks = sj::Value::array();
+    for (const Perk& k : kPerks) {
+        sj::Value us = sj::Value::array();
+        sj::Value ussr = sj::Value::array();
+        int first = -1;
+        for (uint8_t a = 0; a <= 8; ++a) {
+            sj::Value us_row = sj::Value::array();
+            sj::Value ussr_row = sj::Value::array();
+            for (uint8_t b = 0; b <= 8; ++b) {
+                ts::GameState s{};
+                s.us_space_track = a;
+                s.ussr_space_track = b;
+                const bool held_us = k.has(s, ts::Player::US);
+                if (held_us && b == 0 && first < 0) first = a;
+                us_row.push(held_us);
+                ussr_row.push(k.has(s, ts::Player::USSR));
+            }
+            us.push(std::move(us_row));
+            ussr.push(std::move(ussr_row));
+        }
+        sj::Value perk = sj::Value::object();
+        perk.set("name", k.name);
+        perk.set("box", first);
+        perk.set("us", std::move(us));
+        perk.set("ussr", std::move(ussr));
+        perks.push(std::move(perk));
+    }
+    v.set("space_perks", std::move(perks));
+    // MicroAction.flags (ts::action_flags), so the page never writes 0x80 for CONFIRM_DONE itself.
+    sj::Value flags = sj::Value::object();
+    flags.set("CONFIRM_DONE", static_cast<int>(ts::action_flags::CONFIRM_DONE));
+    flags.set("DEFCON_VALUE", static_cast<int>(ts::action_flags::DEFCON_VALUE));
+    flags.set("REGION", static_cast<int>(ts::action_flags::REGION));
+    v.set("action_flags", std::move(flags));
+    // The obs_features bits by name (ts::obs_features): what the page checks a model's bits against (a
+    // learned-order model is refused) and the rule sets a reload tries, without literals of its own.
+    sj::Value bits = sj::Value::object();
+#define TS_OBS_BIT(n) bits.set(#n, static_cast<int>(ts::obs_features::n))
+    TS_OBS_BIT(OPS_BUDGET);
+    TS_OBS_BIT(HEADLINE_REVEAL);
+    TS_OBS_BIT(OPP_EVENT_GATED);
+    TS_OBS_BIT(CANONICAL_FIRST);
+    TS_OBS_BIT(CANONICAL_LAST);
+    TS_OBS_BIT(CANONICAL_LEARNED);
+    TS_OBS_BIT(PLACEMENT_LEGAL);
+    TS_OBS_BIT(PLACEMENT_ORDER);
+    TS_OBS_BIT(OWN_EVENT_GATED);
+    TS_OBS_BIT(ALWAYS_ASK_DISCARD);
+    TS_OBS_BIT(UNCAPPED_DEFICIT);
+    TS_OBS_BIT(HONEST_CONTEXT);
+    TS_OBS_BIT(RELATIVE_EFFECTS);
+    TS_OBS_BIT(LAST_PLAY);
+    TS_OBS_BIT(OWN_KNOWN);
+#undef TS_OBS_BIT
+    v.set("obs_features", std::move(bits));
     return keep(v.dump());
 }
 
@@ -648,6 +715,24 @@ TS_API const int32_t* ts_decode_flat(int idx) {
     g_decoded[2] = a.secondary_id;
     g_decoded[3] = a.flags;
     return g_decoded;
+}
+
+// The flat index of a MicroAction (ActionMask::encode_micro_action_212, the encoding Python's ActionEncoder
+// mirrors) at a decision whose resolving card is `resolving_card` -- the only part of a position the encoding
+// reads (which head a CHOOSE_BRANCH lands on: Summit's DEFCON, Chernobyl's region, a plain branch). -1 where no
+// slot encodes it. The replay trace paints a policy's probabilities through this on any snapshot, live or played
+// back, rather than through a copy of the encoding of its own.
+TS_API int ts_encode_flat(int resolving_card, int decision_type, int primary, int secondary, int flags) {
+    const auto byte = [](int v) { return v >= 0 && v <= 255; };
+    if (resolving_card < 0 || resolving_card > 110 || !byte(decision_type) || !byte(primary) || !byte(secondary) ||
+        !byte(flags)) {
+        return -1;
+    }
+    ts::GameState s{};
+    s.ctx().resolving_card = static_cast<uint8_t>(resolving_card);
+    const ts::MicroAction a{static_cast<ts::DecisionType>(decision_type), static_cast<uint8_t>(primary),
+                            static_cast<uint8_t>(secondary), static_cast<uint8_t>(flags)};
+    return static_cast<int>(ts::ActionMask::encode_micro_action_212(s, a));
 }
 
 // P42: how many influence points the until-control slot `idx` places here (0 where it is not offered). The page

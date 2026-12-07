@@ -957,7 +957,7 @@ export class TSApp {
     this.analysisOff = !pick;
     this.liveAnalysis = undefined;
     if (!pick) {
-      this.model = null;
+      this.replaceModel(null);
       this.modelKey = "";
       this.modelSha = "";
       this.runner?.setModel(null, "");
@@ -972,10 +972,20 @@ export class TSApp {
       const engine = this.engine!;
       const m = await Model.fetch(pick.source, f => engine.obsSizeFor(f), engine.actionSize, pick.bytes,
                                   engine.baseActionSize);
-      // The file's own hash names the model in a game's record: a revision like `main` moves.
-      const sha = await sha256Hex(m.bytes).catch(() => "");
-      if (load !== this.modelLoads) return;   // another pick superseded this one
-      this.model = m;
+      // The file's own hash names the model in a game's record: a revision like `main` moves. Without
+      // crypto.subtle (plain http) it is computed in the page (game/sha256.ts), never recorded as "".
+      let sha: string;
+      try {
+        sha = await sha256Hex(m.bytes);
+      } catch (e) {
+        void m.release();
+        throw e;
+      }
+      if (load !== this.modelLoads) {   // another pick superseded this one
+        void m.release().catch(e => console.warn("workbench: a superseded model was not released:", e));
+        return;
+      }
+      this.replaceModel(m);
       this.modelSha = sha;
       this.modelKey = `m${load}`;
       this.runner?.setModel(m, this.modelKey);
@@ -992,7 +1002,7 @@ export class TSApp {
       });
     } catch (e) {
       if (load !== this.modelLoads) return;
-      this.model = null;
+      this.replaceModel(null);
       this.modelKey = "";
       this.modelSha = "";
       this.analysisPanel.setError(e instanceof Error ? e.message : String(e));
@@ -1000,6 +1010,16 @@ export class TSApp {
     if (this.seatSides()) return this.refresh();
     this.syncUrl();
     this.runAnalysis(this.version);
+  }
+
+  /**
+   * The model in use, replaced: the one it replaces is released (its onnxruntime session's memory), after any
+   * forward still using it -- a readout or an inline search for the old model then ends as a superseded one does.
+   */
+  private replaceModel(next: Model | null): void {
+    const old = this.model;
+    this.model = next;
+    if (old && old !== next) void old.release().catch(e => console.warn("workbench: the previous model was not released:", e));
   }
 
   /** Drop an .onnx anywhere to analyse with it, or a .tslog.json to watch it. */
@@ -1028,9 +1048,15 @@ export class TSApp {
     });
   }
 
+  /**
+   * The one place replay mode is entered or left. Leaving it stops the replay's playback: its
+   * interval's step callback would otherwise put the page back into replay mode and the
+   * developer's view on every tick -- after New Game as a player, the model's hand on screen.
+   */
   private setReplayMode(on: boolean) {
     this.isReplayMode = on;
     this.replayControls.watching = on;
+    if (!on) this.replayControls.stop();
     const replayBtn = document.getElementById("btn-toggle-replay");
     if (replayBtn) replayBtn.className = on ? "btn btn-warning btn-sm" : "btn btn-primary btn-sm";
     this.renderToolButtons();

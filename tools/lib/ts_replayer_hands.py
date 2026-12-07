@@ -28,6 +28,7 @@ from __future__ import annotations
 from typing import AbstractSet, Dict, List, Optional, Protocol, Set, Tuple
 
 import ts_engine as ts
+from bindings.engine_ids import card_id
 
 from tools.lib.ts_replayer_parse import Entry, RE_PASSED_ROUND, parse_entry
 
@@ -37,17 +38,17 @@ try:                                            # pragma: no cover - environment
 except ImportError:                             # pragma: no cover - environment dependent
     HAVE_Z3 = False
 
-THE_CHINA_CARD = 6
-_ASK_NOT = 77
-_CAMBRIDGE_FIVE = 104
-_CIA_CREATED = 26
-_GRAIN_SALES = 67
-_VOICE_OF_AMERICA = 74
-_COLONIAL_REAR_GUARDS = 63
-_MISSILE_ENVY = 49
-_RED_SCARE_PURGE = 31
-_FIVE_YEAR_PLAN = 5
-_CHINA_CARD = 6
+THE_CHINA_CARD = card_id("The China Card")
+_ASK_NOT = card_id("“Ask Not What Your Country Can Do For You…”")
+_CAMBRIDGE_FIVE = card_id("The Cambridge Five")
+_CIA_CREATED = card_id("CIA Created")
+_GRAIN_SALES = card_id("Grain Sales to Soviets")
+_VOICE_OF_AMERICA = card_id("The Voice of America")
+_COLONIAL_REAR_GUARDS = card_id("Colonial Rear Guards")
+_MISSILE_ENVY = card_id("Missile Envy")
+_RED_SCARE_PURGE = card_id("Red Scare/Purge")
+_FIVE_YEAR_PLAN = card_id("Five Year Plan")
+_CHINA_CARD = THE_CHINA_CARD
 # A second soft clause on the same literal, so its weight adds to that card's _hold_cost rather
 # than replacing it. Set well above the top of _hold_cost's range (~164) because the evidence is
 # strong: a player who gave up their own or a neutral card to a trap was, on this corpus, never

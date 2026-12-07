@@ -395,6 +395,10 @@ class ReplayStepDict(TypedDict, total=False):
     state_snapshot: GameStateDict
     policy: ReplayPolicyDict
     critic: ReplayCriticDict
+    # Written by the web workbench's export (web/ui/src/game/session.ts): every die the step's click rolled, in
+    # order (its snapshot keeps only the last), and what each Event it resolved did to VP and DEFCON.
+    rolls: List[DieRollDict]
+    event_tracks: List[EventTrackDict]
 
 
 class ReplayResultDict(TypedDict, total=False):
@@ -422,6 +426,8 @@ class ReplayMetadataDict(TypedDict, total=False):
     trace: ReplayTraceMetaDict
     # Present only for a game begun from a loaded position rather than from the seed.
     start_position: str
+    # The engine build that played the game (web/ui/src/game/session.ts's export; tools/lib/engine_fingerprint.py).
+    engine_fingerprint: str
 
 
 class ReplayInitialStateDict(TypedDict, total=False):

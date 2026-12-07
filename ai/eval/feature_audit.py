@@ -43,8 +43,8 @@ class Feature:
 
 def v23_features() -> List[Feature]:
     """The v2.3 observation, named. Offsets follow `engine/src/observation.cpp`."""
-    board = 84 * 26
-    cards = 110 * 14
+    board = 84 * ts.OBS_BOARD_FEATURES
+    cards = 110 * ts.OBS_CARD_FEATURES
     g = board + cards
     feats: List[Feature] = [
         Feature("board", 0, board, "84 countries x 26"),

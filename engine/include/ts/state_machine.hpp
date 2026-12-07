@@ -18,6 +18,10 @@ public:
                                    const uint8_t* legal) noexcept;
 
     // Phase Transitions
+    // The action rounds `p` gets this turn: six in turns 1-3, seven after, and an eighth from turn 4 for
+    // the player who earned it -- North Sea Oil for the US, a Space Station for either side. The one
+    // statement of the rule: the turn's sequencing and the held-scoring-card mask both read it.
+    [[nodiscard]] static uint8_t action_rounds_this_turn(const GameState& state, Player p) noexcept;
     static void start_turn(GameState& state) noexcept;
     static void advance_headline_step(GameState& state) noexcept;
     // For display only, never in play: while `pause_between_headlines` is set, the headline phase

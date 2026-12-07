@@ -886,3 +886,16 @@ puts them in `HAND_*_UNKNOWN`), so its device rebuild (`ai/search/belief.py`, `_
 be branched into it (`--resume-add-features own_known`, weights unchanged), though the plan is a from-scratch arm.
 Tests: `ObservationFeatures.OwnKnown*` (`tests/test_observation_features.cpp`: each case, the headline, and every
 position of 20 random games against the rule), `tests/training/test_belief.py`, `tests/web/test_wasm_engine.py`.
+
+## 27. One statement of two rules the observation and the mask also read (review fixes, owner 2026-12-07)
+
+* **Which coups lower DEFCON** is `Operations::coup_lowers_defcon` (a battleground, unless Nuclear Subs spares a
+  US coup). `execute_coup` applies it and board slot 7 ("a coup here takes DEFCON to 1") reads it. The slot used
+  its own copy without Nuclear Subs, so under Nuclear Subs at DEFCON 2 the US was told its battleground coups
+  lost the game on exactly the turns they were safe. Changed in place (owner's go): it differs only at DEFCON
+  <= 2 with Nuclear Subs active, from the US's view; no game, mask or digest changes
+  (`tests/bindings/test_observation_coup_loses.py`).
+* **How many action rounds a side gets this turn** is `StateMachine::action_rounds_this_turn` (6 in turns 1-3, 7
+  after, 8 from turn 4 for North Sea Oil's US or a Space Station's holder). The turn's sequencing
+  (`advance_after_action_round`) and the held-scoring-card mask (`action_rounds_left`) each had a copy; a new
+  source of an eighth round now has one place to go. Behaviour unchanged.

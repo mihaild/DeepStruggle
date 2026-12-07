@@ -32,6 +32,7 @@ import torch
 import ts_engine as ts
 
 from bindings.action_encoder import ActionEncoder
+from bindings.ts_env import agent_view, refuse_learned_order
 from tools.lib.corpus_driver import (LogitsFn, corpus_map, feed_corpus_game, load_policy, position_token,
                                      read_corpus_game, require_e4_view, rules_json, selfplay)
 from tools.lib.player_agent import load_agent
@@ -431,9 +432,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not hasattr(agent, "select_actions_batch"):
             ap.error(f"--agent {a.agent!r} cannot decide positions in a batch")
         require_e4_view(a.agent, agent)
+        # The runner steps the games, so it must play the agent's rules: the agent seats only the copies it is
+        # handed. It cannot give a V3 network's run orders to the runner's own states.
+        features = agent_view(agent).features
+        refuse_learned_order(features, "event_play_census --agent")
         if hasattr(agent, "reseed"):
             agent.reseed(a.seed)
-        trackers = selfplay(None, 0, a.games, a.seed, a.batch, 0.0, lambda: _Both(bool(a.placement_dump)),
+        trackers = selfplay(None, features, a.games, a.seed, a.batch, 0.0, lambda: _Both(bool(a.placement_dump)),
                             states_fn=agent.select_actions_batch)
     else:
         fn, features = load_policy(a.checkpoint)

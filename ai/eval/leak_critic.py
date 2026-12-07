@@ -36,8 +36,7 @@ import torch
 import ts_engine as ts
 from ai.eval.paired_playouts import ARKey, ar_key, decider
 from ai.search.rollout_root import RolloutConfig, RolloutRoot
-from bindings.action_encoder import ActionEncoder
-from bindings.ts_env import model_obs_features
+from bindings.ts_env import legal_mask, model_obs_features
 from tools.lib.corpus_driver import state_from_token
 from tools.lib.game_step import drain_chance
 from ai.eval.loading import load_for_eval
@@ -138,8 +137,8 @@ def mover_values(model: Any, device: Any, states: Sequence[ts.GameState], movers
             out[i] = us if int(mover) == int(ts.Player.US) else -us
             continue
         d = decider(st)
+        masks.append(legal_mask(st, False, feats))       # seats the decider: a bank position carries none
         obs.append(np.asarray(ts.extract_observation_features(st, d, feats), dtype=np.float32))
-        masks.append(np.asarray(ActionEncoder.get_legal_mask(st), dtype=np.uint8))
         live.append(i)
     for lo in range(0, len(live), 2048):
         idx = live[lo:lo + 2048]
@@ -164,9 +163,9 @@ def settle(model: Any, device: Any, states: List[ts.GameState], keys: Sequence[A
         live = [i for i, st in enumerate(states) if not ts.Engine.is_terminal(st) and ar_key(st) == keys[i]]
         if not live:
             return
+        masks = np.stack([legal_mask(states[i], False, feats) for i in live])   # the network decides: its seat
         obs = np.stack([np.asarray(ts.extract_observation_features(states[i], decider(states[i]), feats),
                                    dtype=np.float32) for i in live])
-        masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(states[i]), dtype=np.uint8) for i in live])
         with torch.no_grad():
             lg, _v, _ = model(torch.from_numpy(obs).to(device), torch.from_numpy(masks).to(device))
         legal = torch.from_numpy(masks).to(device) > 0
@@ -239,9 +238,9 @@ def _play_to_turn_end(model: Any, device: Any, states: List[ts.GameState], turns
             return
         for lo in range(0, len(live), 8192):
             part = live[lo:lo + 8192]
+            masks = np.stack([legal_mask(states[i], False, feats) for i in part])   # the network decides: its seat
             obs = np.stack([np.asarray(ts.extract_observation_features(states[i], decider(states[i]), feats),
                                        dtype=np.float32) for i in part])
-            masks = np.stack([np.asarray(ActionEncoder.get_legal_mask(states[i]), dtype=np.uint8) for i in part])
             with torch.no_grad():
                 lg, _v, _ = model(torch.from_numpy(obs).to(device), torch.from_numpy(masks).to(device))
             legal = torch.from_numpy(masks).to(device) > 0
@@ -259,6 +258,7 @@ def turn_end_differences(model: Any, device: Any, pairs: Sequence[LeakPair], wor
     value target that stops at the turn's end, where scoring and the China Card resolve, sees what a
     4-boundary one does not. NaN where no world kept both moves legal."""
     rng = random.Random(seed)
+    feats = model_obs_features(model)
     states: List[ts.GameState] = []
     movers: List[ts.Player] = []
     turns: List[int] = []
@@ -267,7 +267,7 @@ def turn_end_differences(model: Any, device: Any, pairs: Sequence[LeakPair], wor
         for _ in range(worlds):
             world = ts.determinize(p.state, p.mover, rng.getrandbits(64))
             dice = rng.getrandbits(64)
-            legal = np.asarray(ActionEncoder.get_legal_mask(world))
+            legal = legal_mask(world, False, feats)      # the mover is the network: its seat
             if not (legal[p.best] and legal[p.played]):
                 continue
             for move in (p.best, p.played):

@@ -31,7 +31,9 @@ from ai.eval.dominance import (_eligible_own_or_neutral, discard_dominance_pairs
 from tools.lib.corpus_paths import corpus_files
 from tools.lib.ts_replayer_convert import Conversion, convert_game
 
-SPACE_MODE = 2
+#: ts::Resolution::SPACE, read from the engine. These once held 2, the retired PlayMode's
+#: "space", which under Resolution is OPS_INFLUENCE: influence plays were counted as space plays.
+SPACE_MODE = int(ts.Resolution.SPACE)
 
 
 @dataclass
@@ -129,7 +131,7 @@ def measure_game(game: Dict[str, Any], tally: DominanceTally, replay_id: int) ->
         # --- what was spent on the space race --------------------------------------------
         if ctx.decision_type == ts.DecisionType.SELECT_PLAY_MODE:
             ma = _decode(state, chosen)
-            if int(ma.secondary_id) == SPACE_MODE or int(ma.primary_id) == SPACE_MODE:
+            if int(ma.primary_id) == SPACE_MODE:
                 card = int(ctx.resolving_card) or int(ctx.pending_op_card)
                 if 1 <= card <= 110:
                     # A space play is only decidable when the hand held both kinds of card at

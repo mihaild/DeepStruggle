@@ -14,15 +14,9 @@ namespace ts {
 
 namespace {
 
-// The action rounds `p` has left this turn, this one included: six in turns 1-3, seven after,
-// and an eighth from turn 4 for the player who earned it -- North Sea Oil for the US, a Space
-// Station for either side.
+// The action rounds `p` has left this turn, this one included (StateMachine::action_rounds_this_turn).
 uint8_t action_rounds_left(const GameState& state, Player p) noexcept {
-    uint8_t cap = (state.turn <= 3) ? 6 : 7;
-    const bool ar8 = (p == Player::US)
-        ? (state.has_flag(effect_bits::NORTH_SEA_OIL_ACTIVE) || SpaceRace::has_space_station_ar8(state, Player::US))
-        : SpaceRace::has_space_station_ar8(state, Player::USSR);
-    if (state.turn >= 4 && ar8) cap = 8;
+    const uint8_t cap = StateMachine::action_rounds_this_turn(state, p);
     return (state.action_round <= cap) ? static_cast<uint8_t>(cap - state.action_round + 1) : 0;
 }
 

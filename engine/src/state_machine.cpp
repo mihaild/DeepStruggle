@@ -638,6 +638,14 @@ static void withdraw_conditional_ops_bonus(GameState& state, Player p, uint8_t c
     state.ctx().remaining_steps = (spent >= keep) ? 0 : static_cast<uint8_t>(keep - spent);
 }
 
+uint8_t StateMachine::action_rounds_this_turn(const GameState& state, Player p) noexcept {
+    if (state.turn <= 3) return 6;
+    const bool ar8 = (p == Player::US)
+        ? (state.has_flag(effect_bits::NORTH_SEA_OIL_ACTIVE) || SpaceRace::has_space_station_ar8(state, Player::US))
+        : SpaceRace::has_space_station_ar8(state, Player::USSR);
+    return ar8 ? 8 : 7;
+}
+
 void StateMachine::advance_after_action_round(GameState& state) noexcept {
     if (state.current_phase == Phase::GAME_OVER) return;
     // Check NORAD
@@ -665,12 +673,11 @@ void StateMachine::advance_after_action_round(GameState& state) noexcept {
     last_play::close(state);
 
     // Determine max ARs for this turn
-    uint8_t max_ar = (state.turn <= 3) ? 6 : 7;
-    bool us_has_ar8 = state.has_flag(effect_bits::NORTH_SEA_OIL_ACTIVE) || SpaceRace::has_space_station_ar8(state, Player::US);
-    bool ussr_has_ar8 = SpaceRace::has_space_station_ar8(state, Player::USSR);
-    if ((us_has_ar8 || ussr_has_ar8) && state.turn >= 4) {
-        max_ar = 8;
-    }
+    const uint8_t us_rounds = action_rounds_this_turn(state, Player::US);
+    const uint8_t ussr_rounds = action_rounds_this_turn(state, Player::USSR);
+    const uint8_t max_ar = std::max(us_rounds, ussr_rounds);
+    const bool us_has_ar8 = us_rounds == 8;
+    const bool ussr_has_ar8 = ussr_rounds == 8;
 
     // Alternate phasing player
     if (state.phasing_player == Player::USSR) {

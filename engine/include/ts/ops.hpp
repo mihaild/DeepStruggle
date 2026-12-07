@@ -83,6 +83,10 @@ public:
     static std::array<uint64_t, 2> placeable_countries(const GameState& state, Player p) noexcept;
     static std::array<uint64_t, 2> coupable_countries(const GameState& state, Player p) noexcept;
     static CoupResult execute_coup(GameState& state, Player p, uint8_t country_id, uint8_t ops_value, uint8_t forced_roll = 0) noexcept;
+    // Whether p's coup in country_id lowers DEFCON: a battleground, unless Nuclear Subs spares a US
+    // coup. The one statement of the rule, read by execute_coup and by the observation's "this coup
+    // loses the game" slot, which once omitted Nuclear Subs.
+    static bool coup_lowers_defcon(const GameState& state, Player p, uint8_t country_id) noexcept;
 
     // Realignment Rolls
     static bool can_realign(const GameState& state, Player p, uint8_t country_id) noexcept;
