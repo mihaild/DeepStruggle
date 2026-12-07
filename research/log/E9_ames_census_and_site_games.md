@@ -103,5 +103,11 @@ breaks the opponent's battleground 17.9% / 9.1% (19.7% / 9.4%).
   the limits and where a wider root in the last rounds is a play-time fix. **Europe** (2.3 VP a game on its
   scoring card). **Asia's battlegrounds** in the games it loses. **The headline** in the census.
 
+**On the export of 2026-12-07** (1,037 games; Ames 204, 172 of them clean): its fitted rating is 1923 ± 28
+(1786-2002), B6's soup under the root 1819 ± 32, under the belief root 1770 ± 32; people rated 1700 or more
+score 39.9% against it; its losses are at final scoring 39-52% and Wargames 14-19%; Europe's scoring card costs
+it 2.09 VP a game and all scoring cards together give it +0.27; it restores a just-broken battleground 26.9% of
+the time against the person's 48.3%. Nothing above changes.
+
 **What it does not show.** The people are few and self-selected, and the two measures share the root's own
 continuation as their yardstick. Per-person counts and ratings are in the private export only.

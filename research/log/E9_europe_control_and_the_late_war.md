@@ -1,13 +1,14 @@
 # Europe Control, the late war and the setup: is it one weakness? (2026-12-07)
 
-**Conclusion.** The parts of the owner's chain that can be read from games hold. Europe Control against the
-models is won by people (48 of 52), late (45 of 52 from turn 7, half of them at final scoring) and from either
-seat (26 as the US, 26 as the USSR). In the main's own greedy games it is rare (2.1%), almost never the US's
-(0.2%), and a side holding four of Europe's five battlegrounds entering turn 8 turns that into Europe Control 9%
-of the time as the USSR and never as the US, where people against the models do it 30% of the time. The USSR's
-setup takes Yugoslavia in 36% of the main's games (27% of the searched main's games against people), where
-people take Yugoslavia or Austria in 72%, and in self-play taking it changes nothing. What games cannot show is
-the direction of cause -- that the weak late war is why Europe is not prepared for.
+**Conclusion.** One weakness, with one link of the chain corrected. Europe Control against the models is won by
+people (52 of 57), late (49 from turn 7, half at final scoring) and from either seat. The main does not take the
+actions that lead to it: from the positions of people's own run-ups it puts 0.32 points a play into Europe where
+the person put 0.80, raw or searched alike, and from the start of the turn in which a person first reached
+Control of Europe it reaches Control in 15% of futures. It is not that Europe is unimportant in its own games -- a
+battleground lead there predicts the result as strongly as against people -- but that it collects on Europe only
+through scoring cards, never by ending the game; and for such a player the human USSR setup is worth nothing
+(50.1% with its own setup, 49.3% with the human one). So the setup is a consequence, and forcing it fixes
+nothing.
 
 The question (owner): the USSR not taking Yugoslavia, weaker play in the late war, little Europe Control in
 self-play and losses to it against people may be one thing -- Europe Control is a late-war win, above all for the
@@ -73,11 +74,77 @@ In the main's own games the USSR wins 51.0% with Yugoslavia at setup and 51.1% w
 against 1.7%; Europe's battlegrounds at turn 4 2.41 against 2.46. (The choice depends on the hand, so this is not
 a controlled comparison.)
 
+## Three tests of the chain (2026-12-07)
+
+**1. Does a lead in Europe predict the result?** The side's win rate by its lead in Europe's battlegrounds at the
+start of turn 8:
+
+| lead | the main's US, own games | the main's USSR, own games | people as the US, against the searched players | people as the USSR |
+|:---|---:|---:|---:|---:|
+| -2 or worse | 41% | 29% | 64% | 75% |
+| -1 | 50% | 37% | 46% | 49% |
+| +1 | 63% | 50% | 61% | 75% |
+| +2 or more | 71% | 59% | 69% | 67% |
+| slope, points of win rate a battleground | +6.1 | +6.1 | +1.8 | +3.2 |
+| with +2 or more: wins by Europe Control | 0% | 6% | 20% | 21% |
+
+In the main's own games Europe counts at least as much as against people; what differs is the route. (A
+correlation: a side ahead in Europe is often ahead elsewhere.)
+
+**2. Does the main take the actions that lead to Europe Control?** (The owner's definition of failing to
+convert.) The Europe Control exploiters that would have been the witness were deleted with the short arms, so
+people are the witness. The person's 836 card plays in the last three turns of 45 games the person won by Europe
+Control, the main put in the person's seat at each position:
+
+| a card play | the person | the main, raw | the main, 64-world root |
+|:---|---:|---:|---:|
+| points placed in Europe | 0.795 | 0.318 | 0.322 |
+| any point in Europe | 34.1% | 14.6% | 14.8% |
+| takes control of a Europe battleground | 18.3% | 7.4% | 8.4% |
+| gain in the Europe battleground margin | +0.256 | +0.104 | +0.109 |
+| as the US (475 plays): points in Europe | 0.709 | 0.242 | 0.253 |
+| as the USSR (361): points in Europe | 0.909 | 0.418 | 0.413 |
+
+(People's and the models' averages over whole games are 0.28 and 0.23 points a play.) The main playing both seats
+on from the first play of each run-up, eight futures: the person's side wins 61% of futures, 4% by Europe Control
+(US 1%, USSR 7%).
+
+**The turn itself** (owner's variant; the updated export, 49 games): the turn in which the person first held
+Control of Europe is turn 8, 9 or 10 in 37 games; at its start the person stood at Domination in 34 and at
+Presence in 15. The main (raw, both seats) from the start of that turn, eight futures a game:
+
+| the person's seat | games | the main's side reaches Control within the turn | in at least one future | in most futures |
+|:---|---:|---:|---:|---:|
+| US | 28 | 13% of futures | 32% of games | 4% |
+| USSR | 21 | 17% | 29% | 14% |
+
+Its best status in those turns: Control 15%, Domination 73%, Presence 12%. The positions are selected on the
+person's success, the defender is the main's raw network (the people faced older searched players of about that
+strength), and each future has its own headline and dice.
+
+**3. The human USSR setup, forced** (`tools/tournament.py --seat ussr`, greedy, 2,000 deals, the same deals;
+R185's USSR against R185's US):
+
+| the USSR's setup | W-L-D | score | USSR wins by Europe Control |
+|:---|:---|---:|---:|
+| its own | 984-979-37 | 50.1% | 26 |
+| Poland 4, East Germany +1, Yugoslavia 1 | 972-1001-27 | 49.3% | 32 |
+| the same with Austria | 972-998-30 | 49.4% | 30 |
+
+**The updated export** (1,037 games to 2026-12-07) changes none of it: 57 Europe Control endings, 52 won by the
+person (US 30, USSR 27), 49 from turn 7; Ames 5 of 204; people holding four of the five entering turn 8 against
+the earlier searched players win 20 of 26, 7 by Europe Control, the players in that position against people 9 of
+20, none by it.
+
 ## What it does and does not show
 
 * Shown: Europe Control is a late, convertible win that people take from either seat and the models from
   neither; the main prepares for it less than people do and, in its own games, gains nothing when it does.
-* Not shown: that the late war is the cause. Three tests would say: how much a Europe lead at turn 7 predicts
-  the result in the main's own games against games where the opponent can convert (people, the Europe Control
-  exploiter); the main's play from a four-battleground hold under a wider or deeper root; and the forced human
-  USSR setup against the main's own, in matches.
+* Not shown: how often the Europe line was the best one where it existed (the main wins 61% of those futures
+  another way), and what the setup is worth to a player that does follow through.
+
+**Where a fix would act.** Not the setup. The plan itself is missing from the main's experience: its US wins by
+Europe Control in 0.2% of its own games, and the root's four-round horizon from the network's four candidates
+does not find it. Candidates, none run: sharper play in the late game so that a many-step plan can succeed in
+training; a Europe Control exploiter in each seat as a regular opponent (the US one was never trained, and the
+USSR ones no longer exist); a wider root in the last turns.
