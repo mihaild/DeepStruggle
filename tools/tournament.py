@@ -27,6 +27,7 @@ if _root not in sys.path:
     sys.path.insert(0, _root)
 
 import ts_engine  # noqa: F401 -- the build require_fresh() checks before a game is played
+from tools.lib.corpus_driver import load_policy
 from tools.lib.engine_fingerprint import require_fresh
 from tools.lib.player_agent import PlayerAgent, load_agent, resolve_device
 from tools.lib.batch_tournament import BatchMatchRunner, MatchupResult, compute_mle_elo
@@ -34,6 +35,7 @@ from tools.lib.parallel_tournament import (MatchOptions, Pair, Part, PartConfig,
                                            check_workers_device, merge_shards, plan_shards,
                                            pool_parts, run_matchups_parallel, run_shards,
                                            select_part, write_games_log, write_part)
+from tools.lib.start_bank import bank_meta, bank_states, collect_bank, read_bank, read_meta, write_bank
 
 
 def _write_text(path: str, text: str, what: str) -> None:
@@ -49,6 +51,15 @@ def format_loss_causes(causes: Dict[str, int], total_losses: int) -> str:
     tot = max(sum(causes.values()), total_losses, 1)
     sorted_items = sorted(causes.items(), key=lambda x: x[1], reverse=True)
     return ", ".join([f"{k}: {v} ({v/tot*100:.1f}%)" for k, v in sorted_items])
+
+
+def position_score(pair_scores: Sequence[float]) -> Tuple[float, float]:
+    """A's mean score over the positions of a start bank and its standard error, the positions the unit:
+    each position's two games (one per seat, the same futures) are one observation."""
+    x = np.asarray(pair_scores, dtype=float)
+    if len(x) < 2:
+        return float(x.mean()) if len(x) else float("nan"), float("nan")
+    return float(x.mean()), float(x.std(ddof=1) / np.sqrt(len(x)))
 
 
 def run_head_to_head_report(
@@ -75,6 +86,10 @@ def run_head_to_head_report(
     per = f"all with {name_a} as the {seat.upper()}" if seat else f"{tot // 2:,} per side"
     lines.append(f"• Total Games Played: {tot:,} ({per}) in {elapsed_time:.1f}s ({tot / max(0.1, elapsed_time):.1f} games/s)\n")
     lines.append(f"• Overall Result: {name_a} {w_a}W - {w_b}L - {d}D ({wr_a:.1f}% win rate)\n")
+    if "pair_scores" in matchup:
+        sc, se = position_score(matchup["pair_scores"])
+        lines.append(f"• From a start bank: {name_a}'s score {sc * 100:.1f}% +- {se * 100:.1f} over "
+                     f"{len(matchup['pair_scores']):,} positions (each played once from each seat)\n")
     lines.append(f"• Elo Ratings: {name_a} = {elo_ratings[name_a]:.1f} | {name_b} = {elo_ratings[name_b]:.1f} (Δ {elo_ratings[name_a] - elo_ratings[name_b]:+.1f})\n\n")
 
     lines.append("### Side-Specific Breakdown:\n")
@@ -209,6 +224,27 @@ def _load_entrants(model_specs: List[str], device: torch.device,
     return agents, worker_specs
 
 
+def refuse_history_readers(agents: Sequence[PlayerAgent]) -> None:
+    """A game from a start bank begins mid-game, so an agent that builds its picture from the moves it has
+    watched (a belief over the opponent's hand, a learner rule's play tracking) would start blind: refused."""
+    for ag in agents:
+        if getattr(ag, "reads_opponent_actions", False) or getattr(ag, "learner_rule", None):
+            raise ValueError(f"{ag.name} follows the game from its first move (a belief or a learner rule); "
+                             "it cannot start from a bank position")
+
+
+def write_start_bank(model: str, out: str, positions: int, seed: int) -> None:
+    """P64's bank (tools/lib/start_bank.py): the network's greedy games from seeds `seed`, `seed + 1`, ...
+    until `positions` of them reach turn 8's first headline; their turn-8 positions and turn-10 card choices."""
+    logits_fn, features = load_policy(model)
+    t0 = time.time()
+    rows, games = collect_bank(logits_fn, features, positions, seed)
+    write_bank(out, rows, bank_meta(model, features, seed, games))
+    meta = read_meta(out)
+    print(f"Saved start bank to: {out} ({meta['counts']['start']:,} start and {meta['counts']['late']:,} late "
+          f"positions from {games:,} games, {time.time() - t0:.0f}s)")
+
+
 def _banner(model_specs: List[str], games_per_side: int, dev: torch.device,
             batch_chunk_size: int, workers: Optional[int], shard_pairs: int) -> None:
     print("\n" + "=" * 85)
@@ -245,8 +281,14 @@ def run_massive_tournament(
     on_matchup: Optional[Callable[[str, str, MatchupResult], None]] = None,
     progress_every: float = 0.0,
     seat_a: Optional[str] = None,
+    start_states: Optional[Sequence[ts_engine.GameState]] = None,
 ) -> Dict[str, Any]:
     """Runs high-throughput round-robin tournament across all specified models.
+
+    `start_states` (two models only, one process): every game starts from one of these positions
+    instead of a fresh deal, each played once with A as the US and once as the USSR from the same
+    state -- the same rng, so the same futures where the play agrees (P64 K1, `--start-bank`);
+    `games_per_side` is then the number of positions, and the result carries A's score per position.
 
     `seat_a` ("us" / "ussr"): two models only, the first playing that seat in every game
     (BatchMatchRunner.play_parallel_matchup); for one side's network trained alone.
@@ -272,10 +314,17 @@ def run_massive_tournament(
     if seat_a is not None and (len(model_specs) != 2 or workers is not None or matchups is not None):
         raise ValueError("seat_a plays two models' one matchup in one process: exactly two models, no workers or "
                          "matchups")
+    if start_states is not None:
+        if len(model_specs) != 2 or workers is not None or matchups is not None or seat_a is not None:
+            raise ValueError("start_states plays two models' one matchup in one process: exactly two models, no "
+                             "workers, matchups or seat")
+        games_per_side = len(start_states)
     if workers is not None:
         check_workers_device(workers, device)
     _banner(model_specs, games_per_side, dev, batch_chunk_size, workers, shard_pairs)
     agents, worker_specs = _load_entrants(model_specs, dev, opening, entrant_names)
+    if start_states is not None:
+        refuse_history_readers(agents)
     model_names = [a.name for a in agents]
     if matchups is None:
         matchups = _round_robin(len(agents))
@@ -319,7 +368,8 @@ def run_massive_tournament(
                     agents[gi], agents[gj], games_per_side=games_per_side, device=dev,
                     base_seed=base_seed, temperature=temperature, batch_chunk_size=batch_chunk_size,
                     track_choices=track_choices, log_games_file=log_games,
-                    auto_advance=auto_advance, progress_every=progress_every, seat_a=seat_a)]
+                    auto_advance=auto_advance, progress_every=progress_every, seat_a=seat_a,
+                    start_states=start_states)]
             else:
                 res = BatchMatchRunner.play_packed_matchups(
                     [(agents[gi], agents[gj]) for gi, gj in group], games_per_side=games_per_side,
@@ -464,6 +514,8 @@ def report_tournament(
             "models": model_names,
             "elo_ratings": elo_ratings,
             "matchup": matchup_details[m_key],
+            **({"position_score": dict(zip(("mean", "se"), position_score(matchup_details[m_key]["pair_scores"])))}
+               if "pair_scores" in matchup_details[m_key] else {}),
             "games_per_side": games_per_side,
             "temperature": temperature,
             "total_time_seconds": total_tournament_time,
@@ -666,6 +718,18 @@ def main():
                         help="Exactly two models: the first plays only this seat, every deal once (no seat-swapped "
                              "copy). For one side's network trained alone (tools/scripts/extract_side_net.py), "
                              "which has never played the other seat, read without recombining it.")
+    parser.add_argument("--start-bank", type=str, default=None, metavar="BANK",
+                        help="Exactly two models: every game starts from one of the bank's start positions "
+                             "(tools/lib/start_bank.py; P64 K1), each played once with each model in each seat "
+                             "from the same state, so the same futures. --games-per-side is the bank's size. "
+                             "Reports the first model's score with its standard error over positions.")
+    parser.add_argument("--write-start-bank", type=str, default=None, metavar="BANK",
+                        help="Write a start bank instead of playing: the one --models network's greedy self-play "
+                             "from seeds --base-seed, +1, ... until --bank-positions games reach turn 8's first "
+                             "headline decision; their turn-8 positions and turn-10 action rounds 5-7 card "
+                             "choices (search_bank.py regret). Under data/, e.g. data/datasets/p64/.")
+    parser.add_argument("--bank-positions", type=int, default=2000,
+                        help="Start positions --write-start-bank collects.")
     # Default ON. The function signature defaulted to True while this flag defaulted to
     # False and line 413 passes it through unconditionally, so every CLI run settled
     # nothing and the signature change was invisible -- "the training setup you think you
@@ -684,6 +748,12 @@ def main():
                               output_json=args.output_json, log_games=args.log_games)
         return
     require_fresh()
+
+    if args.write_start_bank:
+        if not args.models or len(args.models) != 1:
+            parser.error("--write-start-bank takes exactly one network in --models")
+        write_start_bank(args.models[0], args.write_start_bank, args.bank_positions, args.base_seed)
+        return
 
     part: Optional[Part] = None
     if args.part:
@@ -733,6 +803,12 @@ def main():
 
     if args.seat is not None and (len(models) != 2 or part is not None or args.workers is not None):
         parser.error("--seat takes exactly two models and no --part / --workers")
+    start_states: Optional[List[ts_engine.GameState]] = None
+    if args.start_bank:
+        if len(models) != 2 or part is not None or args.workers is not None or args.seat is not None:
+            parser.error("--start-bank takes exactly two models and no --part / --workers / --seat")
+        start_states = bank_states(read_bank(args.start_bank, "start"))
+        print(f" Start bank: {len(start_states):,} positions from {args.start_bank}")
 
     workers: Optional[int] = None
     if args.workers is not None:
@@ -779,6 +855,7 @@ def main():
         shard_pairs=args.shard_pairs,
         base_seed=args.base_seed,
         seat_a=args.seat,
+        start_states=start_states,
     )
 
 

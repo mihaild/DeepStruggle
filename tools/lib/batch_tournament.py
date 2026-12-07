@@ -397,6 +397,9 @@ class MatchupResult(TypedDict):
     #: "us" / "ussr" when agent A played that seat only (`play_parallel_matchup(seat_a=...)`): every game is one
     #: deal from that seat, so the record holds `games_per_side` games and the other seat's counts are 0.
     seat_a: NotRequired[str]
+    #: Played from supplied positions (`play_parallel_matchup(start_states=...)`): A's mean score (1 win, 0.5 draw,
+    #: 0 loss) over each position's games, in the order of the positions -- the unit a standard error is taken over.
+    pair_scores: NotRequired[List[float]]
 
 
 def _add_counts(into: Dict[str, int], more: Dict[str, int]) -> None:
@@ -751,6 +754,8 @@ class BatchMatchRunner:
         # went the distance because finish_end_turn increments before testing its bound.
         all_plies = []
         all_vps = []
+        # A's score summed over each pair's games (from supplied positions only: the result then reports it).
+        pair_sum: Dict[int, float] = {}
 
         total_micro_us = 0
         total_micro_ussr = 0
@@ -934,6 +939,9 @@ class BatchMatchRunner:
                 reason = chunk_causes[idx]
 
                 tally.record(float(term_util), a_is_ussr, reason)
+                k = chunk_ks[idx % cur_half]
+                u_a = -float(term_util) if a_is_ussr else float(term_util)
+                pair_sum[k] = pair_sum.get(k, 0.0) + (1.0 if u_a > 0 else 0.5 if u_a == 0 else 0.0)
                 all_steps.append(chunk_steps[idx])
                 all_turns.append(turn)
                 all_plies.append(chunk_plies[idx])
@@ -993,13 +1001,16 @@ class BatchMatchRunner:
             choice = _choice_stats(
                 total_micro_us, single_choice_us, total_micro_ussr, single_choice_ussr,
                 n_pairs * seats, category_counts_us, category_counts_ussr)
-        return _matchup_result(
+        result = _matchup_result(
             agent_a.name, agent_b.name, n_pairs, tally,
             avg_steps=float(np.mean(all_steps)) if all_steps else 0.0,
             avg_turn=float(np.mean(all_turns)) if all_turns else 0.0,
             avg_ply=float(np.mean(all_plies)) if all_plies else 0.0,
             avg_vp_margin_a=float(np.mean(all_vps)) if all_vps else 0.0,
             elapsed_seconds=time.time() - t0, choice_stats=choice, seat_a=seat_a)
+        if start_states is not None:
+            result["pair_scores"] = [pair_sum[k] / seats for k in ks]
+        return result
 
     @staticmethod
     def play_packed_matchups(

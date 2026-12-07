@@ -54,6 +54,12 @@ Stages (each resumable, each writing JSONL.gz rows of schema `SCHEMA`):
   with a fresh `--seed` (the confirmation), so choosing the best of several noisy scores does not
   inflate the gain the `leak` stage reads (`--screen`, `--large 0`). A row not escalated counts as
   no loss, so the leak is a lower bound: what a full-playout judge can find and recover.
+* `regret` -- P64's K2, the last-turn regret: at every `late` position of a start bank
+  (tools/lib/start_bank.py, `tools/tournament.py --write-start-bank`: the card choices of turn 10's
+  action rounds 5-7), every legal card x mode played out to the end by --model on common futures,
+  screened on `--pairs`, the best then confirmed against each player's own line on `--confirm-pairs`
+  fresh pairs (ai/eval/move_regret.py): the regret of the raw network's greedy line and, with
+  `--player`, of a searched player's, per side. Rows to --out, the tables to <out>.md (+ .json).
 * `annotate` -- the raw network plays itself (`--temperature`, default 0.1, the tournaments'
   setting); one decision in `--sample` with two or more legal moves is kept, and each is put to the
   raw network and to every Gumbel configuration in `--budgets` (default the three measured in
@@ -110,6 +116,7 @@ import torch
 import ts_engine as ts
 from tools.lib.engine_fingerprint import require_fresh
 
+from ai.eval.move_regret import Chooser, format_summary, greedy_chooser, own_lines, position_regrets, summarise
 from ai.eval.paired_playouts import compare
 from ai.eval.subs_followup import BRANCHES, COUNTS, NUCLEAR_SUBS, subs_branches
 from bindings.action_encoder import ActionEncoder
@@ -117,7 +124,8 @@ from bindings.engine_ids import card_id
 from ai.models.head_registry import is_side_split
 from tools.lib.corpus_driver import load_policy, position_token, selfplay, selfplay_seeded, state_from_token
 from tools.lib.player_agent import NeuralAgent, OnnxAgent, load_agent
-from tools.lib.position_bank import position_seed
+from tools.lib.position_bank import move_name, position_seed
+from tools.lib.start_bank import bank_states, read_bank
 from tools.scripts.bank_clarity import value_moves_per_world
 from tools.scripts.event_play_census import load_holding
 from tools.lib.jsonl import sha256_file
@@ -533,6 +541,65 @@ def playouts(a: argparse.Namespace) -> int:
                                     "continue_with": a.continue_with or "raw",
                                     "scores": {str(m): v for m, v in sc.items()}}, separators=(",", ":")) + "\n")
             print(f"{lo + len(batch)}/{len(rows)} positions, {time.time() - t0:.0f}s", file=sys.stderr, flush=True)
+    return 0
+
+
+def line_name(st: ts.GameState, key: str) -> str:
+    """A line as a reader says it: the card, then its mode."""
+    return ": ".join(move_name(st, int(a)) for a in key.split("+"))
+
+
+def regret_stage(a: argparse.Namespace) -> int:
+    """P64 K2 (module docstring, `regret`): the regret rows of --model (and --player) at the bank's late
+    positions, appended to --out batch by batch, then the tables."""
+    torch.set_num_threads(max(1, int(os.environ.get("OMP_NUM_THREADS", os.cpu_count() or 1))))
+    rows = read_bank(a.bank, "late")
+    if a.per_side:
+        rows = [r for side in ("US", "USSR") for r in [x for x in rows if x["side"] == side][:a.per_side]]
+    logits_fn, feats = load_policy(a.model)
+
+    def act(obs: Any, masks: Any) -> Any:
+        return np.asarray(logits_fn(obs, masks)).argmax(axis=1).astype(np.int32)
+
+    choosers: Dict[str, Chooser] = {"raw": greedy_chooser(logits_fn, feats)}
+    player: Any = None
+    if a.player:
+        head, _, rest = a.player.partition(":")
+        player = load_agent(f"{head}:{a.model}" + (f":{rest}" if rest else ""), device=a.device)
+        choosers["player"] = getattr(player, "select_actions_batch")
+    written = ({r["id"] for r in read_rows([a.out])} if a.resume and os.path.exists(a.out) else set())
+    todo = [r for r in rows if r["id"] not in written]
+    print(f"{len(rows)} positions, {len(todo)} to play", file=sys.stderr, flush=True)
+    t0 = time.time()
+    with gzip.open(a.out, "at" if a.resume else "wt") as f:
+        for lo in range(0, len(todo), a.batch):
+            batch = todo[lo:lo + a.batch]
+            states = bank_states(batch, seat=feats)
+            own = {}
+            for label, choose in choosers.items():
+                if label == "player":
+                    player.reseed(position_seed(batch[0]["id"], a.seed))
+                own[label] = own_lines(states, choose)
+            got = position_regrets(states, own, act, a.pairs, a.confirm_pairs,
+                                   [position_seed(r["id"], a.seed) for r in batch],
+                                   [position_seed(r["id"], a.seed + 1) for r in batch], features=feats, chunk=a.chunk)
+            for r, st, g in zip(batch, states, got):
+                f.write(json.dumps({"schema": SCHEMA, "id": r["id"], "game": r["game"], "turn": r["turn"],
+                                    "ar": r["ar"], "side": r["side"], "model": os.path.basename(a.model),
+                                    "player": a.player or None, "pairs": a.pairs, "confirm_pairs": a.confirm_pairs,
+                                    **g, "names": {k: line_name(st, k) for k in g["lines"]}},
+                                   separators=(",", ":")) + "\n")
+            f.flush()
+            print(f"{lo + len(batch)}/{len(todo)} positions, {time.time() - t0:.0f}s", file=sys.stderr, flush=True)
+    done = [r for r in read_rows([a.out]) if r["id"] in {x["id"] for x in rows}]
+    labels = list(choosers)
+    md = format_summary(done, labels, f"Last-turn regret: {os.path.basename(a.model)}"
+                        + (f", player {a.player}" if a.player else ""))
+    open(a.out + ".md", "w").write(md)
+    json.dump({"model": a.model, "player": a.player, "pairs": a.pairs, "confirm_pairs": a.confirm_pairs,
+               "summary": {lb: {side or "both": summarise(done, lb, side) for side in ("US", "USSR", None)}
+                           for lb in labels}}, open(a.out + ".json", "w"), indent=1)
+    print(md)
     return 0
 
 
@@ -1792,6 +1859,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="annotate's .meta.json (the pooled artifact's annotate.meta.json): the census's checkpoint, "
                          "its sha256 and the player, carried into <out>.json for checkpoint_report.py --leak")
     lk.add_argument("--out", required=True, help="Markdown; the headline numbers go to <out>.json")
+    rg = sub.add_parser("regret", help="P64 K2: every legal card x mode at turn 10's late card choices, played out")
+    rg.add_argument("--bank", required=True, help="a start bank (tournament.py --write-start-bank); its late rows")
+    rg.add_argument("--model", required=True, help="the network: the raw player, and the playouts on both sides")
+    rg.add_argument("--player", default=None,
+                    help="also a searched player on --model, a spec without its checkpoint, e.g. "
+                         "rollout:4:64:4:z2:earlier:own:keyed:aligned:box4")
+    rg.add_argument("--per-side", type=int, default=0, help="the bank's first N positions of each side (0: all)")
+    rg.add_argument("--pairs", type=int, default=32, help="screen pairs: every line")
+    rg.add_argument("--confirm-pairs", type=int, default=64, help="fresh pairs: the best against each own line")
+    rg.add_argument("--seed", type=int, default=0)
+    rg.add_argument("--batch", type=int, default=64, help="positions per call")
+    rg.add_argument("--chunk", type=int, default=4096, help="playouts per engine batch")
+    rg.add_argument("--device", default="cpu", help="where --player runs the network")
+    rg.add_argument("--out", required=True, help="rows (.jsonl.gz); the tables to <out>.md and <out>.json")
+    rg.add_argument("--resume", action="store_true", help="skip the positions already in --out and append")
     rp = sub.add_parser("report", help="the tables, from the bank and the later stages' outputs")
     rp.add_argument("--bank", required=True)
     rp.add_argument("--reference", nargs="+", required=True)
@@ -1909,6 +1991,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return playouts(a)
     if a.cmd == "annotate":
         return annotate(a)
+    if a.cmd == "regret":
+        return regret_stage(a)
     if a.cmd == "select":
         bank = select(read_rows(a.annotated), a.size, a.control, a.seed)
         with gzip.open(a.out, "wt") as f:

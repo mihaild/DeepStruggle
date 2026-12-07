@@ -168,6 +168,18 @@ def play_safe(starts: Sequence[ts.GameState], movers: Sequence[ts.Player],
     return out
 
 
+#: A move as one or more flat actions the mover makes in a row (a card, then the mode it is played in).
+Line = Tuple[int, ...]
+
+
+def apply_line(state: ts.GameState, line: Line) -> ts.GameState:
+    """A copy with each action of `line` applied in turn (`apply_move`)."""
+    st = state
+    for a in line:
+        st = apply_move(st, a)
+    return st
+
+
 def compare(positions: Sequence[Tuple[ts.GameState, Sequence[int]]], act: PolicyFn, pairs: int,
             seeds: Sequence[int], chunk: int = 1536,
             select: Optional[StateSelector] = None, *, features: int) -> List[Dict[int, List[float]]]:
@@ -177,9 +189,19 @@ def compare(positions: Sequence[Tuple[ts.GameState, Sequence[int]]], act: Policy
     seed from its index would give two positions in two runs the same redeals. `select` plays
     the continuation instead of `act` (`play_safe`). `features` is `act`'s observation feature
     set (`play_safe`)."""
+    got = compare_lines([(st, [(int(a),) for a in moves]) for st, moves in positions], act, pairs, seeds,
+                        chunk=chunk, select=select, features=features)
+    return [{line[0]: v for line, v in d.items()} for d in got]
+
+
+def compare_lines(positions: Sequence[Tuple[ts.GameState, Sequence[Line]]], act: PolicyFn, pairs: int,
+                  seeds: Sequence[int], chunk: int = 1536,
+                  select: Optional[StateSelector] = None, *, features: int) -> List[Dict[Line, List[float]]]:
+    """`compare` for moves of several actions each (`Line`: a card and its mode, P64 K2): per position,
+    every line's score in each pair, all lines of one pair from the same redeal and dice."""
     if len(seeds) != len(positions):
         raise ValueError(f"{len(seeds)} seeds for {len(positions)} positions")
-    out: List[Dict[int, List[float]]] = []
+    out: List[Dict[Line, List[float]]] = []
     per_pos = [max(1, len(moves)) * pairs for _, moves in positions]
     lo = 0
     while lo < len(positions):
@@ -193,12 +215,12 @@ def compare(positions: Sequence[Tuple[ts.GameState, Sequence[int]]], act: Policy
             for k in range(pairs):
                 base = pair_start(st, k, seeds[p])
                 for a in moves:
-                    starts.append(apply_move(base, a))
+                    starts.append(apply_line(base, a))
                     movers.append(decider(st))
                     keys.append(ar_key(st))
                     index.append((p, a))
         scores = play_safe(starts, movers, keys, act, seeds[lo], select=select, features=features)
-        res: List[Dict[int, List[float]]] = [{a: [] for a in positions[p][1]} for p in range(lo, hi)]
+        res: List[Dict[Line, List[float]]] = [{a: [] for a in positions[p][1]} for p in range(lo, hi)]
         for (p, a), s in zip(index, scores):
             res[p - lo][a].append(s)
         out += res

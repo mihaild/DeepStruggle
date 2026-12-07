@@ -453,6 +453,27 @@ block, checked against where the network reads it). The name gains `-zero_last_p
 A40 (block columns still zero) plays identically; refused on a network that does not read the block, a bot or a
 searcher. It composes with the other prefixes (`temp:0:zero:last_play:<ckpt>`).
 
+**From a bank of start states (P64 K1).** `--write-start-bank <bank.jsonl.gz> --models <net.pt>
+--bank-positions 2000 --base-seed <seed>` writes a bank ([`tools/lib/start_bank.py`](lib/start_bank.py)) instead
+of playing: the network's greedy self-play from seeds `<seed>`, `+1`, ... until that many games reach turn 8's
+first headline decision; their turn-8 positions (`start` rows) and the card choices of turn 10's action rounds
+5-7 (`late` rows, for `search_bank.py regret`), each a save-JSON token with the rng in it, and a
+`.meta.json` with the network, its sha256 and the engine fingerprint (a bank from another engine is refused).
+`--start-bank <bank> --models A B --temperature 0` then plays every start position twice, A as the US and A as
+the USSR, from the same state, so the same futures where the play agrees; `--games-per-side` is the bank's size.
+The report adds A's score with its standard error over positions (the JSON's `position_score`; the matchup's
+`pair_scores`, one per position). Each network plays its own observation and rule bits (the runner seats each
+side); an agent that follows the game from its first move (a belief, a learner rule) is refused. Banks live
+under `data/datasets/` (P64's: `data/datasets/p64/`). A 2,000-position bank costs about 70 s of CPU at 6 threads,
+the match about 20 s.
+
+```bash
+PYTHONPATH=.:build/release .venv/bin/python tools/tournament.py --write-start-bank data/datasets/p64/bank.jsonl.gz \
+  --models <base.pt> --bank-positions 2000 --base-seed 640000 --device cpu
+PYTHONPATH=.:build/release .venv/bin/python tools/tournament.py --models <arm.pt> <base.pt> \
+  --start-bank data/datasets/p64/bank.jsonl.gz --temperature 0 --device cpu --output-json k1.json
+```
+
 ### A. Packing
 
 Pairings are packed into one engine batch (`--pack-pairs`, default 25), one forward per agent per
@@ -1266,6 +1287,24 @@ before; the stage's `.meta.json` records it (`value_side`).
   by raw's measured loss per card.
 * `subs-select` / `subs` / `subs-report`: four paired branches at each US Nuclear Subs decision
   (`ai/eval/subs_followup.py`).
+* **Last-turn regret (P64 K2):** `regret --bank <start bank> --model <net.pt> [--player rollout:...]` takes the
+  bank's `late` positions (tournament.py `--write-start-bank`: the card choices of turn 10's action rounds 5-7),
+  seated in the network's rule bits, and plays every legal card x mode (`ai/eval/move_regret.py`: the card, then
+  each mode the play-mode decision offers) to the end by the network on common futures (`--pairs`, default 32);
+  the best of them and each player's own line go again on `--confirm-pairs` (64) fresh pairs, and the regret is
+  the best's lead there (0 where the player's line is the screen's best). Players: `raw` (the network greedy) and,
+  with `--player`, a searcher on the same network (a spec without its checkpoint, e.g.
+  `rollout:4:64:4:z2:earlier:own:keyed:aligned:box4`, the leaderboard's searched players). Tables per side
+  (mean regret in points with its standard error over positions, the share over 5 points, how often the player's
+  line is the best) to `<out>.md` and `.json`; `--per-side N` reads the bank's first N positions of each side,
+  `--resume` continues a cut run. Cost on CPU at 6 threads, with the rollout root: about 0.4 s a position
+  (~42 min for a 6,265-position bank, a network); raw alone about 30% less.
+
+```bash
+PYTHONPATH=.:build/release .venv/bin/python tools/search_bank.py regret --bank data/datasets/p64/bank.jsonl.gz \
+  --model <net.pt> --player rollout:4:64:4:z2:earlier:own:keyed:aligned:box4 --per-side 1000 \
+  --out data/diagnostics/p64/k2_<net>.jsonl.gz
+```
 
 ```bash
 gh workflow run search_bank.yml --ref <branch> -f stage=annotate -f args="--games 1500" -f model='_models/<network>.pt'
