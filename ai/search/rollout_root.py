@@ -603,10 +603,12 @@ class TeacherPolicyTargets:
         return self.subsample >= 1.0 or self._rng.random() < self.subsample
 
     def improved_policies(self, states: Sequence[ts.GameState]) -> List[Tuple[List[int], np.ndarray]]:
-        states = list(states)
+        # The teacher's seat, on copies: the caller's states keep their own seats (nash_pg reads the real
+        # state's mask afterwards, and an opponent row may be ruled in another feature set).
+        states = [s.clone() for s in states]
         if not states:
             return []
-        masks = np.stack([legal_mask(s, False, self.features) for s in states])   # the teacher's seat
+        masks = np.stack([legal_mask(s, False, self.features) for s in states])
         obs = np.stack([observe(s, acting_player(s), self.features) for s in states])
         with torch.no_grad():
             lg, _v, _ = self.model(torch.from_numpy(obs).to(self.device), torch.from_numpy(masks).to(self.device))

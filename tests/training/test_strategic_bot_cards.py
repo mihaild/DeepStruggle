@@ -19,5 +19,8 @@ def test_a_side_headlines_only_its_own_or_neutral_cards() -> None:
 
 
 def test_the_defcon_suicide_cards_are_the_ones_that_lower_defcon() -> None:
-    names = {str(ts.CardData.get_card_info(c)["name"]) for c in DEFCON_SUICIDE_CARDS}
-    assert names == {"Duck and Cover", "“We Will Bury You”", "Soviets Shoot Down KAL-007", "Olympic Games"}
+    # The published card numbers, a source independent of the names the list is built from: Duck and Cover #4,
+    # Olympic Games #20, "We Will Bury You" #50, Soviets Shoot Down KAL-007 #89.
+    assert sorted(DEFCON_SUICIDE_CARDS) == [4, 20, 50, 89]
+    # And the headline lists hold none of them: a headline that lowers DEFCON is the same risk at DEFCON 2.
+    assert not set(DEFCON_SUICIDE_CARDS) & {c for cards in HEADLINE_PREFERENCE.values() for c in cards}

@@ -129,3 +129,33 @@ def test_the_side_to_move_is_the_highlighted_reading(browser, traced_replay_serv
             break
     assert seen == {"US", "USSR"}, f"the fixture never had both sides to move: {seen}"
     page.close()
+
+
+def test_a_players_view_takes_no_replay_step(browser, traced_replay_server):
+    """The replay transport is always on screen, and its steps once switched a player's view to the developer's
+    (the full state, the model's hand), which then stayed so back in the live game; playback's ticks did the same
+    after the replay was left. A player's view takes no replay step and no tick."""
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.goto(f"{traced_replay_server}/?replay=traced_fixture.tslog.json")
+    page.wait_for_function("window.__wb && window.__wb.isReplayMode === true", timeout=15000)
+    page.click("#btn-rep-play")                                   # playing when the replay is left
+    page.click("#btn-toggle-replay")                              # back to the live game
+    page.evaluate("window.__wb.setView('US')")
+    page.click("#btn-rep-next")
+    page.click("#btn-rep-play")
+    page.wait_for_timeout(1500)                                   # three ticks at the default speed
+    assert page.evaluate("window.__wb.view") == "US"
+    assert page.evaluate("window.__wb.isReplayMode") is False
+    page.close()
+
+
+def test_play_from_the_live_game_reenters_the_replay(browser, traced_replay_server):
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.goto(f"{traced_replay_server}/?replay=traced_fixture.tslog.json")
+    page.wait_for_function("window.__wb && window.__wb.isReplayMode === true", timeout=15000)
+    page.click("#btn-toggle-replay")
+    assert page.evaluate("window.__wb.isReplayMode") is False
+    page.click("#btn-rep-play")
+    page.wait_for_function("window.__wb.isReplayMode === true", timeout=5000)
+    assert page.evaluate("window.__wb.view") == "DEV"
+    page.close()

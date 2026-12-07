@@ -136,8 +136,12 @@ export class TSApp {
     this.debugPanel = new DebugPanel((override: any) => this.sendDebugOverride(override));
 
     this.replayControls = new ReplayControls((replayState: GameState, stepIndex: number, allSteps: ReplayStep[]) => {
-      // A replay's snapshots are the full state: watching one is the developer's view.
-      if (this.view !== "DEV") this.setView("DEV");
+      // A replay's snapshots are the full state: watching one is the developer's view, so a player's
+      // view takes no replay step (the transport is always on screen). Switching it to the
+      // developer's view here once let a click on the transport show the model's hand, and the view
+      // stayed so back in the live game. Entering a replay from a player's view is the developer's
+      // explicit choice (a dropped replay file switches the view first).
+      if (opponentOf(this.view) !== null) return;
       this.setReplayMode(true);
       this.state = replayState;
       this.replaySteps = allSteps;
@@ -978,7 +982,7 @@ export class TSApp {
       try {
         sha = await sha256Hex(m.bytes);
       } catch (e) {
-        void m.release();
+        void m.release().catch(err => console.warn("workbench: an unhashed model was not released:", err));
         throw e;
       }
       if (load !== this.modelLoads) {   // another pick superseded this one

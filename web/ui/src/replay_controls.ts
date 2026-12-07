@@ -295,6 +295,10 @@ export class ReplayControls {
   public play() {
     if (this.steps.length === 0) return;
     this.stop();   // never two intervals
+    // From the live game, Play first re-enters the replay at its step, as the step buttons do; where
+    // the page refuses that (a player's view), there is nothing to play.
+    if (!this.watching) this.goToStep(this.currentStep);
+    if (!this.watching) return;
     this.isPlaying = true;
     this.renderPlayButton();
     const interval = parseInt(this.speedSelect.value, 10) || 500;

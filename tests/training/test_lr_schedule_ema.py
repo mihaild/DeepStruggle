@@ -34,6 +34,18 @@ def test_an_unchanged_continuation_keeps_counting_its_schedule() -> None:
     assert resolve_lr_schedule_start(None, 300_000_000, legs, in_place=True) == 0
 
 
+def test_a_run_whose_legs_restarted_the_schedule_carries_on_without_a_jump() -> None:
+    """Legs written before resolutions were recorded each restarted the schedule at their own start: the leg from
+    165M trained at 1e-4 up to 300M. Continuing at 300M keeps that leg's start (1e-4 still), where counting from
+    the first leg's 0 would have dropped to 3e-5 mid-run."""
+    legs = [_leg(0), _leg(165_000_000), _leg(300_000_000)]
+    start = resolve_lr_schedule_start(None, 300_000_000, legs, in_place=True)
+    assert start == 165_000_000
+    kw = dict(kind="step", every=110_000_000, values=(1e-4, 3e-5))
+    assert scheduled_lr(299_000_000, 3e-4, start=165_000_000, **kw) == scheduled_lr(300_000_000, 3e-4, start=start,
+                                                                                     **kw) == 1e-4
+
+
 def test_a_branch_a_changed_schedule_or_an_explicit_start_counts_from_its_own() -> None:
     legs = [_leg(0), _leg(165_000_000)]
     assert resolve_lr_schedule_start(None, 165_000_000, legs, in_place=False) == 165_000_000   # a branch

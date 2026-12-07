@@ -1421,26 +1421,23 @@ def resolve_lr_schedule_start(given: Optional[int], resume_steps: int, legs: Seq
 
     An explicit --lr-schedule-start wins. A new run or a branch counts from its own start, so a schedule
     switched on at a resume point leaves the steps already trained as they were. An unchanged continuation
-    in place (`legs`: the run's metadata legs, this one last) keeps counting from where the schedule began:
-    restarting it at each leg ran a step schedule's first rate again (R8 continued at 165M ran 3e-4 at 230M,
-    not 3e-5). It walks back through the legs with the same schedule and takes the earliest one's start --
-    its recorded resolution, or its explicit start, or the step it started from.
+    in place (`legs`: the run's metadata legs, this one last) carries on with the schedule the previous leg
+    ran: restarting it at each leg ran a step schedule's first rate again (R8 continued at 165M ran 3e-4 at
+    230M, not 3e-5). The previous leg's start is its recorded resolution, or its explicit start, or -- a leg
+    written before resolutions were recorded, which restarted the schedule where it began -- the step it
+    started from; so continuing such a run keeps the rate it was training at, never jumps.
     """
     if given is not None:
         return int(given)
     if not in_place or len(legs) < 2:
         return int(resume_steps)
-    current = legs[-1]
-    start = int(resume_steps)
-    for leg in reversed(legs[:-1]):
-        if any(leg.get(k) != current.get(k) for k in _LR_SCHEDULE_FIELDS):
-            break
-        if leg.get("lr_schedule_start_resolved") is not None:
-            return int(leg["lr_schedule_start_resolved"])
-        if leg.get("lr_schedule_start") is not None:
-            return int(leg["lr_schedule_start"])
-        start = int(leg.get("start_steps", 0) or 0)
-    return start
+    current, previous = legs[-1], legs[-2]
+    if any(previous.get(k) != current.get(k) for k in _LR_SCHEDULE_FIELDS):
+        return int(resume_steps)
+    for key in ("lr_schedule_start_resolved", "lr_schedule_start"):
+        if previous.get(key) is not None:
+            return int(previous[key])
+    return int(previous.get("start_steps", 0) or 0)
 
 
 def record_lr_schedule_start(metadata_path: str, start: int) -> None:
