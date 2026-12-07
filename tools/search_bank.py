@@ -116,7 +116,8 @@ import torch
 import ts_engine as ts
 from tools.lib.engine_fingerprint import require_fresh
 
-from ai.eval.move_regret import Chooser, format_summary, greedy_chooser, own_lines, position_regrets, summarise
+from ai.eval.move_regret import (Chooser, format_summary, greedy_chooser, own_lines, own_lines_and_candidates,
+                                 position_regrets, summarise)
 from ai.eval.paired_playouts import compare
 from ai.eval.subs_followup import BRANCHES, COUNTS, NUCLEAR_SUBS, subs_branches
 from bindings.action_encoder import ActionEncoder
@@ -576,18 +577,28 @@ def regret_stage(a: argparse.Namespace) -> int:
             batch = todo[lo:lo + a.batch]
             states = bank_states(batch, seat=feats)
             own = {}
+            cands = {}
             for label, choose in choosers.items():
                 if label == "player":
                     player.reseed(position_seed(batch[0]["id"], a.seed))
-                own[label] = own_lines(states, choose)
+                    # A rollout root's candidates at each step (`root.last_stats`); another searcher has none.
+                    root = getattr(player, "root", None)
+                    seen = (None if root is None else
+                            (lambda root=root: [list(x["candidates"]) for x in root.last_stats]))
+                    own[label], cs = own_lines_and_candidates(states, choose, seen)
+                    if seen is not None:
+                        cands[label] = cs
+                else:
+                    own[label] = own_lines(states, choose)
             got = position_regrets(states, own, act, a.pairs, a.confirm_pairs,
                                    [position_seed(r["id"], a.seed) for r in batch],
                                    [position_seed(r["id"], a.seed + 1) for r in batch], features=feats, chunk=a.chunk)
-            for r, st, g in zip(batch, states, got):
+            for i, (r, st, g) in enumerate(zip(batch, states, got)):
                 f.write(json.dumps({"schema": SCHEMA, "id": r["id"], "game": r["game"], "turn": r["turn"],
                                     "ar": r["ar"], "side": r["side"], "model": os.path.basename(a.model),
                                     "player": a.player or None, "pairs": a.pairs, "confirm_pairs": a.confirm_pairs,
-                                    **g, "names": {k: line_name(st, k) for k in g["lines"]}},
+                                    **g, "candidates": {lb: c[i] for lb, c in cands.items()},
+                                    "names": {k: line_name(st, k) for k in g["lines"]}},
                                    separators=(",", ":")) + "\n")
             f.flush()
             print(f"{lo + len(batch)}/{len(todo)} positions, {time.time() - t0:.0f}s", file=sys.stderr, flush=True)
@@ -597,7 +608,8 @@ def regret_stage(a: argparse.Namespace) -> int:
                         + (f", player {a.player}" if a.player else ""))
     open(a.out + ".md", "w").write(md)
     json.dump({"model": a.model, "player": a.player, "pairs": a.pairs, "confirm_pairs": a.confirm_pairs,
-               "summary": {lb: {side or "both": summarise(done, lb, side) for side in ("US", "USSR", None)}
+               "summary": {lb: {f"{side or 'both'}/{ar or 'all'}": summarise(done, lb, side, ar=ar)
+                                for side in ("US", "USSR", None) for ar in (None, 5, 6, 7)}
                            for lb in labels}}, open(a.out + ".json", "w"), indent=1)
     print(md)
     return 0

@@ -13,8 +13,8 @@ import pytest
 import torch
 
 import ts_engine as ts
-from ai.eval.move_regret import (expand_lines, greedy_chooser, key_line, line_key, own_lines, position_regrets,
-                                 summarise)
+from ai.eval.move_regret import (expand_lines, greedy_chooser, key_line, line_key, outside_candidates, own_lines,
+                                 own_lines_and_candidates, position_regrets, summarise)
 from ai.eval.paired_playouts import apply_line, compare, compare_lines
 from ai.models.coldwar_net_v2 import create_coldwar_net_v2
 from bindings.action_encoder import ActionEncoder
@@ -204,3 +204,27 @@ def test_the_tournament_reports_a_start_banks_score_per_position(bank: Tuple[str
     assert "From a start bank" in (tmp_path / "r.md").read_text()
     with pytest.raises(ValueError, match="exactly two models"):
         run_massive_tournament(specs + specs[:1], device="cpu", start_states=states)
+
+
+def test_a_players_candidates_are_recorded_per_step_and_the_best_outside_them_is_counted(
+        bank: Tuple[str, str]) -> None:
+    path, _ = bank
+    states = _late_states(path)[:3]
+    asked: List[List[ts.GameState]] = []
+
+    def first_legal(sts: List[ts.GameState]) -> List[int]:
+        asked.append(sts)
+        return [int(np.flatnonzero(np.asarray(ActionEncoder.get_legal_mask(s)))[0]) for s in sts]
+
+    def two_legal() -> List[List[int]]:     # "considered": the first two legal moves of each position just asked
+        return [[int(a) for a in np.flatnonzero(np.asarray(ActionEncoder.get_legal_mask(s)))[:2]] for s in asked[-1]]
+
+    lines, cands = own_lines_and_candidates(states, first_legal, two_legal)
+    assert lines == own_lines(states, first_legal)
+    for st, ln, c in zip(states, lines, cands):
+        assert c[0] is not None and ln[0] in c[0]
+        assert (c[1] is not None) == (len(ln) == 2)
+    assert outside_candidates((9, 111), (1, 110), [[1, 2], [110, 111]])          # a card never read
+    assert not outside_candidates((2, 113), (1, 110), [[1, 2], [110, 111]])      # read, its modes not asked
+    assert outside_candidates((1, 113), (1, 110), [[1, 2], [110, 111]])          # its own card, a mode not read
+    assert not outside_candidates((1, 111), (1, 110), [[1, 2], [110, 111]])

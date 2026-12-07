@@ -77,12 +77,42 @@ def expand_lines(st: ts.GameState) -> List[Line]:
 def own_lines(states: Sequence[ts.GameState], choose: Chooser) -> List[Line]:
     """The player's line at each position: its move, then -- where a card choice is followed by the card's
     mode -- its mode."""
+    return own_lines_and_candidates(states, choose)[0]
+
+
+def own_lines_and_candidates(states: Sequence[ts.GameState], choose: Chooser,
+                             candidates: Optional[Callable[[], List[List[int]]]] = None
+                             ) -> Tuple[List[Line], List[List[Optional[List[int]]]]]:
+    """`own_lines`, and with `candidates` -- called after each `choose`, the moves the player considered at
+    each position it was just given (a rollout root's `last_stats` candidates) -- per position the candidates
+    of each step of its line ([card step, mode step or None]; empty lists without `candidates`)."""
     firsts = [int(a) for a in choose(list(states))]
+    first_c = candidates() if candidates is not None else [[] for _ in states]
     afters = [apply_move(st, a) for st, a in zip(states, firsts)]
     ask = [i for i, (st, nxt) in enumerate(zip(states, afters))
            if st.ctx().decision_type == ts.DecisionType.SELECT_CARD and follows_mode(st, nxt)]
-    modes = dict(zip(ask, (int(m) for m in choose([afters[i] for i in ask])))) if ask else {}
-    return [(firsts[i], modes[i]) if i in modes else (firsts[i],) for i in range(len(states))]
+    modes: Dict[int, int] = {}
+    mode_c: Dict[int, List[int]] = {}
+    if ask:
+        modes = dict(zip(ask, (int(m) for m in choose([afters[i] for i in ask]))))
+        if candidates is not None:
+            mode_c = dict(zip(ask, candidates()))
+    lines: List[Line] = [(firsts[i], modes[i]) if i in modes else (firsts[i],) for i in range(len(states))]
+    cands: List[List[Optional[List[int]]]] = [
+        [[int(a) for a in first_c[i]], [int(a) for a in mode_c[i]] if i in mode_c else None]
+        for i in range(len(states))]
+    return lines, cands
+
+
+def outside_candidates(best: Line, own: Line, cands: Sequence[Optional[Sequence[int]]]) -> bool:
+    """Whether the best line is a move the player never read: its card outside the card step's candidates,
+    or -- the player's own card -- its mode outside the mode step's. (A best card among the candidates but
+    not the one chosen counts as read: its modes were never put to the player.)"""
+    card_c = cands[0] if cands else None
+    if card_c is not None and best[0] not in card_c:
+        return True
+    mode_c = cands[1] if len(cands) > 1 else None
+    return best[0] == own[0] and len(best) > 1 and mode_c is not None and best[1] not in mode_c
 
 
 def greedy_chooser(logits_fn: Callable[[np.ndarray, np.ndarray], np.ndarray], features: int) -> Chooser:
@@ -165,31 +195,44 @@ class SideSummary(TypedDict):
     se: float
     share_large: float
     agree: float
+    outside: float
     lines: float
 
 
 def summarise(rows: Sequence[Dict[str, Any]], label: str, side: Optional[str] = None,
-              large: float = LARGE) -> SideSummary:
-    """One player's regret over the rows (one side's, or all): positions, the mean regret and its standard
-    error over positions, the share above `large`, how often its line was the screen's best, and the mean
-    number of legal lines."""
-    rs = [r for r in rows if side is None or r["side"] == side]
+              large: float = LARGE, ar: Optional[int] = None) -> SideSummary:
+    """One player's regret over the rows (one side's, or all; one action round's, or all): positions, the mean
+    regret and its standard error over positions, the share above `large`, how often its line was the
+    screen's best, how often the best was outside the player's candidates (`outside_candidates`; NaN for a
+    player without them, the raw network), and the mean number of legal lines."""
+    rs = [r for r in rows if (side is None or r["side"] == side) and (ar is None or int(r["ar"]) == ar)]
     x = np.asarray([float(r["regret"][label]) for r in rs], dtype=float)
     n = len(x)
+    have = [r for r in rs if label in r.get("candidates", {})]
     return {"n": n, "mean": float(x.mean()) if n else math.nan,
             "se": float(x.std(ddof=1) / math.sqrt(n)) if n > 1 else math.nan,
             "share_large": float((x > large).mean()) if n else math.nan,
             "agree": float(np.mean([r["own"][label] == r["best"] for r in rs])) if n else math.nan,
+            "outside": float(np.mean([outside_candidates(key_line(r["best"]), key_line(r["own"][label]),
+                                                         r["candidates"][label]) for r in have]))
+            if have else math.nan,
             "lines": float(np.mean([len(r["lines"]) for r in rs])) if n else math.nan}
 
 
 def format_summary(rows: Sequence[Dict[str, Any]], labels: Sequence[str], title: str) -> str:
     out = [f"## {title}", "",
-           "| player | side | positions | mean regret (points) | share > 5 points | own line = best | lines |",
-           "|:---|:---|---:|---:|---:|---:|---:|"]
+           "| player | side | AR | positions | mean regret (points) | share > 5 points | own line = best "
+           "| best outside its candidates | lines |",
+           "|:---|:---|:---|---:|---:|---:|---:|---:|---:|"]
+    ars = sorted({int(r["ar"]) for r in rows})
     for lb in labels:
         for side in ("US", "USSR", None):
-            s = summarise(rows, lb, side)
-            out.append(f"| {lb} | {side or 'both'} | {s['n']:,} | {100 * s['mean']:.2f} +- {100 * s['se']:.2f} | "
-                       f"{100 * s['share_large']:.1f}% | {100 * s['agree']:.1f}% | {s['lines']:.1f} |")
+            for ar in [None] + ars:
+                s = summarise(rows, lb, side, ar=ar)
+                if not s["n"]:
+                    continue
+                out.append(f"| {lb} | {side or 'both'} | {ar or 'all'} | {s['n']:,} | {100 * s['mean']:.2f} +- "
+                           f"{100 * s['se']:.2f} | {100 * s['share_large']:.1f}% | {100 * s['agree']:.1f}% | "
+                           + ("-" if math.isnan(s["outside"]) else f"{100 * s['outside']:.1f}%")
+                           + f" | {s['lines']:.1f} |")
     return "\n".join(out) + "\n"
