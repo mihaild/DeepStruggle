@@ -44,7 +44,9 @@ and by Europe Control. An arm that passes the kit goes there last.
 
 ## The changes
 
-**1. A wider root in the last rounds (no training).** In the action rounds of turn 10 the root reads every legal
+**1. A wider root in the last rounds -- dropped (2026-12-08).** K2's first reading: on turn-10 card choices the
+best line lies outside what the root reads in 0.8% of positions, and the root's regret there is 0.47 points
+([`../log/P64_europe_and_late_war.md`](../log/P64_europe_and_late_war.md)). As first planned: In the action rounds of turn 10 the root reads every legal
 move instead of the network's four. Read on K2 and K1, the searched base against itself with and without it.
 
 **2. Europe Control exploiters of the base, in both seats** (400M each). The USSR one by the existing recipe (the
@@ -103,7 +105,7 @@ against the control at +1,600M stops.
 
 0. The base runs on to 22,400M (the control), then pauses for the arms.
 1. K1 and K2 built; K4 to K6 read on the base (CPU).
-2. Change 1, on CPU.
+2. ~~Change 1~~ (dropped on K2's reading).
 3. Change 2 (about 70 minutes of GPU a seat).
 4. Change 3: the build, then the arm (about 6.7 hours).
 5. Change 4 (about 6.7 hours).
