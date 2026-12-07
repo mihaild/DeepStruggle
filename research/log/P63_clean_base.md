@@ -1,8 +1,11 @@
 # P63: the clean base from scratch, `E9-A48-R219-S45` (from 2026-12-03)
 
-**Conclusion (so far, 800M).** The clean recipe starts well ahead of the old line's start: 59.2% ± 0.8 against
-S2 at the same step, and about 6 points higher against both fixed references. Early leads on this ladder have
-faded before; the reads that count are from 2,400M.
+**Conclusion.** The clean recipe is as good as the old line and gets there sooner. At 20,000M it is 50.9% ± 0.8
+against R185 at 20,000M, 61.7% against B6's soup (R185: 61.8%) and 68.5% against J1's best (66.5%), level in both
+seats -- from scratch on one recipe and one schedule, with half the updates per game and no entropy bonus. It was
+ahead of the old line at every read but one, by 2 to 3 points like for like, and reached the old line's final
+level against the references at about 12,800M. Its curve is the old line's: about 68 Elo against the soup per
+doubling of steps, with no change of slope. This is the base point.
 
 Plan: [`../plans/P63_clean_base_from_scratch.md`](../plans/P63_clean_base_from_scratch.md). Run and reads by the
 running session.
@@ -34,6 +37,7 @@ SWA of the last 80M, greedy, 2,000 deals a side against the old line's SWA of th
 | 12,800M | 52.8% ± 0.8 (51.9 / 52.4) | 59.7% / 57.5% | 67.0% / 64.8% | R181 (after the old line's rate cut; both at lr 1e-4) |
 | 15,200M | 51.7% ± 0.8 (49.3 / 52.9) | 59.3% / 58.5% | 67.3% / 66.3% | R185 |
 | 17,600M | 51.9% ± 0.8 (51.2 / 51.7) | 62.0% / 61.2% | 67.7% / 66.0% | R185 |
+| **20,000M** | **50.9% ± 0.8** (50.0 / 50.4) | 61.7% / 61.8% | 68.5% / 66.5% | R185 (the base point; the run's planned end, 2026-12-07 18:40 UTC) |
 
 **At 17,600M** (against R185's own seat balance, US 49.9 / USSR 50.1: +1.3 as the US, +1.6 as the USSR) the new
 run is steadily about 2 points ahead head to head, and its score against the soup has moved again (59.3 to 62.0).
@@ -94,3 +98,11 @@ self-play win rate 0.45.
 * What differs from S2 at this step is more than the five planned differences from R185: S2 had no afterstate
   advantage (the line took it at 1,600M), no per-side update and none of the three observation repairs (both at
   12,700M). The lead at 800M is all of them together from step 0.
+
+**At 20,000M** (against R185's own seat balance, US 49.9 / USSR 50.1: +0.1 as the US, +0.3 as the USSR; the new
+run against itself US 51.6 / USSR 48.4) the two lines are level: by the plan's bars, 48-52, the clean recipe is
+as good and cleaner. The head-to-head series: 59.2 / 56.2 / 52.2 / 47.8 / 51.8 / 56.5 / 57.9 / 52.8 / 51.7 / 51.9
+/ 50.9.
+
+**What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
+whether the line keeps its slope past 20,000M, which is the next doubling.
