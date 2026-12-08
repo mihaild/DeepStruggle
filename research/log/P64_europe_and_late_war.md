@@ -253,6 +253,48 @@ coup, and the critic's win probability for the mover before it): seed 123 14.1%,
 where the game is still open (214), and spreads onto them where it is already lost (211): **a count of suicides
 overstates their cost**, which is to be read in value lost, not in endings.
 
+### What the suicides cost: the loser's own critic before the fatal play (owner's request, 2026-12-08)
+
+4,000 games of the base's 21,520-21,600M SWA against itself at temperature 1 (a session probe on the CPU). 758
+(18.9%) end at DEFCON 1 -- 438 filed as the loser's own decision, 320 as the opponent's; the US loses 298, the
+USSR 460. **Forced** (the card played is one of the audit's DEFCON-suicide cards and the hand held no card
+outside them, `ai.eval.blunders.defcon_suicide_cards`): 15. **Unforced: 743, 18.6% of the games.** The value is
+the loser's win probability by its own critic at the start of its final play (its card choice; before the mode
+and the target).
+
+| the loser's win probability before | unforced suicides | share |
+|:---|---:|---:|
+| under 2% | 363 | 48.9% |
+| 2 to 10% | 159 | 21.4% |
+| 10 to 30% | 91 | 12.2% |
+| 30 to 50% | 48 | 6.5% |
+| 50 to 70% | 39 | 5.2% |
+| 70 to 90% | 32 | 4.3% |
+| 90% or more | 11 | 1.5% |
+
+| | games | mean / median win probability before | win probability thrown away, per game played |
+|:---|---:|---:|---:|
+| all unforced | 743 | 14.0% / 2.2% | 2.61 points |
+| the loser made the last move itself | 471 | 12.5% / 1.8% | 1.48 |
+| the opponent finished it | 272 | 16.6% / 2.9% | 1.13 |
+| the US lost | 289 | 18.3% / 4.6% | 1.32 |
+| the USSR lost | 454 | 11.3% / 1.2% | 1.29 |
+
+* **Seven in ten are thrown from positions already under 10%, half from under 2%.** In 18.6% of sampled games a
+  side ends the game this way, and what it gives up is 2.6 points of win probability a game -- about 1.3 points a
+  side. The counts overstate the cost about sevenfold.
+* **One in nine (82 games, 2.0% of all games) is thrown from a position over 50%**, and those carry most of the
+  cost.
+* The fatal move is usually not a far tail: the policy's probability of the loser's last chosen move has a
+  median of 6%, and where the opponent finishes it 27% (the loser's last choice there is the card or its mode).
+  Among the suicides from the best positions are headlines of Missile Envy played with up to 98% -- a gamble on
+  the opponent's hand that greedy play makes too, not a sampling accident.
+* By turn: 74 in turns 1-3, 240 in 4-7, 429 in 8-10; 69 in a headline.
+* Limits: the critic is the base's own, trained on this sampled play; a low value before the play can already
+  contain a hand that will have to give DEFCON away later, which the "forced" test (this play only) does not see.
+  The earlier attribution of R221's sampled deficit to suicides "7 to 9 of the 14 points" was made from counts
+  and is an upper bound by this reading.
+
 **The DEFCON losses recounted as the loser of any DEFCON 1 ending** (the figures above this section count "own
 decision" only; from the same logs, no new games; share of the sampling side's games, own + opponent's decision):
 
