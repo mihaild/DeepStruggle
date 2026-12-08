@@ -163,7 +163,20 @@ In the K6 matches the sampling side lost by its own DEFCON 1 in 8.7% of games fo
 * Not measured: whether a sampling seat suicides more against a sharp opponent (the trainer logs endings by
   pair, not by seat within it).
 
-Reads: 21,600M and 22,400M to come; the stop rule is under 48% at 21,600M.
+**Second read, 21,600M: still level; the stop rule not met.** SWA of 21,520-21,600M, greedy, the base's same
+window:
+
+| | R221 | the base |
+|:---|---:|---:|
+| head to head against the base, 2,000 deals a side | **50.8%** (as US 51.4, as USSR 50.2; against the base's own seat balance +1.3 / +0.3) | |
+| J1's best / B6's soup | 69.5% / 61.1% | 69.7% / 63.9% |
+| K1, 2,000 turn-8 positions | 49.9% ± 0.5 | |
+| K6, greedy against its own play sampled at 1 | 84.2% | 75.7% |
+
+Entropy at temperature 1 / as sampled at 21,590-21,600M: (1, 1) 1.058; (1, 0.3) 1.067 / 0.685; (0.3, 1) 1.096 /
+0.697; (0.3, 0.3) 1.084 / 0.312 -- flat since 20,800M, so the drift stopped. Against the base 49.5% then 50.8%,
+K1 50.6% then 49.9%: no movement outside the matches' error (± 0.8), and B6's soup is 2.8 points under the
+base's reading. The arm runs on to 22,400M.
 
 ## The sampled headline (built, the match queued)
 
