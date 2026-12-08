@@ -119,6 +119,12 @@ the policy taught only from the rows where it explored.**
   reference loop on hand-built rollouts, the boundary row being the pre-deal step, a terminal turn end not
   bootstrapped, the policy terms' gradient exactly zero on every sharp row; and a two-minute GPU run before the
   launch, as for R221.
+* **Built so far (2026-12-08, the running session's branch `p64-explore-windows`; no cut yet):**
+  `--explore-windows` with `--explore-temps 0.3 1`, `--explore-shares` (a third each), `--explore-headline
+  {t1,draw}` and `--policy-temp1-only`. Settled in the build: setup placements fall under turn 1's draw; the
+  Eagle/Bear Has Landed discard at a turn's end is decided after the park and takes the next turn's draw; win
+  rates and endings by draw are filed under the turn the game ended in; a headline row's value inputs are the
+  turn's draw whichever way it is sampled. Policy rows are about 34% of the rows.
 * **The arm:** the base's 20,000M state, 2,400M, alone; the control the base's own 20,800M, 21,600M and 22,400M
   (R221's and R220's numbers beside it). Read at each of those on K7 (greedy head to head, J1's best, B6's soup),
   K1, K6, **and now also both sides sampling at 1 against the base and the two cross matches** (the reads that
