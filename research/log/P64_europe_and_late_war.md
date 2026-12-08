@@ -301,6 +301,49 @@ and the target).
   The earlier attribution of R221's sampled deficit to suicides "7 to 9 of the 14 points" was made from counts
   and is an upper bound by this reading.
 
+### What the zero-avoiding term sets (a calculation, owner's question, 2026-12-08)
+
+The term is `coef * KL(uniform || pi)` over a row's legal moves; the surrogate's advantages are normalised to
+standard deviation 1 a side, and their raw standard deviation at the base's 20,000M is 0.193 in value units, 9.64
+points of win probability. On one decision the update's stationary point is `pi(a) = coef / (n * (mu - A(a)))`,
+so for a move worse than the best by d points among n legal moves
+
+**p(a worse move) ~ coef * sigma / (n * d) = 9.64% / (n * d) at the base's 0.01** -- about 0.96% for one of
+ten moves a point worse, 0.1% for one ten points worse.
+
+Total probability on the worse moves, ten legal moves, each worse by d points (session script; the columns are
+the base, the base's policy played at 0.3, a coefficient of 0.003, and the term's two forms on rows sampled at
+0.3):
+
+| d (points) | base, sampled at 1 | the same policy at 0.3 | 0.003, at 1 | on the played distribution (C; D is the 0.003 column): played / at 1 | on the temperature-1 distribution (R220's form): played / at 1 |
+|---:|---:|---:|---:|---:|---:|
+| 0.1 | 67% | 6.0% | 25% | 67% / 85% | 6.8% / 68% |
+| 0.5 | 17% | 0.003% | 5.2% | 17% / 74% | 1.9% / 59% |
+| 1 | 8.6% | 0.0002% | 2.6% | 8.6% / 70% | 1.0% / 54% |
+| 5 | 1.7% | ~0 | 0.52% | 1.7% / 58% | 0.27% / 44% |
+| 10 | 0.87% | ~0 | 0.26% | 0.87% / 53% | 0.15% / 40% |
+| 65 | 0.13% | ~0 | 0.04% | 0.13% / 39% | 0.03% / 28% |
+
+The number of legal moves hardly matters to the total (at d = 1: 6.2% with three moves, 9.4% with forty), since
+each move's share falls as 1 / n.
+
+* **It agrees with the replays' fatal targets** (predicted against seen, per battleground): seed 214, six
+  targets and 65 points to lose, 0.025% against 0.04 to 0.07%; seed 123, sixteen and 6 points, 0.10% against 0.05
+  to 0.19%; seed 211, seventeen and 0.3 points, 1.8% against 0.3 to 1.6%. The suicides from lost positions are
+  what the term asks for: a move's probability is in inverse proportion to what it costs.
+* **A move's push is small, the sum is not:** sampling at 1 gives up `coef * sigma * (n - 1) / n`, about 0.09
+  points of win probability, at every decision whatever the gaps. Over the 200 to 250 decisions with a choice
+  that a side makes in a game that is of the order of 20 points -- the size of K6's gap (greedy 75% against the
+  same policy sampled). A rough agreement, not a measurement.
+* **Played at 0.3, the base's policy explores only near-ties:** a move 0.1 point worse keeps about 6% in
+  total, one half a point worse 0.003%.
+* **On rows sampled at 0.3:** with the term on the played distribution, the played spread goes back to the
+  base's column and the temperature-1 distribution becomes very flat; with the term on the temperature-1
+  distribution (R220), the played tail is about an eighth of the base's and the temperature-1 distribution
+  flattens toward half its mass on worse moves -- the flattening R220 showed; with no term (the check now
+  running) nothing holds a worse move's probability up, and one already under a percent at 1 is in effect never
+  played at 0.3, so it is neither tried nor corrected.
+
 **The DEFCON losses recounted as the loser of any DEFCON 1 ending** (the figures above this section count "own
 decision" only; from the same logs, no new games; share of the sampling side's games, own + opponent's decision):
 
