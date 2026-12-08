@@ -4824,6 +4824,41 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R220": {
+   "description": "R219 (P63's clean recipe) with games at pairs of temperatures (--temperature-pairs '1,1:0.4 1,0.3:0.15 0.3,1:0.15 0.3,0.3:0.3': each game draws a (US, USSR) pair, rows updated at their own temperature, the critic told the pair) -- P64, a branch of E9-A48-R219-S45 from 20,000M to 22,400M (owner, 2026-12-08).",
+   "first": "E9-A48-R219-S45@20000M+R220_20261208_092129",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "side_independent_update": true,
+    "temperature_pairs": [
+     "1,1:0.4",
+     "1,0.3:0.15",
+     "0.3,1:0.15",
+     "0.3,0.3:0.3"
+    ],
+    "block_lambda": "off",
+    "lr_schedule": "cosine",
+    "lr_schedule_start": 4800000000,
+    "lr_schedule_span": 4800000000,
+    "lr_min": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -5260,7 +5295,8 @@
   "E9-A44-R216-S44_20261203_142246": "E9-A44-R216-S44",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A46-R217-S44_20261203_142423": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A46-R217-S44",
   "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A47-R218-S44_20261203_143051": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@20000M+A47-R218-S44",
-  "E9-A48-R219-S45_20261203_222755": "E9-A48-R219-S45"
+  "E9-A48-R219-S45_20261203_222755": "E9-A48-R219-S45",
+  "E9-A48-R219-S45@20000M+R220_20261208_092129": "E9-A48-R219-S45@20000M+R220"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
