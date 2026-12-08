@@ -184,6 +184,21 @@ greedy against R221 sampling 85.8% (83.9 / 87.8; R221's sampling side 17.1% / 24
 arm's sampled play about 10 points weaker than the base's, through DEFCON suicide at 2 to 2.5 times the base's
 rate, its greedy play no better against a sampling opponent.
 
+**Both sides sampling at temperature 1** (owner's question; raw policy, 2,000 deals a side; the base against
+itself, 1,000 a side, for the seat balance):
+
+| | R221 against the base | as US / as USSR | the base's own balance, US / USSR | lost by its own DEFCON 1, as US / as USSR: R221 | the base against it | the base against itself |
+|:---|---:|---:|---:|---:|---:|---:|
+| 20,800M | **36.3%** | 35.2 / 37.4 | 48.4 / 51.3 | 11.7% / 14.4% | 2.4% / 3.9% | 4.1% / 4.8% |
+| 21,600M | **35.6%** | 32.4 / 38.8 | 48.6 / 51.4 | 10.8% / 14.1% | 2.5% / 5.0% | 4.5% / 7.0% |
+
+* **Sampled, the arm is 14 points under the base, where greedy it is level**, and it was already there after
+  800M. Its sampling seats lose by their own DEFCON 1 2.5 to 3 times as often as the base's in sampled
+  self-play; that is 7 to 9 of the 14 points, the rest weaker sampled play of other kinds.
+* What this touches: the arm's own exploring games (the temperature-1 seats of 70% of its games). The rollout
+  root does not sample its continuations (greedy play from each candidate), so the searched player is read by
+  the greedy numbers.
+
 ## The sampled headline (built, the match queued)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
