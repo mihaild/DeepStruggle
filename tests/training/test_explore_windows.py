@@ -380,6 +380,13 @@ def test_refusals() -> None:
         _trainer(None, policy_temp1_only=True)
     with pytest.raises(ValueError, match="policy-temp1-only"):
         _trainer(make_explore_windows([0.3, 0.9], [1 / 3] * 3, "t1"), policy_temp1_only=True)
+    # --zero-avoid-temp1-only needs a row sampled at 1: an explorer at 1, or the headline card choices under t1.
+    with pytest.raises(ValueError, match="no pair plays at 1"):
+        _trainer(make_explore_windows([0.3, 0.9], [1 / 3] * 3, "draw"), zero_avoid_coef=0.01,
+                 zero_avoid_temp1_only=True)
+    _trainer(zero_avoid_coef=0.01, zero_avoid_temp1_only=True)                        # explorer at 1
+    _trainer(make_explore_windows([0.3, 1.0], [1 / 3] * 3, "draw"), zero_avoid_coef=0.01, zero_avoid_temp1_only=True)
+    _trainer(make_explore_windows([0.3, 0.9], [1 / 3] * 3, "t1"), zero_avoid_coef=0.01, zero_avoid_temp1_only=True)
     refused: List[Dict[str, Any]] = [{"z_loss_coef": 0.01}, {"logit_gap_coef": 0.1}, {"entropy_ceiling": 1.0}]
     for kw in refused:
         with pytest.raises(ValueError, match="policy-temp1-only"):

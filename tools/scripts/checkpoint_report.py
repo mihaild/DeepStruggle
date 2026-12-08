@@ -1352,12 +1352,13 @@ def setup_section(records: Sequence[Dict[str, Dict[str, int]]], top: int = 5) ->
 
 
 #: The env's ending keys (bindings.ts_env.ENDING_REASON_KEYS), named as the tournament reports name them.
-#: The DEFCON-1 pair is from the loser's side: its own move took DEFCON to 1 (or it couped under the
-#: Cuban Missile Crisis), or the winner's play forced it.
+#: The DEFCON-1 endings are from the loser's side: its own move took DEFCON to 1 (or it couped under the
+#: Cuban Missile Crisis), the winner's play forced it, or it happened while the loser's headlined Missile Envy resolved.
 ENDING_NAMES = [("20vp", "20 VP"), ("europe_control", "Europe Control"), ("final_scoring", "final scoring"),
                 ("held_scoring", "a scoring card held at turn end"), ("wargames", "Wargames"),
                 ("defcon1_self", "DEFCON 1, the loser's own move"),
-                ("defcon1_provoked", "DEFCON 1, forced by the winner's play")]
+                ("defcon1_provoked", "DEFCON 1, forced by the winner's play"),
+                ("defcon1_headline", "DEFCON 1, the loser's headlined Missile Envy")]
 
 
 def endings_section(endings: Sequence[Dict[str, Any]]) -> str:

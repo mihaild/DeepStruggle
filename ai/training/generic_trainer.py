@@ -182,6 +182,7 @@ TB_TAGS: Dict[str, str] = {
     "ending_frac_defcon1": "endgame/ending_defcon1",
     "ending_frac_defcon1_self": "endgame/ending_defcon1_self",
     "ending_frac_defcon1_provoked": "endgame/ending_defcon1_provoked",
+    "ending_frac_defcon1_headline": "endgame/ending_defcon1_headline",
 
     # --- strategy: is it playing the board well? Measured off probe games at snapshots, not
     # off the training rollouts, and none of it has a human counterpart yet.
@@ -675,7 +676,8 @@ def _episode_group_stats(episodes: List[Dict[str, Any]], suffix: str,
     # database records the outcome without the cause, so the combined figure is the only one it
     # can be compared against -- see ai/itsc_reference.py.
     stats[f"ending_frac_defcon1{suffix}"] = (
-        stats[f"ending_frac_defcon1_self{suffix}"] + stats[f"ending_frac_defcon1_provoked{suffix}"])
+        stats[f"ending_frac_defcon1_self{suffix}"] + stats[f"ending_frac_defcon1_provoked{suffix}"]
+        + stats[f"ending_frac_defcon1_headline{suffix}"])
     return stats
 
 

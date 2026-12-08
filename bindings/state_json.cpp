@@ -1314,6 +1314,29 @@ bool load_save(const Value& d, GameState& out, std::string* error) {
 
 // ---- why a game ended ---------------------------------------------------------------------------
 
+namespace {
+
+// Did the player whose headline was resolving -- a headlined Missile Envy -- lose to DEFCON 1? Owner, 2026-12-08:
+// Missile Envy can lose its player the game (the card it takes is the opponent's highest, and an own or neutral one
+// fires at once: a US Missile Envy taking Duck and Cover after the USSR's headline took DEFCON to 2), and that is not
+// counted as the player's own decision. Kept simple on purpose, imprecise as it is: the Ops of a taken opponent card
+// spent on a battleground coup at DEFCON 2 count here too. Only the classification; the game is unchanged.
+//
+// The loser is the phasing player, which during the headline is the owner of the headline resolving (state_machine.cpp
+// advance_headline_step). While a headline waits on a decision headline_stage stays 1 or 2, but an Event that ends the
+// game without one (Duck and Cover fired by the Missile Envy) returns to the headline machinery, which runs on to stage
+// 3 and clears headline_first_card / headline_second_card; so the resolving card is read from the loser's own
+// headline, headline_us_card / headline_ussr_card, which stand until the next turn's headline.
+bool missile_envy_headline_loss(const GameState& state) {
+    if (state.action_round != 0 || state.headline_stage < 1 || state.headline_stage > 3) return false;
+    const uint8_t own_headline = state.phasing_player == Player::US     ? state.headline_us_card
+                               : state.phasing_player == Player::USSR ? state.headline_ussr_card
+                                                                       : 0;
+    return own_headline == card_ids::MISSILE_ENVY;
+}
+
+}  // namespace
+
 const char* ending_reason(const GameState& state) {
     // 0. Cuban Missile Crisis suicide: couping while CMC is active without the influence to
     // cancel it. The engine ends the game at +/-20 VP and deliberately leaves DEFCON alone, so
@@ -1323,8 +1346,9 @@ const char* ending_reason(const GameState& state) {
 
     // 1. DEFCON 1 takes precedence over VP.
     if (state.defcon <= 1) {
-        return state.has_flag(effect_bits::DEFCON_SUICIDE_PROVOKED) ? "DEFCON 1 (opponent decision)"
-                                                                     : "DEFCON 1 (own decision)";
+        if (state.has_flag(effect_bits::DEFCON_SUICIDE_PROVOKED)) return "DEFCON 1 (opponent decision)";
+        if (missile_envy_headline_loss(state)) return "DEFCON 1 (headline)";
+        return "DEFCON 1 (own decision)";
     }
 
     // From what the engine recorded, not from the score (audit T-10, 2026-11-22): final scoring clamps VP to +/-20,

@@ -470,6 +470,15 @@ def test_the_switch_is_refused_without_pairs_or_the_term(monkeypatch: pytest.Mon
             train_cli.main()
 
 
+def test_the_switch_is_refused_when_no_pair_plays_at_one() -> None:
+    """Pairs with no temperature 1 at all leave no row for the term: the row mask zeroed every row and the clamped
+    normaliser made it silently nothing. Refused, as --policy-temp1-only refuses it; one pair at 1 for one seat is
+    enough."""
+    with pytest.raises(ValueError, match="no pair plays at 1"):
+        _trainer("0.5,0.5:0.5 0.3,0.3:0.5", zero_avoid_coef=0.01, zero_avoid_temp1_only=True)
+    _trainer("0.5,1.0:0.5 0.3,0.3:0.5", zero_avoid_coef=0.01, zero_avoid_temp1_only=True)
+
+
 def test_the_switch_is_a_recorded_recipe_flag() -> None:
     lf = _lf()
     assert lf._defaults()["zero_avoid_temp1_only"] is False

@@ -9,6 +9,8 @@ def classify_game_ending_reason(state: ts.GameState) -> str:
     - Europe Control
     - DEFCON 1 (own decision)
     - DEFCON 1 (opponent decision)
+    - DEFCON 1 (headline) -- the loser's headlined Missile Envy, while it resolved
+    - held scoring card
     - final scoring
     - wargames
 

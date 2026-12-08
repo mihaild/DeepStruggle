@@ -161,7 +161,14 @@ are cited from elsewhere; keep them.
     `json.dumps(to_save_dict(), sort_keys=True, separators=(",", ":"))`), `state_from_save_json()`;
     `game_ending_reason(state)` (`tools/lib/game_ending.classify_game_ending_reason`
     delegates to it) and `selftest_digest(games)`, the whole-game digest the WebAssembly build must
-    reproduce.
+    reproduce. Of the DEFCON-1 endings, `DEFCON 1 (headline)` (owner, 2026-12-08) is an unprovoked one
+    lost in the headline (`action_round` 0) by the player whose own headline is Missile Envy -- the card
+    it takes fired at once, or its Ops couped at DEFCON 2: simple on purpose, it does not tell the two
+    apart. Read from the loser's `headline_us_card` / `headline_ussr_card`, not `headline_first_card` /
+    `headline_second_card`, which an Event that ends the game without a decision leaves cleared at stage 3
+    (`tests/engine_logic/test_missile_envy_headline_ending.py`). Only the label: the game, the rewards
+    (`ENDING_FAMILY` maps it to `defcon`) and the behaviour digest are unchanged, and
+    `ts_env.credits_defcon_blunder` credits exactly the `own decision` endings.
   - **Save format** `ts_save_v2`: `GameState.to_save_dict()` / `state_from_save_dict()`, named
     fields (unknown keys ignored, missing ones defaulted) so a save opens in another build. It
     restores the board, tracks, card locations, RNG, headline owners, die-roll record **and the
@@ -456,7 +463,7 @@ are cited from elsewhere; keep them.
     `ply` (game length in [`ai/game_length.py`](../ai/game_length.py)'s numeration, 1 = the USSR's
     turn-1 headline, 154 = all ten turns; prefer it to `turn`) and `ending_reason` (one of
     `ENDING_REASON_KEYS`: `20vp`, `europe_control`, `final_scoring`, `defcon1_self`,
-    `defcon1_provoked`, `held_scoring`, `wargames`). The same values are per-env in
+    `defcon1_provoked`, `defcon1_headline`, `held_scoring`, `wargames`). The same values are per-env in
     `info["terminal_turns"]` / `["terminal_plies"]` / `["ending_reasons"]`.
   - **The runner's cached observation and mask**: `step_flat_all` rebuilds each env it steps,
     `reset_game` the env it resets, and `set_state` nothing — whoever calls it must refresh.

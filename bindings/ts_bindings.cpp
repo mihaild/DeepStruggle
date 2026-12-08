@@ -1688,7 +1688,8 @@ NB_MODULE(ts_engine, m) {
     m.def("game_ending_reason", [](const ts::GameState& s) { return std::string(ts::state_json::ending_reason(s)); },
           nb::arg("state"),
           "Why a finished game ended: '20 VP', 'Europe Control', 'DEFCON 1 (own decision)', "
-          "'DEFCON 1 (opponent decision)', 'final scoring' or 'wargames'. Shared with the browser "
+          "'DEFCON 1 (opponent decision)', 'DEFCON 1 (headline)' (a headlined Missile Envy's player lost "
+          "while it resolved), 'held scoring card', 'final scoring' or 'wargames'. Shared with the browser "
           "workbench's engine; tools/lib/tournament_evaluator delegates to it.");
     m.def("state_from_save_json", &game_state_from_save_json, nb::arg("text"),
           "state_from_save_dict for the JSON text to_save_json writes (or any JSON of that "

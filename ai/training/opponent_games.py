@@ -15,9 +15,10 @@ and `vs_opp_<stem>_learner_us` / `_learner_ussr` per seat; a seat with no game t
 * `vs_opp_win_rate` / `_draw_rate` / `_loss_rate` -- this iteration's games (the recent window), and
   `vs_opp_win_rate_ema` -- the same smoothed over iterations (`ResultSmoother`, about `EMA_GAMES` games' memory);
 * `vs_opp_win_by_<ending>` / `vs_opp_loss_by_<ending>` -- the share of the learner's games it won / lost by that
-  ending (ENDING_REASON_KEYS, plus `defcon1` for the two DEFCON endings together), so the win splits sum to the win
+  ending (ENDING_REASON_KEYS, plus `defcon1` for the three DEFCON endings together), so the win splits sum to the win
   rate. As everywhere, `defcon1_self` is the LOSER's own decision and `defcon1_provoked` the winner's: a learner loss
-  by `defcon1_self` is the learner setting off DEFCON 1 itself;
+  by `defcon1_self` is the learner setting off DEFCON 1 itself; `defcon1_headline` is the loser's headlined Missile
+  Envy, while it resolved (owner, 2026-12-08: not counted as the loser's own decision);
 * `vs_opp_m<id>_games` / `_win_rate` / `_draw_rate` / `_mean_vp` / `_win_rate_ema` -- per pool member that played whole
   games (`--opponent-per-game`; the seat-true members of `--opponent-seat`), not split by seat;
 * `vs_opp_mean_turn`, `vs_opp_mean_ply` -- game length;
@@ -54,7 +55,7 @@ SEATS: Tuple[Tuple[int, str, str], ...] = ((1, "_learner_us", "learner_us"), (-1
 #: The ending family `--target-endings` names (ai.rewards.reward_calculator.TARGET_ENDINGS) of each ending key.
 REASON_FAMILY: Mapping[str, str] = {
     "20vp": "20vp", "europe_control": "europe_control", "final_scoring": "final_scoring", "wargames": "wargames",
-    "defcon1_self": "defcon", "defcon1_provoked": "defcon",
+    "defcon1_self": "defcon", "defcon1_provoked": "defcon", "defcon1_headline": "defcon",
 }
 
 #: The ending splits, as metric-key stems.
@@ -119,7 +120,8 @@ def _group(episodes: Sequence[Mapping[str, Any]], suffix: str,
             out[f"{PREFIX}{kind}_by_{key}{suffix}"] = sum(
                 1 for r, why in zip(results, reasons) if r == sign and why == key) / n
         out[f"{PREFIX}{kind}_by_defcon1{suffix}"] = (out[f"{PREFIX}{kind}_by_defcon1_self{suffix}"]
-                                                     + out[f"{PREFIX}{kind}_by_defcon1_provoked{suffix}"])
+                                                     + out[f"{PREFIX}{kind}_by_defcon1_provoked{suffix}"]
+                                                     + out[f"{PREFIX}{kind}_by_defcon1_headline{suffix}"])
     if targets:
         out[f"{PREFIX}target_win_rate{suffix}"] = sum(
             1 for r, why in zip(results, reasons) if r > 0 and REASON_FAMILY.get(why) in targets) / n

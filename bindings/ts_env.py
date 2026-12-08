@@ -18,6 +18,7 @@ ENDING_REASON_KEYS: Tuple[str, ...] = (
     "final_scoring",
     "defcon1_self",
     "defcon1_provoked",
+    "defcon1_headline",
     "held_scoring",
     "wargames",
 )
@@ -28,6 +29,7 @@ _ENDING_REASON_MAP: Dict[str, str] = {
     "final scoring": "final_scoring",
     "DEFCON 1 (own decision)": "defcon1_self",
     "DEFCON 1 (opponent decision)": "defcon1_provoked",
+    "DEFCON 1 (headline)": "defcon1_headline",
     "wargames": "wargames",
     "held scoring card": "held_scoring",
 }
@@ -249,9 +251,10 @@ def credits_defcon_blunder(state: "ts.GameState") -> bool:
     """
     if int(state.defcon) > 1:
         return False
-    # A provoked suicide is not the phasing player's blunder (--window-provoked-defcon, which credited it, was retired
-    # 2026-11-22). The ending itself stays split by reason in game_ending_reason.
-    return not state.has_flag(ts.EffectBits.DEFCON_SUICIDE_PROVOKED)
+    # Exactly the endings game_ending_reason calls the loser's own decision. A provoked suicide is not the phasing
+    # player's blunder (--window-provoked-defcon, which credited it, was retired 2026-11-22), and neither is a headlined
+    # Missile Envy's player losing while it resolves ("DEFCON 1 (headline)", owner 2026-12-08).
+    return str(ts.game_ending_reason(state)) == "DEFCON 1 (own decision)"
 
 
 class TsVectorizedEnv:

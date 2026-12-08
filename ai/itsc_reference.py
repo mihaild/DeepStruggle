@@ -82,14 +82,14 @@ ITSC_REFERENCE: Final[Dict[str, float]] = {
 ITSC_MEAN_PLY_BOUNDS: Final[tuple[float, float]] = (112.1, 122.5)
 
 #: ITS records DEFCON 1 as one outcome and cannot say whose decision caused it, so there is no
-#: reference for `defcon1_self` / `defcon1_provoked` separately -- only for their sum, which is
+#: reference for `defcon1_self` / `defcon1_provoked` / `defcon1_headline` separately -- only for their sum, which is
 #: why the trainer emits a combined `ending_frac_defcon1`.
 #:
 #: Europe Control, by contrast, *is* recorded separately by ITS (684 games, 1.55% of those with
 #: a rules ending) and used to be folded into `20vp` here, because the engine could not tell the
 #: two apart: controlling Europe when Europe is scored ends the game at +/-20 VP like any other
 #: 20 VP win. `effect_bits::EUROPE_CONTROL_WIN` now records which it was, so the two are split.
-NO_REFERENCE_SPLIT: Final[tuple[str, ...]] = ("defcon1_self", "defcon1_provoked")
+NO_REFERENCE_SPLIT: Final[tuple[str, ...]] = ("defcon1_self", "defcon1_provoked", "defcon1_headline")
 
 
 def reference_for(metric_key: str) -> float | None:

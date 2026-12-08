@@ -820,7 +820,8 @@ the whole human corpus, the observation golden (regenerated for E-16), the WebAs
   base resumed on it. The VP
   track itself still ends at +/-20.
 * **The ending is classified from what the engine recorded** (`state_json::ending_reason`, audit T-10): CMC
-  suicide, DEFCON 1 (own decision / opponent's -- unchanged), `held scoring card` (`HELD_SCORING_LOSS`, a new
+  suicide, DEFCON 1 (own decision / opponent's -- unchanged; since 2026-12-08 also `headline`, a headlined Missile
+  Envy's player, `bindings/AGENTS.md`), `held scoring card` (`HELD_SCORING_LOSS`, a new
   reason), Europe Control, `wargames` (`effect_bits::WARGAMES_END`, bit 51, set by Wargames' end), `final scoring`
   (turn > 10, whatever the score -- it clamps to +/-20 and was called "20 VP"), else `20 VP`.
 

@@ -1207,7 +1207,7 @@ def rollout_decide(batch: RolloutBatch, position: int, candidates: Sequence[int]
 
 def game_ending_reason(state: GameState) -> str:
     """
-    Why a finished game ended: '20 VP', 'Europe Control', 'DEFCON 1 (own decision)', 'DEFCON 1 (opponent decision)', 'final scoring' or 'wargames'. Shared with the browser workbench's engine; tools/lib/tournament_evaluator delegates to it.
+    Why a finished game ended: '20 VP', 'Europe Control', 'DEFCON 1 (own decision)', 'DEFCON 1 (opponent decision)', 'DEFCON 1 (headline)' (a headlined Missile Envy's player lost while it resolved), 'held scoring card', 'final scoring' or 'wargames'. Shared with the browser workbench's engine; tools/lib/tournament_evaluator delegates to it.
     """
 
 def state_from_save_json(text: str) -> GameState:

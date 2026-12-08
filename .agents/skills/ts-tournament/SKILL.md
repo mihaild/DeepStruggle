@@ -56,6 +56,7 @@ Records live in `leaderboard/` (append-only); ratings are fitted, never committe
   own self-play rate in that seat.
 - **Ending reasons** (`bindings.ts_env.ENDING_REASON_KEYS`): `20vp`, `europe_control`,
   `final_scoring`, `defcon1_self` (the player's own move took DEFCON to 1), `defcon1_provoked`
-  (forced there by the opponent's card or event), `held_scoring` (a scoring card held at turn end),
+  (forced there by the opponent's card or event), `defcon1_headline` (lost while the player's own
+  headlined Missile Envy resolved), `held_scoring` (a scoring card held at turn end),
   `wargames`.
 - How much evidence a difference needs: `research/method/measurement_pitfalls.md`.

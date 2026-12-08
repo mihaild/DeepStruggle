@@ -49,6 +49,7 @@ const ENDINGS: Record<string, string> = {
   "held scoring card": "heldScoring",
   "DEFCON 1 (own decision)": "defconOwn",
   "DEFCON 1 (opponent decision)": "defconOpponent",
+  "DEFCON 1 (headline)": "defconHeadline",
 };
 
 function endingMessage(reason: string): Message | null {

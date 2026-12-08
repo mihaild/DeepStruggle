@@ -84,6 +84,7 @@ ENDING_FAMILY: Dict[str, str] = {
     "Europe Control": "europe_control",
     "DEFCON 1 (own decision)": "defcon",
     "DEFCON 1 (opponent decision)": "defcon",
+    "DEFCON 1 (headline)": "defcon",
     "wargames": "wargames",
     "final scoring": "final_scoring",
     "held scoring card": "held_scoring",   # a loss for the holder; not a family --target-endings names

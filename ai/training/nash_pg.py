@@ -1397,6 +1397,14 @@ class BaseNashPGTrainer:
         if self.zero_avoid_temp1_only and (temperature_pairs is None or self.zero_avoid_coef <= 0.0):
             raise ValueError("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
                              "--temperature-pairs: it needs --temperature-pairs and --zero-avoid-coef > 0")
+        # With no row ever sampled at 1 the row mask zeroes every row and the term is silently nothing (its normaliser
+        # clamped), so refuse that as --policy-temp1-only does. Under --explore-windows the pairs are its draws, and
+        # --explore-headline t1 samples every headline card choice at 1 whatever the pairs are.
+        if (self.zero_avoid_temp1_only and temperature_pairs is not None
+                and 1.0 not in (*temperature_pairs.us, *temperature_pairs.ussr)
+                and not (explore is not None and explore.headline == "t1")):
+            raise ValueError("--zero-avoid-temp1-only keeps the zero-avoiding term on the rows sampled at temperature "
+                             "1, and no pair plays at 1: the term would be zero on every row")
         # P44 step 1's arm: L2 toward the initial weights on the policy and value heads (ai/training/head_l2.py).
         # theta_0 is the network as constructed here; a resume replaces it with the run's own (set_head_init).
         if head_l2_init_coef < 0.0:
