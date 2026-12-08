@@ -203,6 +203,16 @@ itself, 1,000 a side, for the seat balance):
 14 points under it sampled, so the form is set aside for exploring windows (sharp play by default, one seat
 exploring a turn, the policy learning from its temperature-1 rows only). Folder and resume states kept.
 
+## The all-sharp check, `E9-A48-R219-S45@20000M+R222` (launched 2026-12-08 23:07 UTC)
+
+Owner's go (2026-12-08): before the exploring windows, an arm simply trained at lower temperature. Every game at
+(0.3, 0.3) from the base's 20,000M state, the zero-avoiding term off (R222: `--temperature-pairs 0.3,0.3:1`,
+`--zero-avoid-coef 0`), alone, to 21,600M; `launch_flags --diff` against the base prints those and the step
+count. The GPU run before it (8M steps): no error, no NaN; per-update KL 0.00073 a side, clip fraction 2.5%,
+value loss 0.081, entropy at temperature 1 0.897 and as sampled 0.257. Reads at 20,800M and 21,600M: greedy
+against the base, J1's best, B6's soup, K1, and the sampled reads at the arm's own 0.3; the as-sampled entropy
+every ten minutes (alert if it halves).
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
