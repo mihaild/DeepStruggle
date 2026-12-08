@@ -199,6 +199,10 @@ itself, 1,000 a side, for the seat balance):
   root does not sample its continuations (greedy play from each candidate), so the searched player is read by
   the greedy numbers.
 
+**Stopped at 22,080M (owner, 2026-12-08)**, before its last read: level with the base greedy at two reads and
+14 points under it sampled, so the form is set aside for exploring windows (sharp play by default, one seat
+exploring a turn, the policy learning from its temperature-1 rows only). Folder and resume states kept.
+
 ## The sampled headline (built, the match queued)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
