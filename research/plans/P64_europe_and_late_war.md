@@ -103,13 +103,19 @@ against the control at +1,600M stops.
 
 ## Order
 
-0. The base runs on to 22,400M (the control), then pauses for the arms.
-1. K1 and K2 built; K4 to K6 read on the base (CPU).
+**Revised by the owner (2026-12-08): the temperature-pair arm first, in the base's place.** The base stops at
+22,400M (its 20,800M, 21,600M and 22,400M SWAs are the control) and is not resumed without the owner's word: if
+the arm works there is little point in two more days of the base. The Europe exploiters and the absorption arm
+wait for its reads.
+
+0. The base to 22,400M, then stopped.
+1. K1 and K2 built and read on the base (done: [`../log/P64_europe_and_late_war.md`](../log/P64_europe_and_late_war.md)).
 2. ~~Change 1~~ (dropped on K2's reading).
-3. Change 2 (about 70 minutes of GPU a seat).
-4. Change 3: the build, then the arm (about 6.7 hours).
-5. Change 4 (about 6.7 hours).
-6. What passes, together; then the site.
+3. **Change 3: a GPU smoke test of the build, then the arm** -- the base's 20,000M state with
+   `--temperature-pairs "1.0,1.0:0.4 1.0,0.3:0.15 0.3,1.0:0.15 0.3,0.3:0.3"`, 2,400M, read at 20,800M, 21,600M
+   and 22,400M on K7, K1 and K6, and K2 at the end.
+4. Change 2, then change 4, on the owner's word after the arm's reads.
+5. What passes, together; then the site.
 
 ## What it does not show
 
