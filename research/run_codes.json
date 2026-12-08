@@ -4897,7 +4897,7 @@
    }
   },
   "R222": {
-   "description": "",
+   "description": "The all-sharp check: every game at temperature 0.3 for both seats (--temperature-pairs 0.3,0.3:1) and no zero-avoiding term (--zero-avoid-coef 0) -- P64, a branch of E9-A48-R219-S45 from 20,000M to 21,600M (owner, 2026-12-08).",
    "first": "E9-A48-R219-S45@20000M+R222_20261208_230718",
    "flags": {
     "reward_scheme": "terminal",
