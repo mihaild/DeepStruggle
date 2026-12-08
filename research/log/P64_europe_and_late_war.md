@@ -246,6 +246,13 @@ Read from their last decisions:
 * The engine files the second kind's endings as "DEFCON 1 (opponent decision)" when the opponent makes the last
   choice (seeds 221, 223): counts of "own decision" alone leave those out.
 
+The three coups in full (the policy's probability of the coup, of all battleground targets together given the
+coup, and the critic's win probability for the mover before it): seed 123 14.1%, 1.37% over 11 battlegrounds of
+16 targets, 6%; seed 211 75.6%, 8.0% over 10 of 17, 0.3% (the last action round of turn 10); seed 214 63.1%,
+0.26% over 5 of 6 (Uruguay, the one safe target, 99.74%), 65%. The policy knows the battlegrounds are fatal
+where the game is still open (214), and spreads onto them where it is already lost (211): **a count of suicides
+overstates their cost**, which is to be read in value lost, not in endings.
+
 **The DEFCON losses recounted as the loser of any DEFCON 1 ending** (the figures above this section count "own
 decision" only; from the same logs, no new games; share of the sampling side's games, own + opponent's decision):
 
