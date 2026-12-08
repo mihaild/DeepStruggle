@@ -86,7 +86,72 @@ and in turns 1 to 3, ±5 to 6 in decided ones, ±9 to 10 in turns 8 to 10 (stand
 12). That matches the games: the sharp seat wins about 82% from the start. A row given without the inputs is read
 at (0.3, 0.3), exactly.
 
-Reads: 21,600M and 22,400M to come; the plan's stop rule is under 48% at 21,600M.
+**Stopped at 20,980.7M (owner, 2026-12-08)**, before its 21,600M read, to try the corrected zero-avoiding term.
+
+### Why it flattened: the zero-avoiding term on the sharp rows (a gradient check, no training)
+
+The hypothesis (the planning session's own specification error): the arm applied the zero-avoiding term to the
+temperature-1 distribution on every row, sharp rows included, where the policy update that normally opposes it
+is nearly absent. Checked on the CPU from the arm's flags (12 warm-up and 8 measured rollouts a state): each loss
+term's gradient against the gradient of the temperature-1 entropy on the (0.3, 0.3) rows, by the group of rows
+the term comes from (x 1e-3, US / USSR; positive raises that entropy).
+
+| rows the term comes from | policy update, at the arm's start | zero-avoiding, at the start | policy update, at 20,960M | zero-avoiding, at 20,960M |
+|:---|---:|---:|---:|---:|
+| (1, 1) | -20 / -22 | +20.2 / +18.2 | -72 / -67 | +39.1 / +36.2 |
+| (1, 0.3) | -11 / -1.3 | +7.0 / +6.4 | -12 / -4 | +11.5 / +9.6 |
+| (0.3, 1) | +0.2 / -6 | +6.9 / +6.2 | -5 / -10 | +9.0 / +9.7 |
+| (0.3, 0.3) | -0.6 ± 2.4 / -1.5 ± 2.6 | +15.6 / +14.0 | -17 ± 10 / -18 ± 7 | +20.8 / +19.6 |
+| all | -31 / -30 | +50 / +45 | -106 / -99 | +80 / +75 |
+
+* **The hypothesis holds at the start:** on the sharp rows the zero-avoiding term raises the temperature-1
+  entropy and their own policy update does nothing against it; over all rows the net is upward (per Adam step
+  +0.0040 against -0.0024 nats). By 20,960M the policy update had grown and the net was slightly downward: the
+  flattening was slowing, at an entropy of 1.48 from 0.92.
+* **The network is shared, so the (1, 1) rows' term lifts the sharp rows too** -- by more than the sharp rows'
+  own (+20 against +15.6); the term's gradient lies along the entropy's from every group (cosine 0.96 to 0.97).
+  Removing the term from the tempered rows leaves about +27 / +25 against -31 / -30: balanced, not reversed.
+
+## The fixed arm, `E9-A48-R219-S45@20000M+R221` (launched 2026-12-08 12:37 UTC)
+
+R220's flags plus `--zero-avoid-temp1-only` (R221): the zero-avoiding term only on learner rows whose own seat
+sampled at exactly 1. Off by default; with ordinary games only the run is bit for bit the same with and without
+it, and with pairs the term's gradient is exactly zero on every tempered row. From the base's 20,000M state to
+22,400M, alone; `launch_flags --diff` against the base prints the pairs, the switch and the step count. A
+two-minute GPU run first: no error, no NaN, all four pairs, 12.9 GB.
+
+**Its first 45M:** no KL stop; value loss 0.0863 (base 0.0850); per-update KL 0.00052 (base 0.00036); by pair as
+R220's (a sharp seat beats a sampling one about 81%; self-inflicted DEFCON 1 2.8% in (0.3, 0.3) games against 16
+to 18%). Entropy indistinguishable from R220's at that point.
+
+**First read, 20,800M: level with the base.** SWA of the last 80M, greedy, the base's same window:
+
+| | R221 (fixed) | R220 | the base |
+|:---|---:|---:|---:|
+| head to head against the base, 2,000 deals a side | **49.5%** (as US 48.6, as USSR 50.4; against the base's own seat balance -0.8 / -0.2) | 44.7% | |
+| J1's best / B6's soup | 68.6% / 61.3% | 64.4% / 59.3% | 70.4% / 61.8% |
+| K1, 2,000 turn-8 positions | 50.6% ± 0.5 | 47.9% | |
+| entropy at temperature 1 on (1, 1) rows, 20,790-20,800M | 1.055 | 1.061 | |
+| the same on (0.3, 0.3) rows / as sampled | 1.073 / 0.310 | 1.371 / 0.395 | |
+| on (1, 0.3) and (0.3, 1) rows | 1.056 and 1.100 | 1.200 and 1.280 | |
+
+* **The fix removed the damage:** from 5 points behind to level, and the sharp rows' temperature-1 entropy rose
+  0.04 over 800M against R220's 0.32. The (1, 1) rows drift as in R220 (about +0.06), as the gradient check
+  said they would.
+* **Level is not yet a gain.** The arm matches the base; whether sharp games buy anything shows at 21,600M and
+  22,400M. K6 for this arm is being replayed (the first print carried R220's number by a tag error in the
+  follower).
+
+Reads: 21,600M and 22,400M to come; the stop rule is under 48% at 21,600M.
+
+## The sampled headline (built, the match queued)
+
+Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
+headline the root still runs and the card played is drawn from the network's own policy at temperature 1; every
+other decision is the root's, and each headline logs both picks. On the CPU a game with the 64-world root takes
+36 s, so the match (Ames against Ames with the sampled headline, 1,000 deals a side) waits for the GPU after
+R221, timed first and run if it fits four hours. In 16 timing games the sampled headline differed from the
+root's pick at 34 of 143 headlines (24%).
 
 **What it does not show.** Turn 10 only: the census's late leak covers turns 8 to 10, and K1 is the instrument
 for the whole of it. Regret is measured against the network's own continuation.

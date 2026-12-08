@@ -114,6 +114,13 @@ wait for its reads.
 3. **Change 3: a GPU smoke test of the build, then the arm** -- the base's 20,000M state with
    `--temperature-pairs "1.0,1.0:0.4 1.0,0.3:0.15 0.3,1.0:0.15 0.3,0.3:0.3"`, 2,400M, read at 20,800M, 21,600M
    and 22,400M on K7, K1 and K6, and K2 at the end.
+   **That arm (R220) was stopped at 20,980.7M (owner, 2026-12-08):** 44.7% against the base at 20,800M, its
+   logits flattening on the sharp rows, traced to the zero-avoiding term applied there. **The fixed arm (R221)**
+   is the same with `--zero-avoid-temp1-only`, same length, reads and stop rule (under 48% at 21,600M).
+3b. **The sampled headline** (owner, 2026-12-08): Ames against Ames with its headline drawn from the policy,
+   1,000 deals a side on the GPU after R221.
+3c. **Exploring windows** (sharp play by default, one seat exploring a turn at temperature 1, the policy learning
+   from the temperature-1 rows only) -- held until R221's reads; needs the owner's word.
 4. Change 2, then change 4, on the owner's word after the arm's reads.
 5. What passes, together; then the site.
 
