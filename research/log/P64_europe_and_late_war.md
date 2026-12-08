@@ -203,14 +203,48 @@ itself, 1,000 a side, for the seat balance):
 14 points under it sampled, so the form is set aside for exploring windows (sharp play by default, one seat
 exploring a turn, the policy learning from its temperature-1 rows only). Folder and resume states kept.
 
-## The sampled headline (built, the match queued)
+## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
 headline the root still runs and the card played is drawn from the network's own policy at temperature 1; every
-other decision is the root's, and each headline logs both picks. On the CPU a game with the 64-world root takes
-36 s, so the match (Ames against Ames with the sampled headline, 1,000 deals a side) waits for the GPU after
-R221, timed first and run if it fits four hours. In 16 timing games the sampled headline differed from the
-root's pick at 34 of 143 headlines (24%).
+other decision is the root's, and each headline logs both picks. R185's 19,920-20,000M SWA under Ames' root
+against the same player with the sampled headline, 1,000 deals a side (GPU, 3.0 h;
+`data/reports/p64_headline_sample/`).
+
+| | |
+|:---|---:|
+| the sampled-headline player | **46.6%** (915 / 1,050 / 35 drawn; as US 45.4, as USSR 47.9; standard error 1.1) |
+| headlines where the sampled card is not the root's | 24.8% (as US 23.7, as USSR 25.9); turn 1 13.9%, turns 2-5 20 to 26%, turns 6-9 27 to 31% |
+| the network's probability of the sampled card where they differ | 0.40 |
+| Defectors as the US headline: the root's pick / the sampled card / both | 656 / 685 / 550 |
+
+* **Sampling the headline costs about 3.4 points against the root's own pick**, three standard errors. The
+  searched player keeps its pick; in the exploring-window arm the headline follows the turn's draw.
+* **What the match cannot show:** the opponent here is the same network and does not adapt to a predictable
+  headline, so the cost of sampling is measured and its benefit against a player who reads the headline is not.
+* Not available: the split by whether the first three headlines differed (the per-headline log does not identify
+  the game across seats).
+
+## Replays of the base's sampled play ending at DEFCON 1 (owner's check, 2026-12-08)
+
+The base's 21,520-21,600M SWA against itself at temperature 1 (`tools/play_match.py`, full trace): 49 games
+played, 10 ended at DEFCON 1, six kept in `data/replays/` as `base21600M_sampled_defcon1_seed<n>.tslog.json`.
+Read from their last decisions:
+
+| seed | loser, when | what it did | the policy's probability of it |
+|:---|:---|:---|---:|
+| 123 | USSR, turn 8 | couped Angola (a battleground) at DEFCON 2 with Terrorism | the target 0.16% (Saharan States 88%); the coup 14% |
+| 211 | USSR, turn 10 | couped Nigeria at DEFCON 2 | the target 0.8% (Colombia 86%) |
+| 214 | US, turn 6 headline | couped Mexico at DEFCON 2 | the target 0.04% (Uruguay 99.7%) |
+| 221 | USSR, turn 10 | played Grain Sales to Soviets at DEFCON 2; the US couped a battleground with the card it took | the card 4.5% |
+| 223 | US, turn 4 | played "Lone Gunman" at DEFCON 2; the USSR couped a battleground with its Op | the card 7.6% |
+| 226 | USSR, turn 9 | played Star Wars at DEFCON 2; the US took a DEFCON-lowering event from the discards | the card 11% |
+
+* **Two kinds.** Three are a battleground drawn from the far tail of a coup's target list (under 1%). Three are
+  a card whose event hands the opponent the kill, played with 5 to 11% -- not a tail; the opponent then takes the
+  kill with nearly all its probability.
+* The engine files the second kind's endings as "DEFCON 1 (opponent decision)" when the opponent makes the last
+  choice (seeds 221, 223): counts of "own decision" alone leave those out.
 
 **What it does not show.** Turn 10 only: the census's late leak covers turns 8 to 10, and K1 is the instrument
 for the whole of it. Regret is measured against the network's own continuation.

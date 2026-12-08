@@ -91,9 +91,9 @@ the policy taught only from the rows where it explored.**
 
 * **Play.** Every action-round move is sampled at 0.3, except that at each turn's start the game draws that
   turn's explorer -- the US, the USSR or nobody, a third each, independently of everything before -- and the
-  explorer's action-round moves of that turn are sampled at 1. Headline card choices at 1 for both seats in
-  every turn (to be revisited on the headline match: if the searched player does not need a sampled headline,
-  the headline follows the turn's draw like any other move).
+  explorer's action-round moves of that turn are sampled at 1. **The headline follows the turn's draw like
+  any other move** (`--explore-headline draw`): sampling the headline cost the searched player 3.4 points
+  (the log), so the value at "nobody" is the value of play that is sharp throughout.
 * **The policy terms only on rows sampled at 1** (the surrogate, the KL to the reference, the KL stop, the
   zero-avoiding term; means over each side's own such rows). About a third of a side's action-round rows and all
   its headlines; three times fewer policy rows than the base's recipe, which the noise-scale reading says is
