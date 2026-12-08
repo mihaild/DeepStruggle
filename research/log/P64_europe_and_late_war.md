@@ -290,6 +290,12 @@ and the target).
   Among the suicides from the best positions are headlines of Missile Envy played with up to 98% -- a gamble on
   the opponent's hand that greedy play makes too, not a sampling accident.
 * By turn: 74 in turns 1-3, 240 in 4-7, 429 in 8-10; 69 in a headline.
+* **A headline of Missile Envy against an unrevealed headline is not a deliberate suicide** (owner, 2026-12-08):
+  30 of the 743 are that (the card's probability there has a median of 58%; mean win probability before 37%;
+  0.28 of the 2.61 points). Without them: 713 games (17.8%), mean 13.1%, median 1.9%, 2.33 points a game, 71
+  from a position over 50%. The ending's classification is to be corrected by the running session. The other 39
+  headline endings (Lone Gunman 11, Summit 6, Duck and Cover 6, others) are not separated by whether they
+  depended on the unrevealed headline.
 * Limits: the critic is the base's own, trained on this sampled play; a low value before the play can already
   contain a hand that will have to give DEFCON away later, which the "forced" test (this play only) does not see.
   The earlier attribution of R221's sampled deficit to suicides "7 to 9 of the 14 points" was made from counts
