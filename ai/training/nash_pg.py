@@ -699,6 +699,7 @@ class BaseNashPGTrainer:
         phase_lock_path: Optional[str] = None,
         rollouts_per_update: int = 1,  # P61: K consecutive rollouts before each update (1: one, as always)
         temperature_pairs: Optional[TemperaturePairs] = None,  # P64: per-game (US, USSR) temperatures; None: none
+        zero_avoid_temp1_only: bool = False,  # P64: with the pairs, the zero-avoiding term on T = 1 rows only
         device: torch.device | str = "cuda",
     ):
         #: Two arms on one machine take turns: the rollout under `<path>.rollout`, the update under
@@ -1371,6 +1372,15 @@ class BaseNashPGTrainer:
         #: 'setup' keeps the floor on the opening placements only, so an opening the policy rarely plays stays
         #: reachable while every later decision trains without it (P41's exploiters of J1, owner 2026-11-03).
         self.zero_avoid_scope = str(zero_avoid_scope)
+        # P64 (owner, 2026-12-08): under --temperature-pairs the zero-avoiding term only on the rows sampled at
+        # temperature exactly 1 (each row's own seat's), its mean over those rows (each side's under
+        # --side-independent-update): a temperature-1 row feels what it feels without pairs, and a row sampled below 1
+        # feels nothing. Without it (R220) the term sat on every row, the tempered ones included: at 0.3 the rare moves
+        # it lifts are almost never sampled, so nothing in the surrogate pushed them back, and the logits flattened.
+        self.zero_avoid_temp1_only = bool(zero_avoid_temp1_only)
+        if self.zero_avoid_temp1_only and (temperature_pairs is None or self.zero_avoid_coef <= 0.0):
+            raise ValueError("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
+                             "--temperature-pairs: it needs --temperature-pairs and --zero-avoid-coef > 0")
         # P44 step 1's arm: L2 toward the initial weights on the policy and value heads (ai/training/head_l2.py).
         # theta_0 is the network as constructed here; a resume replaces it with the run's own (set_head_init).
         if head_l2_init_coef < 0.0:
@@ -1805,6 +1815,33 @@ class BaseNashPGTrainer:
             return None
         us = cast(LadderNet, self.active_net).is_us(obs)
         return us.float(), (~us).float()
+
+    def _zero_avoid_term(self, logits: torch.Tensor, mask: torch.Tensor, own: torch.Tensor, obs: torch.Tensor,
+                         temp: Optional[torch.Tensor], sides: Optional[Tuple[torch.Tensor, torch.Tensor]],
+                         den: Optional[StepDen]) -> torch.Tensor:
+        """The update's zero-avoiding term (before its coefficient). Over the learner's own rows (`own`), as the entropy
+        bonus: the opponent's choices are the environment. Masked logits are -1e9, so their log-probabilities are
+        zeroed out, not summed. Each side's own mean under --side-independent-update (`sides`); under
+        --rollouts-per-update K > 1 (`den`) the covered rows' sum over the step's learner rows.
+
+        --zero-avoid-temp1-only (P64): `own` keeps only the rows sampled at temperature exactly 1 (`temp`, each row's
+        own seat's), so the term and its denominator are those rows' -- each side's T = 1 learner rows -- and a row
+        sampled below 1 carries no term at all. Every temperature 1 multiplies `own` by ones: the term unchanged."""
+        if self.zero_avoid_temp1_only:
+            if temp is None or den is not None:
+                raise ValueError("--zero-avoid-temp1-only needs each row's temperature (--temperature-pairs) and "
+                                 "--rollouts-per-update 1")
+            own = own * (temp == 1.0).to(own.dtype)
+        scope = self.zero_avoid_scope
+        if den is not None:
+            if sides is not None:
+                return sum((zero_avoid_sum(logits, mask, own * f.to(own.dtype), obs, scope) / d
+                            for f, d in zip(sides, den.side_own)), logits.new_zeros((), dtype=torch.float32))
+            return zero_avoid_sum(logits, mask, own, obs, scope) / den.own
+        if sides is not None:
+            return sum((zero_avoid_loss(logits, mask, own * f.to(own.dtype), obs, scope) for f in sides),
+                       logits.new_zeros((), dtype=torch.float32))
+        return zero_avoid_loss(logits, mask, own, obs, scope)
 
     def _clip_grads(self) -> None:
         """clip_grad_norm_ to max_grad_norm: over the whole network, or under --side-independent-update over each side's
@@ -4992,22 +5029,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                         gap_frac_t += ((_excess > 0).sum().double()
                                        / _legal.sum().clamp(min=1).double())
                 if self.zero_avoid_coef > 0.0:
-                    # Over the learner's own rows, as the entropy bonus: the opponent's choices are the
-                    # environment. Masked logits are -1e9, so their log-probabilities are zeroed out, not summed.
-                    if _den is not None:
-                        # K > 1: the covered rows' sum over the step's learner rows (each side's own), as below.
-                        _za_loss = (sum((zero_avoid_sum(cur_logits, b_mask, _own_f * _f.to(_own_f.dtype), b_obs,
-                                                        self.zero_avoid_scope) / _d
-                                         for _f, _d in zip(_sides, _den.side_own)),
-                                        cur_logits.new_zeros((), dtype=torch.float32)) if _sides is not None
-                                    else zero_avoid_sum(cur_logits, b_mask, _own_f, b_obs, self.zero_avoid_scope)
-                                    / _den.own)
-                    elif _sides is not None:
-                        _za_loss = sum((zero_avoid_loss(cur_logits, b_mask, _own_f * _f.to(_own_f.dtype), b_obs,
-                                                        self.zero_avoid_scope) for _f in _sides),
-                                       cur_logits.new_zeros((), dtype=torch.float32))
-                    else:
-                        _za_loss = zero_avoid_loss(cur_logits, b_mask, _own_f, b_obs, self.zero_avoid_scope)
+                    _za_loss = self._zero_avoid_term(cur_logits, b_mask, _own_f, b_obs, b_temp, _sides, _den)
                     policy_loss = policy_loss + self.zero_avoid_coef * _za_loss
                     with torch.no_grad():
                         za_loss_t += _za_loss.detach().double()

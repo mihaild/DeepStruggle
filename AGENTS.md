@@ -262,7 +262,9 @@ heads' first layers through zero-initialised weights; callers give a row's input
 (`with_value_inputs`, stripped to a contiguous copy before the trunk), and a row without them is read at the network's
 recorded play pair (`value_temp.play`, the run's sharp pair -- each seat's lowest temperature). Not an observation bit
 and not the engine. A resume grows the inputs onto a state without them (same logits and values); "1.0,1.0:1" is
-today's training bit for bit (`tests/training/test_temperature_pairs.py`).
+today's training bit for bit (`tests/training/test_temperature_pairs.py`). `--zero-avoid-temp1-only` (2026-12-08) puts
+the zero-avoiding term on the rows sampled at temperature exactly 1 only, its mean over them (each side's): R220 had it
+on every row, and on rows sampled at 0.3 it lifted rare moves the surrogate almost never saw, so the logits flattened.
 **One iteration is one update.** By default it collects one rollout (`--num-envs` x `--buffer-size` steps) and
 updates on it. `--rollouts-per-update K` (P61, 2026-12-01) collects K consecutive rollouts from the same games under the
 frozen networks first -- each GAE'd exactly as a single rollout, its rows then copied to the host

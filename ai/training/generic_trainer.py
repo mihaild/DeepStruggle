@@ -2489,6 +2489,7 @@ def train_pipeline(
     adv_filter_scope: str = "pooled",
     rollouts_per_update: int = 1,
     temperature_pairs: Optional[Sequence[str]] = None,
+    zero_avoid_temp1_only: bool = False,
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2615,6 +2616,9 @@ def train_pipeline(
     _temp_pairs = parse_temperature_pairs(temperature_pairs)
     if _temp_pairs is not None and arch != "ladder":
         raise ValueError("--temperature-pairs gives the value heads temperature inputs: --arch ladder only")
+    if zero_avoid_temp1_only and (_temp_pairs is None or zero_avoid_coef <= 0.0):
+        raise ValueError("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
+                         "--temperature-pairs: it needs --temperature-pairs and --zero-avoid-coef > 0")
     if int(rollouts_per_update) > 1 and inject_dataset and inject_every > 0:
         raise ValueError("--inject-every counts iterations, and with --rollouts-per-update > 1 an iteration is K "
                          "rollouts: the injection would run K times rarer per game; not defined together")
@@ -3055,6 +3059,9 @@ def train_pipeline(
         # P64 (2026-12-07): each game's (US, USSR) temperatures and their shares, "us,ussr:share" (None: no pairs, every
         # run before); the sharp pair is the one the value heads are read at in play.
         "temperature_pairs": None if _temp_pairs is None else _temp_pairs.canonical(),
+        # P64 (2026-12-08): the zero-avoiding term on the pairs' temperature-1 rows only (False: on every learner row,
+        # the tempered ones too -- R220 and every run before).
+        "zero_avoid_temp1_only": bool(zero_avoid_temp1_only),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3550,6 +3557,7 @@ def train_pipeline(
         phase_lock_path=phase_lock,
         rollouts_per_update=int(rollouts_per_update),
         temperature_pairs=_temp_pairs,
+        zero_avoid_temp1_only=bool(zero_avoid_temp1_only),
         cuda_graphs=cuda_graphs,
         device=dev,
     )
@@ -3975,6 +3983,9 @@ def train_pipeline(
         print(f"[zero-avoiding] coef {zero_avoid_coef:g} on KL(uniform || pi) over the legal moves, "
               f"{'the learner' + chr(39) + 's rows' if zero_avoid_scope == 'all' else 'only the learner' + chr(39) + 's setup placements'} "
               f"(--zero-avoid-coef / --zero-avoid-scope, P41)", flush=True)
+        if zero_avoid_temp1_only:
+            print("[zero-avoiding] on the rows sampled at temperature 1 only, its mean over them (each side's); rows "
+                  "sampled below 1 carry no term (--zero-avoid-temp1-only, P64)", flush=True)
     if logit_gap_coef > 0.0:
         print(f"[logit gap] coef {logit_gap_coef:g} on legal logits more than {logit_gap:g} below the "
               f"top (--logit-gap-coef / --logit-gap)", flush=True)

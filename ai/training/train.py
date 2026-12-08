@@ -749,6 +749,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "seat's lowest temperature, which must be one of the pairs. A temperature of 0 is refused "
                              "(no policy gradient); the shares must sum to 1. '1.0,1.0:1' is today's training bit for "
                              "bit. Unset (default): no pairs. A recipe flag (R code); the head inputs follow from it.")
+    parser.add_argument("--zero-avoid-temp1-only", action="store_true",
+                        help="P64 (owner, 2026-12-08): with --temperature-pairs, the zero-avoiding term "
+                             "(--zero-avoid-coef) only on the rows sampled at temperature exactly 1 (each row's own "
+                             "seat's), its mean over those rows (each side's under --side-independent-update), so a "
+                             "temperature-1 row feels what it feels without pairs; a row sampled below 1 carries no "
+                             "term. Off (default, R220): the term on every learner row at temperature 1, the tempered "
+                             "rows included -- there it lifted rare moves that tempered sampling almost never plays, "
+                             "unopposed by the surrogate, and the logits flattened. Refused without --temperature-pairs "
+                             "or --zero-avoid-coef > 0. A recipe flag (R code).")
     parser.add_argument("--batch-size", type=int, default=4096, help="Mini-batch size for SGD updates")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate")
     parser.add_argument("--weight-decay", type=float, default=1e-4,
@@ -1713,6 +1722,9 @@ def main():
             parser.error(str(e))
         if args.mode not in ("train", "curriculum"):
             parser.error("--temperature-pairs is the NashPG collection's and update's: --mode train / curriculum only")
+    if args.zero_avoid_temp1_only and (args.temperature_pairs is None or args.zero_avoid_coef <= 0.0):
+        parser.error("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
+                     "--temperature-pairs: it needs --temperature-pairs and --zero-avoid-coef > 0")
     if args.rollouts_per_update != 1 and args.mode not in ("train", "curriculum"):
         parser.error(f"--rollouts-per-update {args.rollouts_per_update} is the NashPG collection's and update's "
                      f"(--mode train / curriculum)")
@@ -1992,6 +2004,7 @@ def main():
             adv_filter_scope=args.adv_filter_scope,
             rollouts_per_update=args.rollouts_per_update,
             temperature_pairs=args.temperature_pairs,
+            zero_avoid_temp1_only=args.zero_avoid_temp1_only,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),

@@ -8,7 +8,10 @@ first ratio is 1 at every temperature to the float noise today's temperature-1 r
 the policy at the row's temperature; the value inputs are each side's (1 - own, 1 - opponent's) on the decision,
 afterstate (and roll outcome) and pre-deal rows; growing the inputs onto R219's 20,000M state leaves every logit and
 value as it was (CPU, a few positions, both sides); the spec is parsed and refused as it should be (0 above all); the
-options the pairs do not carry are refused; the setting is a recorded recipe flag."""
+options the pairs do not carry are refused; the setting is a recorded recipe flag. --zero-avoid-temp1-only
+(2026-12-08): on the single (1, 1) pair the update bit for bit; with pairs the zero-avoiding term's gradient exactly 0
+on every row sampled below 1 and today's per-row gradient over the temperature-1 learner rows (each side's) elsewhere;
+refused without pairs or the term; a recorded recipe flag, off for R220."""
 
 from __future__ import annotations
 
@@ -381,6 +384,106 @@ def test_it_is_a_recorded_recipe_flag() -> None:
     assert lf.non_default(new)["temperature_pairs"] == pairs.canonical()
     assert "ladder_value_temp_inputs" not in lf.recorded(new) and not lf.unmapped_ladder_keys(new)
     assert lf.as_flags({"temperature_pairs": pairs.canonical()}) == [f"--temperature-pairs {' '.join(pairs.canonical())}"]
+
+
+# --- --zero-avoid-temp1-only: the zero-avoiding term on the temperature-1 rows only ------------------------------------
+
+@pytest.mark.parametrize("side_nets", [True, False])
+def test_the_switch_on_the_single_pair_one_one_is_today_bit_for_bit(side_nets: bool, fixed_threads: Any) -> None:
+    """Every row at temperature 1: the switch multiplies the learner rows by ones, so parameters (after two updates) and
+    metrics are exactly the run's without it, which is today's without pairs (the test above)."""
+    kw: Dict[str, Any] = dict(zero_avoid_coef=0.01, target_kl=0.02, side_nets=side_nets)
+    hashes, metrics = [], []
+    for extra in ({}, {"zero_avoid_temp1_only": True}):
+        t = _trainer("1.0,1.0:1", **kw, **extra)
+        ms = [t.train_iteration() for _ in range(2)]
+        hashes.append(_hash(t, skip="\0"))
+        metrics.append({k: v for k, v in ms[-1].items() if isinstance(v, float) and "time" not in k and k != "fps"})
+        assert ms[-1]["zero_avoid_kl"] > 0.0
+    assert hashes[0] == hashes[1]
+    assert metrics[0] == metrics[1]
+
+
+def _za_grads(t: NashPGTrainer, monkeypatch: pytest.MonkeyPatch) -> List[Dict[str, Any]]:
+    """One update's zero-avoiding term, minibatch by minibatch: its gradient with respect to the update's logits and
+    the rows' learner flags, temperatures, masks and side masks."""
+    calls: List[Dict[str, Any]] = []
+    orig = t._zero_avoid_term
+
+    def spy(logits: torch.Tensor, mask: torch.Tensor, own: torch.Tensor, obs: torch.Tensor,
+            temp: Optional[torch.Tensor], sides: Any, den: Any) -> torch.Tensor:
+        loss = orig(logits, mask, own, obs, temp, sides, den)
+        (g,) = torch.autograd.grad(loss, logits, retain_graph=True)
+        calls.append(dict(g=g, logits=logits.detach().clone(), mask=mask.clone(), own=own.clone(),
+                          temp=None if temp is None else temp.clone(), sides=sides))
+        return loss
+    monkeypatch.setattr(t, "_zero_avoid_term", spy)
+    t.collect_rollouts()
+    t.train_step()
+    monkeypatch.undo()
+    assert calls
+    return calls
+
+
+@pytest.mark.parametrize("side_nets", [True, False])
+def test_the_switch_zero_avoids_only_the_temperature_one_rows(side_nets: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With pairs: the term's gradient is exactly zero on every row sampled below 1, and on a temperature-1 learner row
+    it is today's per-row gradient, (softmax(z) - legal / n) / N, with N the minibatch's temperature-1 learner rows
+    (each side's under the side-independent update) -- what the row feels in a run without pairs. Without the switch
+    (R220) the tempered rows carry the term, the mean over all learner rows."""
+    for on in (True, False):
+        t = _trainer(PLAN_PAIRS, side_nets=side_nets, envs=16, zero_avoid_coef=0.01, num_epochs=1,
+                     zero_avoid_temp1_only=on)
+        for c in _za_grads(t, monkeypatch):
+            temp = c["temp"]
+            assert temp is not None
+            g, own = c["g"], (c["own"] > 0.5)
+            t1 = temp == 1.0
+            sides = c["sides"] if side_nets else (torch.ones_like(temp),)
+            assert c["sides"] is None or side_nets
+            legal = c["mask"].bool()
+            n = legal.sum(-1, keepdim=True).float()
+            per_row = F.softmax(c["logits"].float(), -1) - legal.float() / n
+            want = torch.zeros_like(g)
+            for f in sides:
+                rows = own & (f > 0.5) & (t1 if on else torch.ones_like(t1))
+                assert bool((own & (f > 0.5) & t1).any()) and bool((own & (f > 0.5) & ~t1).any())
+                want[rows] = per_row[rows] / rows.sum().clamp(min=1).float()
+            if on:
+                assert bool((g[~t1] == 0).all())                       # exactly nothing on a tempered row
+                assert bool((g[~own] == 0).all())
+            else:
+                assert bool((g[own & ~t1].abs().amax(-1) > 0).all())   # R220: the tempered rows carry it
+            # float noise only: the term's sums and divisions against the closed form (~1e-9 at entries of ~1e-2)
+            assert torch.allclose(g, want, rtol=1e-5, atol=1e-6 * float(want.abs().max()))
+
+
+def test_the_switch_is_refused_without_pairs_or_the_term(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="zero-avoid-temp1-only"):
+        _trainer(None, zero_avoid_coef=0.01, zero_avoid_temp1_only=True)
+    with pytest.raises(ValueError, match="zero-avoid-temp1-only"):
+        _trainer(PLAN_PAIRS, zero_avoid_temp1_only=True)
+    for argv in (["--zero-avoid-temp1-only", "--zero-avoid-coef", "0.01"],
+                 ["--zero-avoid-temp1-only", "--temperature-pairs", "1,1:1"]):
+        monkeypatch.setattr(sys, "argv", ["train.py", *argv])
+        with pytest.raises(SystemExit):
+            train_cli.main()
+
+
+def test_the_switch_is_a_recorded_recipe_flag() -> None:
+    lf = _lf()
+    assert lf._defaults()["zero_avoid_temp1_only"] is False
+    assert run_codes.category("zero_avoid_temp1_only") == "R"
+    pairs = parse_temperature_pairs(PLAN_PAIRS)
+    assert pairs is not None
+    r220 = _run({"run_name": "E9-A48-R220-S45", "temperature_pairs": pairs.canonical(), "zero_avoid_coef": 0.01,
+                 "ladder_config": {"side_nets": True, "value_temp_inputs": True}})
+    assert lf.recorded(r220)["zero_avoid_temp1_only"] is False
+    assert "zero_avoid_temp1_only" not in lf.non_default(r220) and "zero_avoid_temp1_only" not in lf.unrecorded(r220)
+    new = _run({"run_name": "E9-A48-R220-S45", "temperature_pairs": pairs.canonical(), "zero_avoid_coef": 0.01,
+                "zero_avoid_temp1_only": True, "ladder_config": {"side_nets": True, "value_temp_inputs": True}})
+    assert lf.non_default(new)["zero_avoid_temp1_only"] is True
+    assert lf.as_flags({"zero_avoid_temp1_only": True}) == ["--zero-avoid-temp1-only"]
 
 
 # --- growing the inputs onto a trained state --------------------------------------------------------------------------

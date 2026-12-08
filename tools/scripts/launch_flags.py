@@ -201,6 +201,8 @@ _BEFORE_RECORDED = {
     "rollouts_per_update": lambda meta: 1,
     # P64 (2026-12-07): no temperature pairs before --temperature-pairs existed (None, filled in by _BEFORE_RECORDED_NONE)
     "temperature_pairs": lambda meta: None,
+    # P64 (2026-12-08): the zero-avoiding term on every learner row before --zero-avoid-temp1-only (R220 included)
+    "zero_avoid_temp1_only": lambda meta: False,
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,

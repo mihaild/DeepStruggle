@@ -4,7 +4,8 @@ Each game draws a (US, USSR) pair of sampling temperatures when it starts, from 
 the end. A seat samples its moves from softmax(masked logits / its temperature), and the rollout row stores that
 temperature and the log-probability at it: a move sampled at temperature t is on-policy for the policy at t, so the
 update takes each row at its own temperature (the PPO surrogate, the KL stop and the KL to pi_ref, pi_ref tempered
-alike), while the zero-avoiding term stays on the temperature-1 distribution. The critic is told the pair: two inputs to
+alike), while the zero-avoiding term stays on the temperature-1 distribution -- on every learner row, or under
+`--zero-avoid-temp1-only` (2026-12-08) on the rows sampled at temperature 1 only, its mean over them. The critic is told the pair: two inputs to
 the win and VP heads, (1 - own temperature, 1 - the opponent's) (`ai/models/ladder_net.py`, `ValueTempInputs`), on the
 decision, pre-deal and afterstate rows. At play the policy is read greedily as before and the value heads at the run's
 **sharp pair** (`TemperaturePairs.sharp`): the lowest temperature each seat plays at among the pairs, which must itself
