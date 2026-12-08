@@ -203,6 +203,13 @@ _BEFORE_RECORDED = {
     "temperature_pairs": lambda meta: None,
     # P64 (2026-12-08): the zero-avoiding term on every learner row before --zero-avoid-temp1-only (R220 included)
     "zero_avoid_temp1_only": lambda meta: False,
+    # P64 3c (2026-12-08): no exploring windows and the policy terms on every row before --explore-windows and
+    # --policy-temp1-only (the windows' three settings then inert at today's defaults)
+    "explore_windows": lambda meta: False,
+    "explore_temps": lambda meta: [0.3, 1.0],
+    "explore_shares": lambda meta: [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
+    "explore_headline": lambda meta: "t1",
+    "policy_temp1_only": lambda meta: False,
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,

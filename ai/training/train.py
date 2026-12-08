@@ -31,7 +31,7 @@ from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, poli
 from ai.training.generic_trainer import _resolve_run_dir
 from ai.training.online_distill import DistillConfig, run_online_distillation
 from ai.training.value_fit import _git
-from ai.training.temperature_pairs import parse_temperature_pairs
+from ai.training.temperature_pairs import EXPLORE_HEADLINE_MODES, make_explore_windows, parse_temperature_pairs
 from ai.rewards.region_reward import parse_regions
 
 
@@ -758,6 +758,43 @@ def build_parser() -> argparse.ArgumentParser:
                              "rows included -- there it lifted rare moves that tempered sampling almost never plays, "
                              "unopposed by the surrogate, and the logits flattened. Refused without --temperature-pairs "
                              "or --zero-avoid-coef > 0. A recipe flag (R code).")
+    parser.add_argument("--explore-windows", action="store_true",
+                        help="P64 change 3c (owner, 2026-12-08): exploring windows. Every move is sampled at the sharp "
+                             "temperature (--explore-temps, 0.3), except that each turn draws its explorer -- nobody, "
+                             "the US or the USSR, by --explore-shares (a third each), independently of every earlier "
+                             "draw, from the run's sampling stream -- whose moves that turn are sampled at the explorer's "
+                             "temperature (1). Turn 1's at the game's start, each later turn's at the turn's pre-deal "
+                             "park (after its last action round, before the deal; needs --predeal-value-coef > 0), so "
+                             "the turn-end Eagle / Bear Has Landed discard, decided after the park, takes the next "
+                             "turn's draw. Headline card choices per --explore-headline. The value heads read (1 - own, "
+                             "1 - opponent's) temperature of the turn's draw on the decision, afterstate and pre-deal "
+                             "rows (the pre-deal row the next turn's) -- (0.7, 0.7) nobody, (0, 0.7) I explore, (0.7, 0) "
+                             "the opponent does -- and at play the sharp pair, nobody's; the inputs are grown onto a "
+                             "resumed state without them as for --temperature-pairs. Each row stores the temperature it "
+                             "was sampled at and the log-probability there. Metrics per draw under "
+                             "tpair/explorer-{none,us,ussr}/ (games by the draw of the turn they ended in). Use with "
+                             "--policy-temp1-only for the plan's arm. Not with --temperature-pairs. A recipe flag.")
+    parser.add_argument("--explore-temps", type=float, nargs=2, default=[0.3, 1.0], metavar=("SHARP", "EXPLORER"),
+                        help="--explore-windows: the sharp temperature (every move outside the explorer's turn) and the "
+                             "explorer's; 0 < SHARP < EXPLORER. Default 0.3 1.0.")
+    parser.add_argument("--explore-shares", type=float, nargs=3, default=[1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
+                        metavar=("NOBODY", "US", "USSR"),
+                        help="--explore-windows: each turn's chance that nobody, the US or the USSR explores; positive, "
+                             "summing to 1. Default a third each.")
+    parser.add_argument("--explore-headline", choices=EXPLORE_HEADLINE_MODES, default="t1",
+                        help="--explore-windows: 't1' (default) samples every headline card choice at temperature 1 for "
+                             "both seats in every turn; 'draw' gives it the turn's temperatures like any other move. "
+                             "Either way a headline row's value inputs are the turn's draw.")
+    parser.add_argument("--policy-temp1-only", action="store_true",
+                        help="P64 change 3c (owner, 2026-12-08): the policy terms only on the rows sampled at "
+                             "temperature exactly 1 -- the PPO surrogate, the KL to pi_ref, the --target-kl stop's "
+                             "measurement, the zero-avoiding term (so it implies --zero-avoid-temp1-only, recorded so) "
+                             "and the entropy bonus -- each a mean over each side's own such rows; the advantages are "
+                             "normalised over them (each side's); the critic trains on every row. Under "
+                             "--explore-windows: the explorer's rows and every headline choice (under 't1'). Needs "
+                             "--explore-windows (explorer temperature 1) or --temperature-pairs with a pair at 1; refused "
+                             "with --z-loss-coef, --logit-gap-coef, --entropy-ceiling, --setup-entropy-floor, WoLF, "
+                             "--adv-norm-floor and --rollouts-per-update > 1. A recipe flag.")
     parser.add_argument("--batch-size", type=int, default=4096, help="Mini-batch size for SGD updates")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate")
     parser.add_argument("--weight-decay", type=float, default=1e-4,
@@ -1722,9 +1759,32 @@ def main():
             parser.error(str(e))
         if args.mode not in ("train", "curriculum"):
             parser.error("--temperature-pairs is the NashPG collection's and update's: --mode train / curriculum only")
-    if args.zero_avoid_temp1_only and (args.temperature_pairs is None or args.zero_avoid_coef <= 0.0):
+    _explore_given = [f for f, d, v in (("--explore-temps", [0.3, 1.0], args.explore_temps),
+                                        ("--explore-shares", [1.0 / 3.0] * 3, args.explore_shares),
+                                        ("--explore-headline", "t1", args.explore_headline)) if v != d]
+    if _explore_given and not args.explore_windows:
+        parser.error(f"{', '.join(_explore_given)} configure --explore-windows; give it")
+    if args.explore_windows:
+        try:
+            make_explore_windows(args.explore_temps, args.explore_shares, args.explore_headline)
+        except ValueError as e:
+            parser.error(str(e))
+        if args.temperature_pairs is not None:
+            parser.error("--explore-windows draws each turn's temperatures; --temperature-pairs each game's: give one")
+        if args.mode not in ("train", "curriculum"):
+            parser.error("--explore-windows is the NashPG collection's and update's: --mode train / curriculum only")
+        if args.predeal_value_coef <= 0.0:
+            parser.error("--explore-windows redraws each turn's explorer at the turn's pre-deal park: it needs "
+                         "--predeal-value-coef > 0")
+        if args.rollouts_per_update != 1:
+            parser.error("--explore-windows (like --temperature-pairs) needs --rollouts-per-update 1")
+    _row_temps = args.temperature_pairs is not None or args.explore_windows
+    if args.zero_avoid_temp1_only and (not _row_temps or args.zero_avoid_coef <= 0.0):
         parser.error("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
-                     "--temperature-pairs: it needs --temperature-pairs and --zero-avoid-coef > 0")
+                     "--temperature-pairs / --explore-windows: it needs one of them and --zero-avoid-coef > 0")
+    if args.policy_temp1_only and not _row_temps:
+        parser.error("--policy-temp1-only keeps the rows sampled at temperature 1: it needs --explore-windows or "
+                     "--temperature-pairs")
     if args.rollouts_per_update != 1 and args.mode not in ("train", "curriculum"):
         parser.error(f"--rollouts-per-update {args.rollouts_per_update} is the NashPG collection's and update's "
                      f"(--mode train / curriculum)")
@@ -2005,6 +2065,11 @@ def main():
             rollouts_per_update=args.rollouts_per_update,
             temperature_pairs=args.temperature_pairs,
             zero_avoid_temp1_only=args.zero_avoid_temp1_only,
+            explore_windows=args.explore_windows,
+            explore_temps=list(args.explore_temps),
+            explore_shares=list(args.explore_shares),
+            explore_headline=args.explore_headline,
+            policy_temp1_only=args.policy_temp1_only,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),

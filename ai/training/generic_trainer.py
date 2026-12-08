@@ -45,7 +45,7 @@ from ai.training.feature_branch import (LAST_PLAY, RELATIVE_EFFECTS, branch_resu
                                         grow_last_play_module, permute_module_)
 from ai.training.searched_opponent import SearchedOpponent
 from ai.training.rollout_buffer import RolloutBuffer
-from ai.training.temperature_pairs import parse_temperature_pairs
+from ai.training.temperature_pairs import make_explore_windows, parse_temperature_pairs
 from ai.training.run_name import is_run_name
 from ai.training.schedule import WeightEMA, scheduled_lr, warmup_factor
 from ai.training.training_rng import preserves_training_rng
@@ -2065,14 +2065,15 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
               flush=True)
     _grown: Tuple[str, ...] = ("sphere.",) if grow_sphere else ()
     if "value_temp.win" in blob["model_state_dict"] and not has_value_temp_inputs(model):
-        raise ValueError(f"{path}: its value heads read a temperature pair (P64); continue it with --temperature-pairs")
+        raise ValueError(f"{path}: its value heads read a temperature pair (P64); continue it with --temperature-pairs "
+                         "or --explore-windows")
     if has_value_temp_inputs(model) and "value_temp.win" not in blob["model_state_dict"]:
         # P64 (--temperature-pairs on a state written without them): the value heads' temperature inputs are grown onto
         # the network and pi_ref with zero weights -- every logit and value at (1, 1) exactly what it was, and the
         # inputs' columns starting with fresh Adam moments; every other moment restored.
         if blob.get("ema_state_dict") is not None:
-            raise ValueError("--temperature-pairs: growing the value heads' temperature inputs does not grow an "
-                             "--ema-weights average")
+            raise ValueError("--temperature-pairs / --explore-windows: growing the value heads' temperature inputs "
+                             "does not grow an --ema-weights average")
         _grown = _grown + VALUE_TEMP_PREFIXES
         print("[resume temperature inputs] the win and VP heads gain two inputs, (1 - own temperature, 1 - the "
               "opponent's), through zero weights (network and pi_ref; --ladder-side-nets' USSR network its own): the "
@@ -2490,6 +2491,11 @@ def train_pipeline(
     rollouts_per_update: int = 1,
     temperature_pairs: Optional[Sequence[str]] = None,
     zero_avoid_temp1_only: bool = False,
+    explore_windows: bool = False,
+    explore_temps: Sequence[float] = (0.3, 1.0),
+    explore_shares: Sequence[float] = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
+    explore_headline: str = "t1",
+    policy_temp1_only: bool = False,
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2616,9 +2622,25 @@ def train_pipeline(
     _temp_pairs = parse_temperature_pairs(temperature_pairs)
     if _temp_pairs is not None and arch != "ladder":
         raise ValueError("--temperature-pairs gives the value heads temperature inputs: --arch ladder only")
-    if zero_avoid_temp1_only and (_temp_pairs is None or zero_avoid_coef <= 0.0):
+    # P64 3c: exploring windows -- each turn's explorer, the critic told who explores this turn (the same head inputs).
+    _explore = (make_explore_windows(explore_temps, explore_shares, explore_headline) if explore_windows else None)
+    if _explore is not None and _temp_pairs is not None:
+        raise ValueError("--explore-windows draws each turn's temperatures; --temperature-pairs each game's: give one")
+    if _explore is not None and arch != "ladder":
+        raise ValueError("--explore-windows gives the value heads temperature inputs: --arch ladder only")
+    if _explore is not None and float(predeal_value_coef) <= 0.0:
+        raise ValueError("--explore-windows redraws each turn's explorer at the turn's pre-deal park: it needs the "
+                         "pre-deal capture (--predeal-value-coef > 0)")
+    _row_temps = _temp_pairs is not None or _explore is not None
+    if zero_avoid_temp1_only and (not _row_temps or zero_avoid_coef <= 0.0):
         raise ValueError("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
-                         "--temperature-pairs: it needs --temperature-pairs and --zero-avoid-coef > 0")
+                         "--temperature-pairs / --explore-windows: it needs one of them and --zero-avoid-coef > 0")
+    if policy_temp1_only and not _row_temps:
+        raise ValueError("--policy-temp1-only keeps the rows sampled at temperature 1: it needs each row's temperature "
+                         "(--explore-windows or --temperature-pairs)")
+    if policy_temp1_only and zero_avoid_coef > 0.0:
+        # The zero-avoiding term is one of the policy terms: recorded as it runs, on the temperature-1 rows.
+        zero_avoid_temp1_only = True
     if int(rollouts_per_update) > 1 and inject_dataset and inject_every > 0:
         raise ValueError("--inject-every counts iterations, and with --rollouts-per-update > 1 an iteration is K "
                          "rollouts: the injection would run K times rarer per game; not defined together")
@@ -2799,8 +2821,8 @@ def train_pipeline(
                           **({"opp_card_aux": True} if aux_opp_card > 0.0 else {}),
                           **({"opp_hand_aux": True} if aux_opp_hand > 0.0 else {}),
                           **({"prior_gain": True} if critic_prior_gain == "learned" else {}),
-                          # P64: the value heads' temperature inputs, built from --temperature-pairs
-                          **({"value_temp_inputs": True} if _temp_pairs is not None else {}),
+                          # P64: the value heads' temperature inputs, built from --temperature-pairs / --explore-windows
+                          **({"value_temp_inputs": True} if _row_temps else {}),
                           **({"obs_features": int(obs_features)} if obs_features else {})} if ladder_config else None),
         # Each defaults to `seed`; recorded resolved so a run says which streams it actually used.
         "seed_init": (seed if seed_init is None else int(seed_init)),
@@ -3062,6 +3084,16 @@ def train_pipeline(
         # P64 (2026-12-08): the zero-avoiding term on the pairs' temperature-1 rows only (False: on every learner row,
         # the tempered ones too -- R220 and every run before).
         "zero_avoid_temp1_only": bool(zero_avoid_temp1_only),
+        # P64 3c (2026-12-08): exploring windows -- each turn's explorer (nobody / US / USSR by explore_shares) samples at
+        # explore_temps[1], every other move at explore_temps[0], headline choices per explore_headline (False: none,
+        # every run before; the other three are then inert at their defaults) -- and the policy terms on the rows
+        # sampled at temperature 1 only (False: on every row, every run before; with --zero-avoid-coef it sets
+        # zero_avoid_temp1_only above).
+        "explore_windows": _explore is not None,
+        "explore_temps": [float(x) for x in explore_temps],
+        "explore_shares": [float(x) for x in explore_shares],
+        "explore_headline": str(explore_headline),
+        "policy_temp1_only": bool(policy_temp1_only),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3150,7 +3182,7 @@ def train_pipeline(
                                      **({"opp_card_aux": True} if aux_opp_card > 0.0 else {}),
                                      **({"opp_hand_aux": True} if aux_opp_hand > 0.0 else {}),
                                      "prior_gain": critic_prior_gain == "learned",
-                                     **({"value_temp_inputs": True} if _temp_pairs is not None else {}),
+                                     **({"value_temp_inputs": True} if _row_temps else {}),
                                      "obs_features": int(obs_features)})
         if token_chunk:
             if not getattr(model, "token_layers", 0):
@@ -3558,6 +3590,8 @@ def train_pipeline(
         rollouts_per_update=int(rollouts_per_update),
         temperature_pairs=_temp_pairs,
         zero_avoid_temp1_only=bool(zero_avoid_temp1_only),
+        explore=_explore,
+        policy_temp1_only=bool(policy_temp1_only),
         cuda_graphs=cuda_graphs,
         device=dev,
     )
@@ -3986,6 +4020,11 @@ def train_pipeline(
         if zero_avoid_temp1_only:
             print("[zero-avoiding] on the rows sampled at temperature 1 only, its mean over them (each side's); rows "
                   "sampled below 1 carry no term (--zero-avoid-temp1-only, P64)", flush=True)
+    if policy_temp1_only:
+        print("[policy rows] the PPO surrogate, the KL to pi_ref, the --target-kl stop's measurement, the zero-avoiding "
+              "term and the entropy bonus on the rows sampled at temperature 1 only, each a mean over each side's own "
+              "such rows; the advantages normalised over them; the critic on every row (--policy-temp1-only, P64 3c)",
+              flush=True)
     if logit_gap_coef > 0.0:
         print(f"[logit gap] coef {logit_gap_coef:g} on legal logits more than {logit_gap:g} below the "
               f"top (--logit-gap-coef / --logit-gap)", flush=True)
@@ -4139,13 +4178,14 @@ def train_pipeline(
             model.load_state_dict(_sd)
             trainer.reference_net.load_state_dict(_sd)
             print(f"[resume weights] the network and pi_ref start from {resume_weights}", flush=True)
-        if _temp_pairs is not None:
-            # P64: the pair the value heads are read at outside the training rows is this launch's sharp pair, whatever
-            # the restored state recorded.
+        if trainer.temp_pairs is not None:
+            # P64: the pair the value heads are read at outside the training rows is this launch's sharp pair (under
+            # --explore-windows nobody's), whatever the restored state recorded.
             _was = value_temp_play(model)
             trainer.set_play_pair()
-            if max(abs(a - b) for a, b in zip(_was, _temp_pairs.sharp)) > 1e-6:
-                print(f"[temperature pairs] play pair {_was} in the restored state -> {_temp_pairs.sharp}", flush=True)
+            if max(abs(a - b) for a, b in zip(_was, trainer.temp_pairs.sharp)) > 1e-6:
+                print(f"[temperature pairs] play pair {_was} in the restored state -> {trainer.temp_pairs.sharp}",
+                      flush=True)
         record_start_steps(metadata_path, int(state["total_env_steps"]))
         if trainer.active_search is not None:
             trainer.active_search.restore(state.get("active_search"), int(state["total_env_steps"]))
@@ -4430,7 +4470,8 @@ def train_pipeline(
             if (_ok.startswith("opp_") or _ok.startswith("prior_") or _ok.startswith("restart/")
                     or _ok.startswith("afterstate") or _ok.startswith("setup_random")
                     or _ok.startswith("region/") or _ok.startswith("takes/")
-                    or _ok.startswith("side_rewards/") or _ok.startswith("rule/") or _ok.startswith("tpair/")) \
+                    or _ok.startswith("side_rewards/") or _ok.startswith("rule/") or _ok.startswith("tpair/")
+                    or _ok.startswith("explore_")) \
                     and isinstance(_ov, (int, float)):
                 step_metrics[_ok] = float(_ov)
         # Per-seat learning signal, by name pattern for the same reason: the buffer computed
@@ -4441,6 +4482,8 @@ def train_pipeline(
                     "adv_n_us", "adv_n_ussr", "entropy_us", "entropy_ussr",
                     # P64 --temperature-pairs: the entropy each seat's moves were drawn at, and the update's (2026-12-07)
                     "entropy_tempered_us", "entropy_tempered_ussr", "entropy_tempered",
+                    # P64 3c --policy-temp1-only: the update's share of rows in the policy terms, their clip fraction
+                    "policy_rows_frac", "clip_frac_policy",
                     # with an opponent: the learner's rows in each seat (2026-11-26)
                     "clip_frac_us", "clip_frac_ussr", "kl_div_us", "kl_div_ussr",
                     # --adv-filter-quantile > 0: each seat's share of learner rows kept, and their mean |A| (2026-11-30)

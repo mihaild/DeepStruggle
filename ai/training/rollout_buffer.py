@@ -68,6 +68,10 @@ class RolloutBuffer:
         #: normalised with statistics that include the other seat's rows -- a seat with too few rows of its own for
         #: the learner-only statistics takes its own rows' statistics, never the batch-wide ones.
         self.side_independent: bool = False
+        #: P64 3c (--policy-temp1-only, set by the trainer before each GAE): (T, N) bool, the rows the normalisation's
+        #: statistics come from on top of the rules above -- the rows sampled at temperature 1, the only ones the policy
+        #: terms read. Every row is still normalised (with those statistics). None: every row, as before.
+        self.adv_stat_rows: Optional[torch.Tensor] = None
 
         # Storage buffers allocated on device for fast GPU tensor operations
         self.obs = torch.zeros((buffer_size, num_envs, self.obs_dim), dtype=torch.float32, device=self.device)
@@ -559,6 +563,9 @@ class RolloutBuffer:
             # Held rows duplicate the next row; they would count its advantage twice.
             _kept = ~self.held.view(-1)
             own = _kept if own is None else (own & _kept)
+        if self.adv_stat_rows is not None:
+            _rows = self.adv_stat_rows.reshape(-1).to(flat_adv.device)
+            own = _rows if own is None else (own & _rows)
         stat_adv = flat_adv if own is None else flat_adv[own]
         mean_adv = stat_adv.mean()
         std_adv = stat_adv.std() + 1e-8

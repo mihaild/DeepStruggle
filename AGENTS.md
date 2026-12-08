@@ -116,7 +116,8 @@ graph TD
 │   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
 │   │                           # host, read back a chunk at a time by ChunkLoader),
 │   │                           # temperature_pairs.py (P64 --temperature-pairs: per-game (US, USSR)
-│   │                           # sampling temperatures; the value heads told the pair),
+│   │                           # sampling temperatures; the value heads told the pair; 3c's
+│   │                           # --explore-windows, each turn's explorer, and the headline detector),
 │   │                           # opponent_pool.py, behavioral_cloning.py, warmup_dataset_loader.py,
 │   │                           # human_corpus_dataset.py, search_workers.py, start_pool.py,
 │   │                           # restart_pool.py (P48b: restarts from the run's own positions),
@@ -265,6 +266,15 @@ and not the engine. A resume grows the inputs onto a state without them (same lo
 today's training bit for bit (`tests/training/test_temperature_pairs.py`). `--zero-avoid-temp1-only` (2026-12-08) puts
 the zero-avoiding term on the rows sampled at temperature exactly 1 only, its mean over them (each side's): R220 had it
 on every row, and on rows sampled at 0.3 it lifted rare moves the surrogate almost never saw, so the logits flattened.
+**Exploring windows** (P64 change 3c, `--explore-windows`, 2026-12-08): every move sampled at 0.3, except that each
+turn draws its explorer (nobody / US / USSR, a third each) whose moves that turn sample at 1; headline card choices at 1
+for both seats (`--explore-headline t1`, found from the observation and mask by `headline_choice_rows`, held to the
+rollout root's `is_headline_choice`). Built on the pairs' plumbing: the three draws are three pairs, redrawn at each
+turn's pre-deal park (the turn boundary; it needs `--predeal-value-coef`) instead of once a game, so a row's value
+inputs say who explores this turn (the pre-deal row the next turn's) and the play pair is nobody's. With
+`--policy-temp1-only` the policy terms (surrogate, KL to pi_ref, the KL stop's measurement, zero-avoid, entropy bonus)
+read only the rows sampled at 1, each side's mean over its own, the advantages normalised over them; the critic every
+row (`tests/training/test_explore_windows.py`). The plan's return cut at the turn boundary (its part 2) is not built.
 **One iteration is one update.** By default it collects one rollout (`--num-envs` x `--buffer-size` steps) and
 updates on it. `--rollouts-per-update K` (P61, 2026-12-01) collects K consecutive rollouts from the same games under the
 frozen networks first -- each GAE'd exactly as a single rollout, its rows then copied to the host

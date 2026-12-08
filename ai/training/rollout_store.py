@@ -87,6 +87,7 @@ class RolloutStore(RolloutBuffer):
         self.per_seat_adv_norm = False
         self.adv_norm_learner_only = False
         self.side_independent = False
+        self.adv_stat_rows: Optional[torch.Tensor] = None   # P64 3c's rows (--policy-temp1-only, refused with K > 1)
         self.adv_norm_floor = 0.0
         self.uses_hold = False
         self.diag_learner_only = False
