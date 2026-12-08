@@ -53,7 +53,40 @@ the four pairs' metric groups present; per-update KL 0.00052 / 0.00054 | 0.00050
 fraction 1.74% | 1.69%; value loss 0.0856 | 0.0859; explained variance 0.881 | 0.882; entropy at temperature 1
 1.020 | 1.024 and at the rows' own temperatures 0.673 | 0.678; 14.4 | 16.6 GB. As on the CPU.
 
-Reads: to come at 20,800M, 21,600M and 22,400M.
+**Its first 45M beside the base's:** no KL stop; value loss 0.0853 against 0.0850; per-update KL 0.00052 against
+0.00036. By pair (US, USSR), the US's win rate and the games ending in a self-inflicted DEFCON 1: (1, 1) 47.4%
+and 14.6%; (1, 0.3) 16.9% and 14.2%; (0.3, 1) 81.0% and 15.7%; (0.3, 0.3) 49.8% and **2.7%** (final scoring 37.0%
+against 31.3%). A seat sampling at 0.3 beats one sampling at 1 about 82% of the time, and nearly all the
+self-inflicted DEFCON losses of sampled games are the sampling.
+
+**First read, 20,800M: clearly behind.** SWA of the last 80M, greedy, the base's same window as the control:
+
+| | the arm | the base |
+|:---|---:|---:|
+| head to head, 2,000 deals a side | **44.7%** (as US 44.4, as USSR 45.1; against the base's own seat balance -5.0 / -5.5) | |
+| J1's best / B6's soup | 64.4% / 59.3% | 70.4% / 61.8% |
+| K1, 2,000 turn-8 positions | 47.9% ± 0.5 | |
+| K6, greedy against its own play sampled at 1 | 87.4% | 75.1% |
+
+Entropy by pair, at temperature 1 / as sampled, at 20,050M and at 20,800M: (1, 1) 0.99 to 1.06; (1, 0.3) 1.02 /
+0.63 to 1.20 / 0.74; (0.3, 1) 1.06 / 0.66 to 1.28 / 0.80; (0.3, 0.3) 1.05 / 0.29 to **1.37 / 0.40**.
+
+* **The network is flattening its logits where it samples sharply**, most on the rows of sharp games: the
+  sampled distribution there is regaining the spread the temperature took away, the temperature-1 policy is
+  getting noisier (K6's gap widened instead of closing), and greedy play is 5 points worse.
+* For scale: doubling the learning rate on D4's form (P61's R210) also cost 5.3 points at +800M, and a row
+  sampled at 0.3 carries its logit gradient multiplied by 1/0.3. Whether this is that -- a step too large on the
+  sharp rows -- or the update pushing a near-deterministic policy back toward a mixture is not separated yet.
+
+**How the critic uses the pair** (the arm's 20,720-20,800M SWA on 3,200 card-choice positions a side from its own
+greedy games; a session probe; the two inputs are read as own and opponent's): told that its own seat samples at
+1 and the opponent at 0.3, a network's win probability falls by 21 to 22 points on average, and rises by 22 the
+other way; with both at 0.3 it moves by about 1. The shift follows the position: ±30 points in close positions
+and in turns 1 to 3, ±5 to 6 in decided ones, ±9 to 10 in turns 8 to 10 (standard deviation over positions 11 to
+12). That matches the games: the sharp seat wins about 82% from the start. A row given without the inputs is read
+at (0.3, 0.3), exactly.
+
+Reads: 21,600M and 22,400M to come; the plan's stop rule is under 48% at 21,600M.
 
 **What it does not show.** Turn 10 only: the census's late leak covers turns 8 to 10, and K1 is the instrument
 for the whole of it. Regret is measured against the network's own continuation.
