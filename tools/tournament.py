@@ -537,6 +537,7 @@ def report_tournament(
             "games_per_side": games_per_side,
             "temperature": temperature,
             "total_time_seconds": total_tournament_time,
+            **(extra or {}),
         }
         if output_json:
             _write_text(output_json, json.dumps(head_to_head, indent=2), "JSON Tournament Data")
