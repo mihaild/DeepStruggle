@@ -274,7 +274,12 @@ turn's pre-deal park (the turn boundary; it needs `--predeal-value-coef`) instea
 inputs say who explores this turn (the pre-deal row the next turn's) and the play pair is nobody's. With
 `--policy-temp1-only` the policy terms (surrogate, KL to pi_ref, the KL stop's measurement, zero-avoid, entropy bonus)
 read only the rows sampled at 1, each side's mean over its own, the advantages normalised over them; the critic every
-row (`tests/training/test_explore_windows.py`). The plan's return cut at the turn boundary (its part 2) is not built.
+row (`tests/training/test_explore_windows.py`). `--explore-cut` (part 2, owner 2026-12-08) cuts every return at each turn
+boundary that does not end the game -- the row of the move ending the turn, where the pre-deal park is filed -- and
+continues each side's chain from its pre-deal win / VP value read at rollout time at nobody's inputs (0.7, 0.7),
+whatever the next turn's draw: `ts.gae_per_player` / `ts.vp_returns_per_player`'s `cut_boot`, and the afterstate rows'
+targets (`next_decision_targets`' `cut_boot`); the pre-deal rows keep the next turn's first return, itself cut at that
+turn's end (`tests/training/test_explore_cut.py`).
 **One iteration is one update.** By default it collects one rollout (`--num-envs` x `--buffer-size` steps) and
 updates on it. `--rollouts-per-update K` (P61, 2026-12-01) collects K consecutive rollouts from the same games under the
 frozen networks first -- each GAE'd exactly as a single rollout, its rows then copied to the host

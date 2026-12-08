@@ -702,6 +702,7 @@ class BaseNashPGTrainer:
         zero_avoid_temp1_only: bool = False,  # P64: with the pairs, the zero-avoiding term on T = 1 rows only
         explore: Optional[ExploreWindows] = None,  # P64 3c --explore-windows: each turn's explorer, redrawn at the park
         policy_temp1_only: bool = False,  # P64 3c: the policy terms on the rows sampled at temperature 1 only
+        explore_cut: bool = False,  # P64 3c part 2: every return cut at the turn boundary, nobody's pre-deal value
         device: torch.device | str = "cuda",
     ):
         #: Two arms on one machine take turns: the rollout under `<path>.rollout`, the update under
@@ -1660,6 +1661,68 @@ class BaseNashPGTrainer:
         #: Per buffer row under --policy-temp1-only, whether it was sampled at temperature 1 (the rows the policy terms
         #: and the advantages' statistics read); set before GAE each rollout.
         self._row_t1: Optional[torch.Tensor] = None
+        #: P64 3c part 2 (--explore-cut, owner 2026-12-08: "Critic: lets use cut"): no value depends on a future or a
+        #: past draw. Every return is cut at each turn boundary that does not end the game -- the row whose move ends
+        #: the turn, the step its pre-deal park is filed at -- and continues from each side's pre-deal value read at
+        #: the inputs of a turn nobody explores, whatever the next turn's draw: the win return, the node chain's
+        #: advantage, the VP return, and the afterstate and pre-deal rows' targets. (2, T, N) per rollout, NaN off the
+        #: cut rows: each side's win and VP value at its park, read at rollout time by the rollout network.
+        self.explore_cut = bool(explore_cut)
+        self._cut_win: Optional[np.ndarray] = None
+        self._cut_vp: Optional[np.ndarray] = None
+        if self.explore_cut:
+            refused = [name for name, on in (
+                ("no --explore-windows (the cut reads the pre-deal value at nobody's inputs)", self.explore is None),
+                ("no --per-player-gae (the cut is of each side's own chain)", not self.per_player_gae),
+                ("--slice-turn-boundaries (it cuts the same boundaries to nothing)", bool(self.slice_turn_boundaries)),
+                ("--rollouts-per-update > 1", self.rollouts_per_update > 1),
+                ("--same-perspective-bootstrap", bool(self.same_perspective_bootstrap)),
+            ) if on]
+            if refused:
+                raise ValueError("--explore-cut (P64) is not defined with " + "; ".join(refused))
+
+    def _cut_stats(self) -> Dict[str, float]:
+        """--explore-cut, this rollout: the turn boundaries cut (explore_cut_boundaries), their share of the buffer's
+        rows (explore_cut_row_frac), and the share of the decision rows whose return is bootstrapped at a cut -- each
+        side's last decision before one (explore_cut_boot_frac)."""
+        assert self._cut_win is not None
+        cut = np.isfinite(self._cut_win[0])
+        players = self.buffer.players[:self.buffer.buffer_size].cpu().numpy()
+        dones = self.buffer.dones[:self.buffer.buffer_size].cpu().numpy() > 0.5
+        T, N = cut.shape
+        # Backward: whether the next barrier after row t (its own row included) is a cut, per side, before the side's
+        # next decision -- a row bootstraps at a cut when, scanning forward, a cut comes before its side's next move.
+        boot = np.zeros((T, N), dtype=bool)
+        state = {1: np.zeros(N, dtype=bool), -1: np.zeros(N, dtype=bool)}
+        for t in range(T - 1, -1, -1):
+            for q in (1, -1):
+                state[q] = np.where(dones[t], False, np.where(cut[t], True, state[q]))
+                mv = players[t] == q
+                boot[t] = np.where(mv, state[q], boot[t])
+                state[q] = np.where(mv, False, state[q])
+        decided = (players == 1) | (players == -1)
+        return {"explore_cut_boundaries": float(cut.sum()), "explore_cut_row_frac": float(cut.mean()),
+                "explore_cut_boot_frac": float(boot.sum()) / max(1.0, float(decided.sum()))}
+
+    def _read_cut_values(self, envs: np.ndarray, pd_us: np.ndarray, pd_ussr: np.ndarray, width: int) -> None:
+        """--explore-cut: each side's win and VP value at the pre-deal park of `envs` (the rows this step files), from
+        its own view at the inputs of a turn nobody explores, into _cut_win / _cut_vp at this buffer step -- each in
+        the side's own frame, as its network reads it."""
+        assert self._cut_win is not None and self._cut_vp is not None and self.temp_pairs is not None
+        n = int(envs.size)
+        obs = torch.from_numpy(np.concatenate([np.asarray(pd_us)[envs, :width], np.asarray(pd_ussr)[envs, :width]])
+                               ).float().to(self.device)
+        t_us, t_ussr = self.temp_pairs.sharp
+        nobody = temperature_value_inputs(torch.full((2 * n,), float(t_us)), torch.full((2 * n,), float(t_ussr)))
+        x = with_value_inputs(obs, nobody.to(self.device))
+        with torch.no_grad():
+            v_win = _value_only(self.active_net, x).reshape(-1).float().cpu().numpy()
+            v_vp = _vp_only(self.active_net, x).reshape(-1).float().cpu().numpy()
+        step = self.buffer.step
+        self._cut_win[0, step, envs] = v_win[:n]
+        self._cut_win[1, step, envs] = v_win[n:]
+        self._cut_vp[0, step, envs] = v_vp[:n]
+        self._cut_vp[1, step, envs] = v_vp[n:]
 
     def _check_policy_temp1_only(self) -> None:
         """--policy-temp1-only: refuse a run with no temperature-1 rows to keep, and every policy term or controller the
@@ -1816,7 +1879,7 @@ class BaseNashPGTrainer:
                 _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
                 self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
                 self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
-                side_rewards=self.buffer.side_rewards)
+                side_rewards=self.buffer.side_rewards, cut_boot=self._cut_win if self.explore_cut else None)
             if a_obs is not None and a_tgt is not None and a_kind is not None:
                 after = (a_obs, a_tgt, a_kind, self._is_us_rows(a_obs))
         self._store.put(k, self.buffer, pd, after)
@@ -2760,6 +2823,10 @@ class BaseNashPGTrainer:
         # P64 3c: the learner's headline card choices this rollout, and the turns whose explorer was drawn at a park.
         _hl_rows = torch.zeros((), device=self.device)
         _redraws = 0
+        if self.explore_cut:
+            _cshape = (2, self.buffer.buffer_size, self.num_envs)
+            self._cut_win = np.full(_cshape, np.nan, dtype=np.float32)
+            self._cut_vp = np.full(_cshape, np.nan, dtype=np.float32)
         if self.active_search is not None:
             if self.active_search.maybe_refresh(self.active_net, int(self.total_env_steps)):
                 print(f"[active search] the searched snapshot refreshed from the learner at "
@@ -3153,6 +3220,11 @@ class BaseNashPGTrainer:
                             self._draw_pairs(_turn_on)
                             _redraws += int(_turn_on.size)
                             _env_pair_t = torch.from_numpy(self._env_pair).to(self.device)
+                        if self.explore_cut and _turn_on.size:
+                            # P64 3c part 2: the cut's bootstrap -- both sides' views of the park read now, by the
+                            # rollout network, at nobody's inputs whatever the next turn's draw (a game that ended at
+                            # its park is a done, not a cut).
+                            self._read_cut_values(_turn_on, np.asarray(_pus), np.asarray(_pussr), _w)
                     if self.temp_pairs is not None:
                         # P64: each side's view of the park with its value inputs in that env's game.
                         _pd_us = with_value_inputs(_pd_us, self._pair_inputs(_pe, np.ones(_pe.size), self.device))
@@ -3378,8 +3450,11 @@ class BaseNashPGTrainer:
             _ls = last_moment_values(self._as_rows, _pl_np, self.num_envs,
                                      lambda _o: _value_only(self.active_net, _o))
             # Fix verification V-5: never the negated value of the side to move instead (a walk cut at MAX_WALK).
-            _miss = missing_last_moments(_ls, _pl_np, self.buffer.per_player_cuts(self.slice_turn_boundaries),
-                                         np.asarray(_last_info["decision_players"]))
+            _pp_cuts = self.buffer.per_player_cuts(self.slice_turn_boundaries)
+            if self._cut_win is not None:
+                # --explore-cut: a side whose chain is cut after its last decision needs no bootstrap past the buffer.
+                _pp_cuts = _pp_cuts | np.isfinite(self._cut_win[0])
+            _miss = missing_last_moments(_ls, _pl_np, _pp_cuts, np.asarray(_last_info["decision_players"]))
             if _miss.any():
                 _q, _e = np.nonzero(_miss)
                 raise RuntimeError(
@@ -3393,8 +3468,7 @@ class BaseNashPGTrainer:
             # network; never the negated v_vp of the side to move (RolloutBuffer._vp_returns_per_player).
             _last_side_vp = last_moment_vp_values(self._as_rows, _pl_np, self.num_envs,
                                                   lambda _o: _vp_only(self.active_net, _o))
-            _miss_vp = missing_last_moments(_last_side_vp, _pl_np,
-                                            self.buffer.per_player_cuts(self.slice_turn_boundaries),
+            _miss_vp = missing_last_moments(_last_side_vp, _pl_np, _pp_cuts,
                                             np.asarray(_last_info["decision_players"]))
             if _miss_vp.any():
                 _q, _e = np.nonzero(_miss_vp)
@@ -3421,6 +3495,8 @@ class BaseNashPGTrainer:
             afterstate_node=_node,
             last_side_values=_last_side,
             last_side_vp=_last_side_vp,
+            cut_boot_win=self._cut_win if self.explore_cut else None,
+            cut_boot_vp=self._cut_vp if self.explore_cut else None,
         )
         if self.search_value_beta > 0.0:
             self._mix_search_values()
@@ -3484,6 +3560,8 @@ class BaseNashPGTrainer:
                 # P64 3c: the learner's headline card choices (at 1 under "t1") and the turns drawn at a park.
                 metrics["explore_headline_rows"] = float(_hl_rows.item())
                 metrics["explore_redraws"] = float(_redraws)
+            if self.explore_cut and self._cut_win is not None:
+                metrics.update(self._cut_stats())
         if self.entropy_ceiling > 0.0:
             self._update_entropy_ceiling(metrics)
             metrics["ent_coef_us"] = self.ent_coef_seat[1]
@@ -4141,8 +4219,12 @@ class NashPGTrainer(BaseNashPGTrainer):
         t = np.concatenate([np.full(2 * len(pd.envs), pd.step, dtype=np.int64) for pd in rows])
         e = np.concatenate([np.repeat(np.asarray(pd.envs, dtype=np.int64), 2) for pd in rows])
         side = np.tile(np.array([1, -1], dtype=np.int64), len(e) // 2)
+        # --explore-cut: a pre-deal row is filed at the cut row and lies past it, so only a later cut applies to it
+        # (its next decision is the next turn's first, whose return is itself cut at that turn's end).
         target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner,
-                                             getattr(self.buffer, "side_rewards", None))
+                                             getattr(self.buffer, "side_rewards", None),
+                                             cut_boot=getattr(self, "_cut_win", None) if getattr(self, "explore_cut", False)
+                                             else None, strict_cut=True)
         if self._learner_seat_rows is not None:
             # --update-learner-rows-only: a seat the learner plays only; and in a game against the opponent, a row
             # filed at the step its env's game ended belongs to the next game, whose seat the step's record does not
@@ -4737,7 +4819,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _rows, self.buffer.players.cpu().numpy(), self.buffer.dones.cpu().numpy() > 0.5,
                     self.buffer.rewards.float().cpu().numpy(), self.buffer.returns_win.float().cpu().numpy(),
                     self.buffer.learner.float().cpu().numpy() > 0.5, self.device, self._learner_seat_rows,
-                    side_rewards=self.buffer.side_rewards)
+                    side_rewards=self.buffer.side_rewards, cut_boot=self._cut_win if self.explore_cut else None)
             _pd_rows = 0 if self._pd_tgt is None else int(self._pd_tgt.shape[0])
             _as_rows_n = 0 if self._as_tgt is None else int(self._as_tgt.shape[0])
             _as_kind_all = self._as_kind

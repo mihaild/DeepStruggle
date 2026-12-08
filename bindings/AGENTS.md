@@ -530,6 +530,13 @@ PYTHONPATH=.:build/release .venv/bin/python -m pytest -q tests/bindings    # pyt
 * `ts.vp_returns_per_player(players, cuts, dones, vps, last_vp_us, last_vp_ussr, ret)` (2026-11-24): the VP head's
   return per side (`RolloutBuffer._vp_returns_per_player`), so under `--per-player-gae` no side's VP target reads
   the other side's VP estimate.
+* P64 3c part 2 (`--explore-cut`, owner 2026-12-08): both kernels take an optional trailing `cut_boot` (2, T, N)
+  float32 (None by default: exactly the scan without it, bit for bit). At a row where it is finite -- the row whose
+  move ends a turn that does not end the game -- both sides' chains are cut as at a done (the row's own reward kept;
+  a done at the same row wins) and each continues from its own `cut_boot` value instead of from nothing: the plain
+  and node chains' carried state in `gae_per_player`, the next VP return in `vp_returns_per_player`. Arithmetic only,
+  no game rule; not part of the WebAssembly build. Reference loops: `tests/training/test_afterstate_advantage.py`
+  (`_gae_numpy`) and `tests/training/test_per_player_vp_return.py` (`_reference`).
 * `GameState.headline_first_owner` / `headline_second_owner` are exposed read-only; `EffectBits.HELD_SCORING_LOSS`.
 
 ## Engine tables Python reads instead of copying (review fixes, 2026-12-07)

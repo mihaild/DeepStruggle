@@ -210,6 +210,8 @@ _BEFORE_RECORDED = {
     "explore_shares": lambda meta: [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
     "explore_headline": lambda meta: "t1",
     "policy_temp1_only": lambda meta: False,
+    # P64 3c part 2 (2026-12-08): no turn-boundary return cut before --explore-cut
+    "explore_cut": lambda meta: False,
     # no setup entropy floor before it existed (2026-09-27)
     "setup_entropy_floor": lambda meta: 0.0,
     "setup_entropy_lr": lambda meta: 0.01,

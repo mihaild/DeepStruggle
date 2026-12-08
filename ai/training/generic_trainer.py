@@ -2498,6 +2498,7 @@ def train_pipeline(
     explore_shares: Sequence[float] = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
     explore_headline: str = "t1",
     policy_temp1_only: bool = False,
+    explore_cut: bool = False,
     opponent_per_game: bool = False,
     critic_prior_window: int = 0,
     critic_prior_turn_weight: Tuple[float, float] = (0.98, 0.46),
@@ -2634,6 +2635,11 @@ def train_pipeline(
         raise ValueError("--explore-windows redraws each turn's explorer at the turn's pre-deal park: it needs the "
                          "pre-deal capture (--predeal-value-coef > 0)")
     _row_temps = _temp_pairs is not None or _explore is not None
+    if explore_cut and _explore is None:
+        raise ValueError("--explore-cut cuts the returns at each turn boundary of --explore-windows and reads the "
+                         "pre-deal value at nobody's inputs: it needs --explore-windows")
+    if explore_cut and not per_player_gae:
+        raise ValueError("--explore-cut is a cut of each side's own chain: it needs --per-player-gae")
     if zero_avoid_temp1_only and (not _row_temps or zero_avoid_coef <= 0.0):
         raise ValueError("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
                          "--temperature-pairs / --explore-windows: it needs one of them and --zero-avoid-coef > 0")
@@ -3096,6 +3102,9 @@ def train_pipeline(
         "explore_shares": [float(x) for x in explore_shares],
         "explore_headline": str(explore_headline),
         "policy_temp1_only": bool(policy_temp1_only),
+        # P64 3c part 2 (2026-12-08): every return cut at each turn boundary, continued from the side's pre-deal value at
+        # nobody's inputs (False: no cut, every run before).
+        "explore_cut": bool(explore_cut),
         "opponent_per_game": bool(opponent_per_game),
         "critic_prior_window": int(critic_prior_window),
         "critic_prior_turn_weight": [float(x) for x in critic_prior_turn_weight],
@@ -3594,6 +3603,7 @@ def train_pipeline(
         zero_avoid_temp1_only=bool(zero_avoid_temp1_only),
         explore=_explore,
         policy_temp1_only=bool(policy_temp1_only),
+        explore_cut=bool(explore_cut),
         cuda_graphs=cuda_graphs,
         device=dev,
     )
@@ -4022,6 +4032,11 @@ def train_pipeline(
         if zero_avoid_temp1_only:
             print("[zero-avoiding] on the rows sampled at temperature 1 only, its mean over them (each side's); rows "
                   "sampled below 1 carry no term (--zero-avoid-temp1-only, P64)", flush=True)
+    if explore_cut:
+        print("[explore cut] every return cut at each turn boundary that does not end the game (the step its pre-deal "
+              "park is filed at) and continued from each side's pre-deal win / VP value at nobody's inputs, whatever "
+              "the next turn's draw: the win and VP returns, the node chain and the afterstate / pre-deal targets "
+              "(--explore-cut, P64 3c)", flush=True)
     if policy_temp1_only:
         print("[policy rows] the PPO surrogate, the KL to pi_ref, the --target-kl stop's measurement, the zero-avoiding "
               "term and the entropy bonus on the rows sampled at temperature 1 only, each a mean over each side's own "

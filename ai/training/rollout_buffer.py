@@ -313,6 +313,8 @@ class RolloutBuffer:
         afterstate_node: Optional[Tuple[torch.Tensor, ...]] = None,
         last_side_values: Optional[torch.Tensor] = None,
         last_side_vp: Optional[torch.Tensor | np.ndarray] = None,
+        cut_boot_win: Optional[np.ndarray] = None,
+        cut_boot_vp: Optional[np.ndarray] = None,
     ) -> None:
         """Computes Generalized Advantage Estimation (GAE) with Zero-Sum Alternating Perspective Alignment.
 
@@ -330,6 +332,13 @@ class RolloutBuffer:
         The error lands hardest on the last decision before the side switches -- a card played for
         its event is scored by the opponent's opinion of the result, formed without seeing the
         deciding player's hand. Requires ``next_values_own`` to have been supplied to ``add``.
+
+        ``cut_boot_win`` / ``cut_boot_vp`` (P64 3c, --explore-cut; per_player_gae only): (2, T, N) float32, finite at the
+        rows whose move ends a turn (the pre-deal park's step) and NaN elsewhere -- each side's own win / VP estimate at
+        that park, read at the inputs of a turn nobody explores. Both sides' chains are cut there as at a done (the
+        row's own reward kept, which a terminal-only reward makes 0 at a turn end that is not the game's) and continue
+        from those values instead of from the next turn's rows, for the win return, the node chain's advantage and the
+        VP return alike (`check_cut_boot`).
 
         ``per_player_gae`` also takes the auxiliary VP head's target ``returns_vp`` along each side's own chain
         (`_vp_returns_per_player`, 2026-11-24), so it needs ``last_side_vp``: (2, num_envs), the US's and the USSR's
@@ -352,6 +361,15 @@ class RolloutBuffer:
         if self.side_rewards is not None and not per_player_gae:
             raise ValueError("per-side rewards (each side paid its own, not zero-sum) need per_player_gae: the "
                              "interleaved recursion reads one zero-sum reward with a sign flip")
+        if (cut_boot_win is None) != (cut_boot_vp is None):
+            raise ValueError("--explore-cut cuts the win and the VP returns together: give cut_boot_win and cut_boot_vp")
+        if cut_boot_win is not None and cut_boot_vp is not None:
+            if not per_player_gae:
+                raise ValueError("--explore-cut is a cut of each side's own chain: it needs per_player_gae")
+            if slice_turn_boundaries:
+                raise ValueError("--explore-cut bootstraps every turn boundary from the pre-deal value; "
+                                 "--slice-turn-boundaries cuts them to nothing: one or the other")
+            self.check_cut_boot(cut_boot_win, cut_boot_vp)
         if per_player_gae and last_side_vp is None:
             raise ValueError("per_player_gae takes returns_vp along each side's own chain and needs last_side_vp, each "
                              "side's own VP estimate past the buffer; the interleaved trace's negated bootstrap of the "
@@ -367,14 +385,16 @@ class RolloutBuffer:
             # One pass gives the plain per-player chain and, with P56's node, the node chain beside it.
             pp_adv, pp_ret, node_adv = self._gae_per_player_both(gamma, gae_lambda, last_v_win, last_players,
                                                                  afterstate_node, last_side_values,
-                                                                 slice_turn_boundaries=slice_turn_boundaries)
+                                                                 slice_turn_boundaries=slice_turn_boundaries,
+                                                                 cut_boot=cut_boot_win)
             if per_player_gae:
                 self.advantages = pp_adv
                 self.returns_win = pp_ret
                 assert last_side_vp is not None
                 # In place: a graphed _gae_backward writes returns_vp into this storage on its next replay.
                 self.returns_vp.copy_(self._vp_returns_per_player(last_v_vp, last_players, last_side_vp,
-                                                                  slice_turn_boundaries=slice_turn_boundaries))
+                                                                  slice_turn_boundaries=slice_turn_boundaries,
+                                                                  cut_boot=cut_boot_vp))
             if afterstate_node is not None:
                 # P56: the policy's advantage from each side's own chain with the afterstate node; the value
                 # targets (returns_win) stay as computed above.
@@ -699,6 +719,28 @@ class RolloutBuffer:
                                                        last_side_values)
         return (node_adv if node is not None else adv), ret
 
+    def check_cut_boot(self, cut_boot_win: np.ndarray, cut_boot_vp: np.ndarray) -> None:
+        """--explore-cut's bootstraps: (2, T, N) each, finite for both sides at the same rows and only there, never at a
+        done (a game that ends at its turn end is not cut), and only where the step's reward is 0 (a terminal-only
+        reward: the park's value already holds the rest of the step, so a reward there would be ambiguous); refused
+        with per-side rewards and held rows."""
+        T, N = self.buffer_size, self.num_envs
+        for name, cb in (("cut_boot_win", cut_boot_win), ("cut_boot_vp", cut_boot_vp)):
+            if np.shape(cb) != (2, T, N):
+                raise ValueError(f"{name} must be (2, T, N) = (2, {T}, {N}), got {np.shape(cb)}")
+        fin = np.isfinite(cut_boot_win)
+        if not (np.array_equal(fin[0], fin[1]) and np.array_equal(fin, np.isfinite(cut_boot_vp))):
+            raise ValueError("--explore-cut: the win and VP bootstraps of both sides must be finite at the same rows")
+        cut = fin[0]
+        if bool((cut & (self.dones[:T].cpu().numpy() > 0.5)).any()):
+            raise ValueError("--explore-cut: a cut row is a done; a game that ends at its turn end is not cut")
+        if self.side_rewards is not None:
+            raise ValueError("--explore-cut is defined for a terminal-only zero-sum reward, not per-side rewards")
+        if bool((cut & (self.rewards[:T].cpu().numpy() != 0.0)).any()):
+            raise ValueError("--explore-cut: a cut row carries a reward; the cut needs a terminal-only reward")
+        if self.uses_hold:
+            raise ValueError("--explore-cut has no pass-through for held rows")
+
     def per_player_cuts(self, slice_turn_boundaries: bool = False) -> np.ndarray:
         """(T, N) bool on the host: the rows the per-player pass drops every side's carried state at -- the dones, plus
         under ``slice_turn_boundaries`` each turn's last row (the buffer's last row excepted; _gae_per_player_both)."""
@@ -719,6 +761,7 @@ class RolloutBuffer:
         node: Optional[Tuple[torch.Tensor, ...]] = None,
         last_side_values: Optional[torch.Tensor] = None,
         slice_turn_boundaries: bool = False,
+        cut_boot: Optional[np.ndarray] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """_gae_per_player's one backward pass: the plain chain's advantages and returns, and the node chain's
         advantages (the plain ones when `node` is None), each carried separately. On the host in numpy: the loop is
@@ -776,15 +819,18 @@ class RolloutBuffer:
         nadv = np.zeros((T, N), dtype=np.float32)
         # Each env's backward pass in C++, in parallel (ts.gae_per_player): the arithmetic of the numpy loop it
         # replaced, in float32 (tests/training/test_afterstate_advantage.py keeps that loop as the reference).
+        # P64 3c: each side's chain cut at a turn boundary continues from its pre-deal value (cut_boot; None: no cut).
+        cb = None if cut_boot is None else np.ascontiguousarray(cut_boot, dtype=np.float32)
         ts.gae_per_player(players, dones, rewards, values, lv_us, lv_ussr, float(gamma), float(gae_lambda), u_all,
-                          post_all, lam_opp, extra, ntgt, side_rewards, boot, adv, ret, nadv)
+                          post_all, lam_opp, extra, ntgt, side_rewards, boot, adv, ret, nadv, cut_boot=cb)
         a_t = torch.from_numpy(adv).to(dev)
         r_t = torch.from_numpy(ret).to(dev)
         return a_t, r_t, (torch.from_numpy(nadv).to(dev) if node is not None else a_t)
 
     def _vp_returns_per_player(self, last_v_vp: torch.Tensor, last_players: torch.Tensor,
                                last_side_vp: torch.Tensor | np.ndarray,
-                               slice_turn_boundaries: bool = False) -> torch.Tensor:
+                               slice_turn_boundaries: bool = False,
+                               cut_boot: Optional[np.ndarray] = None) -> torch.Tensor:
         """The auxiliary VP head's target under per_player_gae (2026-11-24; P56 plan, T1): the interleaved trace's step
         (`_gae_backward`: at a done the mover's normalised VP, else 0.1 x it + 0.9 x the next return) taken along the
         mover's OWN chain of decisions, as `_gae_per_player_both` takes the win return, so no side's VP target ever
@@ -792,7 +838,8 @@ class RolloutBuffer:
         v_vp, negated for the other side).
 
         Per side, the next return is: at a done after the decision, the game's final VP in the side's frame (``vps``
-        is the VP after the step; the done row's mover gets it as its own return, as before); past a turn cut under
+        is the VP after the step; the done row's mover gets it as its own return, as before); past a cut row of
+        ``cut_boot`` (P64 3c) the side's own VP estimate at that turn's pre-deal park; past a turn cut under
         ``slice_turn_boundaries`` nothing (the interleaved trace's non_terminal = 0); past the buffer the side's own VP
         estimate -- ``last_v_vp`` for the side to move, ``last_side_vp`` (2, N) for the other, its own last captured
         moment's v_vp. A NaN there reaching a return (no own moment, its chain not cut) is refused, never replaced by
@@ -811,7 +858,8 @@ class RolloutBuffer:
         lv_us = np.ascontiguousarray(np.where(lp == 1, lv, own[0]).astype(np.float32))
         lv_ussr = np.ascontiguousarray(np.where(lp == -1, lv, own[1]).astype(np.float32))
         ret = np.zeros((T, N), dtype=np.float32)
-        ts.vp_returns_per_player(players, cuts, dones, vps, lv_us, lv_ussr, ret)
+        cb = None if cut_boot is None else np.ascontiguousarray(cut_boot, dtype=np.float32)
+        ts.vp_returns_per_player(players, cuts, dones, vps, lv_us, lv_ussr, ret, cut_boot=cb)
         bad = ~np.isfinite(ret)
         if bad.any():
             t_b, e_b = (int(x[0]) for x in np.nonzero(bad))

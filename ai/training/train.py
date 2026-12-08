@@ -785,6 +785,22 @@ def build_parser() -> argparse.ArgumentParser:
                         help="--explore-windows: 't1' (default) samples every headline card choice at temperature 1 for "
                              "both seats in every turn; 'draw' gives it the turn's temperatures like any other move. "
                              "Either way a headline row's value inputs are the turn's draw.")
+    parser.add_argument("--explore-cut", action="store_true",
+                        help="P64 change 3c part 2 (owner, 2026-12-08: 'Critic: lets use cut'): with --explore-windows, "
+                             "no value depends on a future or a past draw. Every return is cut at each turn boundary "
+                             "that does not end the game -- the row whose move ends the turn, the step its pre-deal park "
+                             "is filed at -- and continues from each side's own pre-deal value read at the inputs of a "
+                             "turn nobody explores (0.7, 0.7), whatever the next turn's draw: the per-player win return "
+                             "and the afterstate node chain's advantage (ts.gae_per_player's cut_boot), the VP return "
+                             "(the VP head at the same inputs), and the afterstate rows' targets (a moment of a turn's "
+                             "last decision of its side takes the cut's value); the pre-deal rows' targets stay the next "
+                             "turn's first decision's return, itself cut at that turn's end. The values are read at "
+                             "rollout time by the rollout network. A game that ends inside or at a turn's end is a done "
+                             "with its result, not cut; the rollout's last row bootstraps as before. Needs "
+                             "--explore-windows (and its --predeal-value-coef) and --per-player-gae; refused with "
+                             "--slice-turn-boundaries, --same-perspective-bootstrap, --rollouts-per-update > 1, a "
+                             "reward other than terminal-only zero-sum. Metrics explore_cut_boundaries, "
+                             "explore_cut_row_frac, explore_cut_boot_frac. A recipe flag.")
     parser.add_argument("--policy-temp1-only", action="store_true",
                         help="P64 change 3c (owner, 2026-12-08): the policy terms only on the rows sampled at "
                              "temperature exactly 1 -- the PPO surrogate, the KL to pi_ref, the --target-kl stop's "
@@ -1782,6 +1798,12 @@ def main():
     if args.zero_avoid_temp1_only and (not _row_temps or args.zero_avoid_coef <= 0.0):
         parser.error("--zero-avoid-temp1-only restricts the zero-avoiding term to the temperature-1 rows of "
                      "--temperature-pairs / --explore-windows: it needs one of them and --zero-avoid-coef > 0")
+    if args.explore_cut and not args.explore_windows:
+        parser.error("--explore-cut cuts the returns at each turn boundary of --explore-windows: give it")
+    if args.explore_cut and not args.per_player_gae:
+        parser.error("--explore-cut is a cut of each side's own chain: it needs --per-player-gae")
+    if args.explore_cut and args.reward_scheme != "terminal":
+        parser.error("--explore-cut is defined for the terminal-only zero-sum reward (--reward-scheme terminal)")
     if args.policy_temp1_only and not _row_temps:
         parser.error("--policy-temp1-only keeps the rows sampled at temperature 1: it needs --explore-windows or "
                      "--temperature-pairs")
@@ -2070,6 +2092,7 @@ def main():
             explore_shares=list(args.explore_shares),
             explore_headline=args.explore_headline,
             policy_temp1_only=args.policy_temp1_only,
+            explore_cut=args.explore_cut,
             opponent_per_game=args.opponent_per_game,
             critic_prior_window=args.critic_prior_window,
             critic_prior_turn_weight=tuple(args.critic_prior_turn_weight),

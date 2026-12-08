@@ -11,7 +11,7 @@ decisions, each side bootstrapping past the buffer from its own VP estimate (`la
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pytest
@@ -74,11 +74,12 @@ def _rerun(buf: RolloutBuffer, kw: Dict[str, Any], **over: Any) -> np.ndarray:
     return buf.returns_vp.clone().numpy()
 
 
-def _reference(players: np.ndarray, dones: np.ndarray, cuts: np.ndarray, vps: np.ndarray, boot: np.ndarray
-               ) -> np.ndarray:
+def _reference(players: np.ndarray, dones: np.ndarray, cuts: np.ndarray, vps: np.ndarray, boot: np.ndarray,
+               cut_boot: Optional[np.ndarray] = None) -> np.ndarray:
     """Plain Python, forward scans: a decision's next VP return is its mover's next own decision's return, or -- if
-    a cut row comes first -- the game's final VP in the mover's frame (a done) or nothing (a turn cut), or past the
-    buffer the mover's own bootstrap (`boot[q, e]`, q 0 US / 1 USSR). The step is the interleaved trace's."""
+    a cut row comes first -- the game's final VP in the mover's frame (a done) or nothing (a turn cut) or (P64 3c, a
+    finite `cut_boot[q]` at a row not in `cuts`) the mover's own cut value, or past the buffer the mover's own
+    bootstrap (`boot[q, e]`, q 0 US / 1 USSR). The step is the interleaved trace's."""
     T, N = players.shape
     out = np.full((T, N), np.nan)
     for e in range(N):
@@ -88,8 +89,11 @@ def _reference(players: np.ndarray, dones: np.ndarray, cuts: np.ndarray, vps: np
             if dones[t, e]:
                 out[t, e] = vpn
                 continue
+            q = 0 if p == 1 else 1
             if cuts[t, e]:
                 nxt = 0.0
+            elif cut_boot is not None and np.isfinite(cut_boot[q, t, e]):
+                nxt = float(cut_boot[q, t, e])
             else:
                 nxt = float(boot[0 if p == 1 else 1, e])
                 for k in range(t + 1, T):
@@ -98,6 +102,9 @@ def _reference(players: np.ndarray, dones: np.ndarray, cuts: np.ndarray, vps: np
                         break
                     if cuts[k, e]:
                         nxt = float(vps[k, e]) * p / 20.0 if dones[k, e] else 0.0
+                        break
+                    if cut_boot is not None and np.isfinite(cut_boot[q, k, e]):
+                        nxt = float(cut_boot[q, k, e])
                         break
             out[t, e] = 0.1 * vpn + 0.9 * nxt
     return out

@@ -1850,7 +1850,8 @@ NB_MODULE(ts_engine, m) {
                                nb::ndarray<const uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> moment_boot,
                                nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> adv,
                                nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> ret,
-                               nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> nadv) {
+                               nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> nadv,
+                               std::optional<nb::ndarray<const float, nb::ndim<3>, nb::c_contig, nb::device::cpu>> cut_boot) {
               const int64_t T = static_cast<int64_t>(players.shape(0)), N = static_cast<int64_t>(players.shape(1));
               const bool node = u.shape(0) == static_cast<size_t>(T);
               const int8_t* P = players.data(); const uint8_t* D = dones.data(); const float* Rw = rewards.data();
@@ -1871,6 +1872,14 @@ NB_MODULE(ts_engine, m) {
                   throw std::invalid_argument("gae_per_player: moment_boot must be (2, N) or (0, 0)");
               const float* SR = per_side ? side_rewards.data() : nullptr;
               const uint8_t* MB = boot ? moment_boot.data() : nullptr;
+              // P64 3c (--explore-cut, owner 2026-12-08): cut_boot (2, T, N), each side's bootstrap in its own frame at a
+              // cut row -- the step whose move ends a turn -- and NaN elsewhere. At a cut row, as at
+              // a done, both sides' carried state is dropped before the row (its own reward kept), but each side's chain
+              // then continues from its cut_boot value instead of from nothing. None (the default): no cut.
+              if (cut_boot && (cut_boot->shape(0) != 2 || cut_boot->shape(1) != static_cast<size_t>(T)
+                               || cut_boot->shape(2) != static_cast<size_t>(N)))
+                  throw std::invalid_argument("gae_per_player: cut_boot must be (2, T, N) or None");
+              const float* CB = cut_boot ? cut_boot->data() : nullptr;
               nb::gil_scoped_release release;
               gomp_parallel_for(N, [&](int64_t e) {
                   // Each env's own backward pass; per player q (0: US +1, 1: USSR -1) the advantage (plain and node
@@ -1883,6 +1892,12 @@ NB_MODULE(ts_engine, m) {
                   for (int64_t t = T - 1; t >= 0; --t) {
                       const int64_t i = t * N + e;
                       if (D[i]) { for (int q = 0; q < 2; ++q) { cA[q] = cAn[q] = cV[q] = cR[q] = gap[q] = 0.0f; has[q] = false; skip[q] = false; } }
+                      else if (CB != nullptr && std::isfinite(CB[i])) {
+                          for (int q = 0; q < 2; ++q) {
+                              cA[q] = cAn[q] = cR[q] = gap[q] = 0.0f;
+                              cV[q] = CB[static_cast<int64_t>(q) * T * N + i]; has[q] = true; skip[q] = false;
+                          }
+                      }
                       const float r_t = Rw[i] * static_cast<float>(P[i]);
                       const float v_t = V[i];
                       for (int q = 0; q < 2; ++q) {
@@ -1916,7 +1931,7 @@ NB_MODULE(ts_engine, m) {
           }, nb::arg("players"), nb::arg("dones"), nb::arg("rewards"), nb::arg("values"), nb::arg("last_v_us"),
           nb::arg("last_v_ussr"), nb::arg("gamma"), nb::arg("lam"), nb::arg("u"), nb::arg("post"), nb::arg("lam_opp"),
           nb::arg("extra"), nb::arg("ntgt"), nb::arg("side_rewards"), nb::arg("moment_boot"), nb::arg("adv"),
-          nb::arg("ret"), nb::arg("nadv"),
+          nb::arg("ret"), nb::arg("nadv"), nb::arg("cut_boot") = nb::none(),
           "Per-player GAE (RolloutBuffer._gae_per_player_both), each env's backward pass in parallel. players int8 "
           "(T, N), dones uint8, rewards / values float32, last_v_us / last_v_ussr (N,): each side's bootstrap past the "
           "buffer in its own frame; u / post / extra / ntgt (T, N) or (0, 0) for no node, lam_opp (N,). side_rewards "
@@ -1924,8 +1939,10 @@ NB_MODULE(ts_engine, m) {
           "side's open transition, in place of the zero-sum rewards x mover; (0, 0, 0) for none. moment_boot (2, N) "
           "uint8: 1 where the side's bootstrap is a captured moment of its own last decision, whose value holds that "
           "decision's step reward and every later one (not added again, until the side's own last decision or a cut); "
-          "(0, 0) for none. Writes adv, ret (plain chain) and nadv (node chain) for every mover row; other rows are "
-          "left as given.");
+          "(0, 0) for none. cut_boot (2, T, N) float32 (P64 3c): at a row where it is finite, both sides' chains are cut "
+          "as at a done (the row's own reward kept) and each continues from its own cut_boot value (US then USSR, each "
+          "in its own frame) instead of from nothing; NaN elsewhere; None (default) for no cut. Writes adv, ret "
+          "(plain chain) and nadv (node chain) for every mover row; other rows are left as given.");
 
     m.def("vp_returns_per_player", [](nb::ndarray<const int8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> players,
                                       nb::ndarray<const uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> cuts,
@@ -1933,11 +1950,18 @@ NB_MODULE(ts_engine, m) {
                                       nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> vps,
                                       nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu> last_vp_us,
                                       nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu> last_vp_ussr,
-                                      nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> ret) {
+                                      nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> ret,
+                                      std::optional<nb::ndarray<const float, nb::ndim<3>, nb::c_contig, nb::device::cpu>> cut_boot) {
               const int64_t T = static_cast<int64_t>(players.shape(0)), N = static_cast<int64_t>(players.shape(1));
               const int8_t* P = players.data(); const uint8_t* C = cuts.data(); const uint8_t* D = dones.data();
               const float* VP = vps.data(); const float* LU = last_vp_us.data(); const float* LR = last_vp_ussr.data();
               float* RT = ret.data();
+              // P64 3c (--explore-cut): cut_boot (2, T, N), each side's own VP estimate at a cut row, NaN elsewhere;
+              // None (default) for none. Past a cut row every side's chain continues from it.
+              if (cut_boot && (cut_boot->shape(0) != 2 || cut_boot->shape(1) != static_cast<size_t>(T)
+                               || cut_boot->shape(2) != static_cast<size_t>(N)))
+                  throw std::invalid_argument("vp_returns_per_player: cut_boot must be (2, T, N) or None");
+              const float* CB = cut_boot ? cut_boot->data() : nullptr;
               nb::gil_scoped_release release;
               gomp_parallel_for(N, [&](int64_t e) {
                   // Per side q (0: US +1, 1: USSR -1) the VP return at q's next own decision, in q's frame. Past the
@@ -1949,6 +1973,8 @@ NB_MODULE(ts_engine, m) {
                       if (C[i]) {
                           if (D[i]) { nxt[0] = VP[i] * 1.0f / 20.0f; nxt[1] = VP[i] * -1.0f / 20.0f; }
                           else { nxt[0] = nxt[1] = 0.0f; }
+                      } else if (CB != nullptr && std::isfinite(CB[i])) {
+                          nxt[0] = CB[i]; nxt[1] = CB[T * N + i];
                       }
                       const int8_t p = P[i];
                       if (p != 1 && p != -1) continue;
@@ -1960,12 +1986,14 @@ NB_MODULE(ts_engine, m) {
                   }
               });
           }, nb::arg("players"), nb::arg("cuts"), nb::arg("dones"), nb::arg("vps"), nb::arg("last_vp_us"),
-          nb::arg("last_vp_ussr"), nb::arg("ret"),
+          nb::arg("last_vp_ussr"), nb::arg("ret"), nb::arg("cut_boot") = nb::none(),
           "The auxiliary VP head's return per player under --per-player-gae (RolloutBuffer._vp_returns_per_player), "
           "each env's backward pass in parallel: returns_vp[t] = vps[t] p / 20 at a done, else 0.1 vps[t] p / 20 + "
           "0.9 x the return at the mover's next OWN decision (the game's final VP at a done after it, 0 past a turn "
           "cut, the side's own VP estimate past the buffer). players int8 (T, N), cuts / dones uint8, vps float32 "
-          "(US frame, after the step), last_vp_us / last_vp_ussr (N,) each in its own frame. Writes ret for every "
+          "(US frame, after the step), last_vp_us / last_vp_ussr (N,) each in its own frame. cut_boot (2, T, N) float32 "
+          "(P64 3c): at a row (not in cuts) where it is finite, each side's next return is its own cut_boot value (US "
+          "then USSR, each in its own frame); NaN elsewhere; None (default) for no cut. Writes ret for every "
           "mover row; other rows are left as given.");
 
     m.def("roll_outcomes", [](const ts::GameState& g, ts::Player side, uint32_t features, bool compound, bool forced) {

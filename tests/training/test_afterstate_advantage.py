@@ -255,10 +255,12 @@ def test_the_merged_gather_is_the_two_gathers() -> None:
 
 
 def _gae_numpy(players, dones, rewards, values, last_v, gamma, lam, node, last_ussr=None, side_rewards=None,
-               boot=None):
+               boot=None, cut_boot=None):
     """The numpy per-player loop ts.gae_per_player replaced (RolloutBuffer._gae_per_player_both before it moved to C++).
     P57: `side_rewards` (2, T, N) each side's own reward in place of rewards x mover x side; `boot` (2, N) the sides
-    whose bootstrap is a moment of their own last decision (no reward of that decision's step or later is added)."""
+    whose bootstrap is a moment of their own last decision (no reward of that decision's step or later is added).
+    P64 3c: `cut_boot` (2, T, N), finite at a cut row (not a done): both sides' carried state dropped before the row as
+    at a done, each side's value then its own cut_boot."""
     T, N = players.shape
     adv = np.zeros((T, N), np.float32); ret = np.zeros((T, N), np.float32); nadv = np.zeros((T, N), np.float32)
     lv = {1: last_v, -1: (-last_v if last_ussr is None else last_ussr)}
@@ -274,6 +276,14 @@ def _gae_numpy(players, dones, rewards, values, last_v, gamma, lam, node, last_u
                     st[q][k] = np.where(dones[t], np.float32(0), st[q][k])
                 st[q]["has"] = st[q]["has"] & ~dones[t]
                 st[q]["skip"] = st[q]["skip"] & ~dones[t]
+        if cut_boot is not None:
+            cut = np.isfinite(cut_boot[0, t]) & ~dones[t]
+            for q in (1, -1):
+                for k in ("A", "An", "R", "gap"):
+                    st[q][k] = np.where(cut, np.float32(0), st[q][k])
+                st[q]["V"] = np.where(cut, cut_boot[0 if q == 1 else 1, t], st[q]["V"]).astype(np.float32)
+                st[q]["has"] = st[q]["has"] | cut
+                st[q]["skip"] = st[q]["skip"] & ~cut
         r_t = rewards[t] * players[t].astype(np.float32)
         v_t = values[t]
         for q in (1, -1):

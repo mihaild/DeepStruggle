@@ -499,7 +499,8 @@ def _next_index(flags: np.ndarray, strict: bool) -> np.ndarray:
 
 def next_decision_targets(t: np.ndarray, e: np.ndarray, side: np.ndarray, players: np.ndarray, dones: np.ndarray,
                           rewards: np.ndarray, rets: np.ndarray, learner: np.ndarray,
-                          side_rewards: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
+                          side_rewards: Optional[np.ndarray] = None, cut_boot: Optional[np.ndarray] = None,
+                          strict_cut: bool = False) -> Tuple[np.ndarray, np.ndarray]:
     """`next_decision_target` for many rows at once: per row (buffer step t, env e, side +1 / -1) the target and
     whether it has one. Shared by the afterstate rows and the pre-deal critic's (nash_pg._build_predeal_targets).
 
@@ -508,7 +509,12 @@ def next_decision_targets(t: np.ndarray, e: np.ndarray, side: np.ndarray, player
     after every moment of it -- up to its next decision (exclusive) or through the game's end, plus that decision's
     return: the per-player chain's own return measured from the moment (RolloutBuffer._gae_per_player_both). Without
     it the target is the next decision's return or the terminal reward (clipped), as before: a terminal-only reward
-    has nothing between."""
+    has nothing between.
+
+    ``cut_boot`` (2, T, N; P64 3c, --explore-cut): finite at the rows whose move ends a turn, each side's own value at
+    that turn's pre-deal park. Where such a cut row c comes before the side's next decision and before the game ends
+    (c >= t, or c > t with ``strict_cut``: the pre-deal rows, filed at the cut row itself and lying past it), the
+    target is the side's ``cut_boot[q, c]`` instead -- its chain is cut there. Refused with ``side_rewards``."""
     horizon = players.shape[0]
     done_at = _next_index(np.asarray(dones) > 0.5, strict=False)[t, e]
     dec_at = np.where(side == 1, _next_index(np.asarray(players) == 1, strict=True)[t, e],
@@ -517,6 +523,16 @@ def next_decision_targets(t: np.ndarray, e: np.ndarray, side: np.ndarray, player
     decides = ~ends & (dec_at < horizon)
     dn, dd = np.minimum(done_at, horizon - 1), np.minimum(dec_at, horizon - 1)
     keep = ends | (decides & np.asarray(learner, dtype=bool)[dd, e])
+    cut_hit: Optional[np.ndarray] = None
+    cut_val: Optional[np.ndarray] = None
+    if cut_boot is not None:
+        if side_rewards is not None:
+            raise ValueError("--explore-cut is defined for a terminal-only zero-sum reward, not per-side rewards")
+        cb = np.asarray(cut_boot, dtype=np.float32)
+        cut_at = _next_index(np.isfinite(cb[0]), strict=bool(strict_cut))[t, e]
+        cut_hit = (cut_at < dec_at) & (cut_at < done_at) & (cut_at < horizon)
+        cut_val = cb[np.where(side == 1, 0, 1), np.minimum(cut_at, horizon - 1), e]
+        keep = np.where(cut_hit, True, keep)
     if side_rewards is not None:
         sr = np.asarray(side_rewards, dtype=np.float64)
         if sr.shape != (2,) + tuple(players.shape):
@@ -527,7 +543,10 @@ def next_decision_targets(t: np.ndarray, e: np.ndarray, side: np.ndarray, player
         paid = cum[q, stop, e] - cum[q, t, e]
         return (paid + np.where(decides, np.asarray(rets)[dd, e], 0.0)).astype(np.float32), keep
     result = np.clip(np.asarray(rewards)[dn, e] * np.asarray(players)[dn, e] * side, -1.0, 1.0)
-    return np.where(ends, result, np.asarray(rets)[dd, e]).astype(np.float32), keep
+    out = np.where(ends, result, np.asarray(rets)[dd, e]).astype(np.float32)
+    if cut_hit is not None and cut_val is not None:
+        out = np.where(cut_hit, cut_val, out).astype(np.float32)
+    return out, keep
 
 
 def remap_terminal_faces(rows: AfterstateRows, values_of: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
@@ -866,19 +885,20 @@ def learner_seat_rows(t: np.ndarray, e: np.ndarray, side: np.ndarray, learner_se
 
 def build_targets(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np.ndarray, rewards: np.ndarray,
                   rets: np.ndarray, learner: np.ndarray, device: Any, learner_seat: Optional[np.ndarray] = None,
-                  side_rewards: Optional[np.ndarray] = None
+                  side_rewards: Optional[np.ndarray] = None, cut_boot: Optional[np.ndarray] = None
                   ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor]]:
     """(observations, targets, kinds) of the rows that have a target, or Nones. With `learner_seat` (per buffer row,
     the learner's seat: --update-learner-rows-only), a row of a seat the learner does not play is dropped too.
-    `side_rewards`: a per-side reward's (2, T, N) record (`next_decision_targets`)."""
+    `side_rewards`: a per-side reward's (2, T, N) record; `cut_boot`: --explore-cut's (`next_decision_targets`)."""
     obs, tgt, kinds, _prior = build_targets_with_prior(rows, players, dones, rewards, rets, learner, device,
-                                                       learner_seat, side_rewards)
+                                                       learner_seat, side_rewards, cut_boot)
     return obs, tgt, kinds
 
 
 def build_targets_with_prior(rows: Sequence[AfterstateRows], players: np.ndarray, dones: np.ndarray,
                              rewards: np.ndarray, rets: np.ndarray, learner: np.ndarray, device: Any,
-                             learner_seat: Optional[np.ndarray] = None, side_rewards: Optional[np.ndarray] = None
+                             learner_seat: Optional[np.ndarray] = None, side_rewards: Optional[np.ndarray] = None,
+                             cut_boot: Optional[np.ndarray] = None
                              ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor],
                                         Optional[Tuple[torch.Tensor, torch.Tensor]]]:
     """`build_targets`, and the kept rows' critic prior (signed beta, base; None when the rows carry none): the value
@@ -890,7 +910,8 @@ def build_targets_with_prior(rows: Sequence[AfterstateRows], players: np.ndarray
     e = np.concatenate([r.envs for r in rows]).astype(np.int64)
     side = np.concatenate([r.sides for r in rows]).astype(np.int64)
     kinds = np.concatenate([r.kinds for r in rows]).astype(np.int64)
-    target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner, side_rewards)
+    # A moment lies in step t, before that step's park: a cut at row t itself applies (P64 3c).
+    target, keep = next_decision_targets(t, e, side, players, dones, rewards, rets, learner, side_rewards, cut_boot)
     # P56, the exact walk (owner, 2026-11-22): the critic is never trained at a state waiting on a die -- the
     # observation does not show which roll is pending --, so its before-roll rows (exactly the rows that wait on one)
     # stay nodes of the advantage and out of the value loss.
