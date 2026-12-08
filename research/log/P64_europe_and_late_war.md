@@ -178,6 +178,12 @@ Entropy at temperature 1 / as sampled at 21,590-21,600M: (1, 1) 1.058; (1, 0.3) 
 K1 50.6% then 49.9%: no movement outside the matches' error (± 0.8), and B6's soup is 2.8 points under the
 base's reading. The arm runs on to 22,400M.
 
+The cross matches again at 21,600M (the base's own K6 75.7%): R221 greedy against the base sampling 73.5% (as US
+71.8, as USSR 75.1; the base's sampling side lost by its own DEFCON 1 in 6.4% / 12.6% of its games); the base
+greedy against R221 sampling 85.8% (83.9 / 87.8; R221's sampling side 17.1% / 24.0%). Steady since 20,800M: the
+arm's sampled play about 10 points weaker than the base's, through DEFCON suicide at 2 to 2.5 times the base's
+rate, its greedy play no better against a sampling opponent.
+
 ## The sampled headline (built, the match queued)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
