@@ -81,6 +81,52 @@ that explores against a sharper one (1, low) and both sharp (low, low), in one r
   ([`../log/E5_06_rollout_temperature.md`](../log/E5_06_rollout_temperature.md)); it says nothing about this
   form either way.
 
+**3c. Exploring windows** (owner, 2026-12-08, after the pair arms; the launch waits for the headline match and
+the owner's word on the critic's form). What the pair arms showed
+([`../log/P64_europe_and_late_war.md`](../log/P64_europe_and_late_war.md)): with the zero-avoiding term kept to
+temperature-1 rows the arm is level with the base greedy and 14 points under it sampled -- rows sampled sharply
+keep the top move right and stop teaching the rest of the distribution, and the temperature-1 seats it explores
+with lose a fifth of their games to their own DEFCON 1. So: **sharp play by default, exploration in windows, and
+the policy taught only from the rows where it explored.**
+
+* **Play.** Every action-round move is sampled at 0.3, except that at each turn's start the game draws that
+  turn's explorer -- the US, the USSR or nobody, a third each, independently of everything before -- and the
+  explorer's action-round moves of that turn are sampled at 1. Headline card choices at 1 for both seats in
+  every turn (to be revisited on the headline match: if the searched player does not need a sampled headline,
+  the headline follows the turn's draw like any other move).
+* **The policy terms only on rows sampled at 1** (the surrogate, the KL to the reference, the KL stop, the
+  zero-avoiding term; means over each side's own such rows). About a third of a side's action-round rows and all
+  its headlines; three times fewer policy rows than the base's recipe, which the noise-scale reading says is
+  affordable -- per-update KL and the clip fraction are watched for it.
+* **The critic on every row, and no value depends on a future or a past draw** (the owner's question: a value
+  that knows the play can switch later, or has switched and come back, is another value). Every return is cut at
+  the turn boundary and continues from the pre-deal row's value *read at the inputs of a turn nobody explores*,
+  whatever the next turn's draw is. The value heads' two inputs say who explores this turn. Then a value at
+  "nobody" is the value of all-sharp play, learned turn by turn from the turns nobody explores; a value at "I
+  explore" is one exploring turn and sharp play after it; and the advantage on an exploring row is a one-turn
+  deviation from sharp play. Terminal results and final scoring are untouched. What it costs: credit across turns
+  passes through the critic alone -- with a lambda of 0.96 most of a row's target already lies inside its turn,
+  and the two changes of that reach that were tried (the 512-step window, lambda 0.98) read level.
+* **The fallback if the cut is not wanted:** no cut, and a third input for games played with no explorer at all
+  (a quarter of the games); a value at "nobody" in an exploring game then still carries the later turns' draws.
+* **The build** (the running session's scoping, about a day; no engine and no observation change): the explorer
+  per game redrawn at the pre-deal park; each row's temperature and inputs from it (the pairs' plumbing is already
+  per row); headline card choices found from the observation and the mask, tested against the rollout root's own
+  definition; the policy terms' row mask and per-side denominators; a bootstrap value at cut rows in the
+  per-player return arithmetic (`ts.gae_per_player`, C++ under `bindings/` -- arithmetic only, with its reference
+  loop extended), the pre-deal rows read at the "nobody" inputs at each park, and the same cut for the afterstate
+  and pre-deal targets and the VP returns. Tests: the cut against the
+  reference loop on hand-built rollouts, the boundary row being the pre-deal step, a terminal turn end not
+  bootstrapped, the policy terms' gradient exactly zero on every sharp row; and a two-minute GPU run before the
+  launch, as for R221.
+* **The arm:** the base's 20,000M state, 2,400M, alone; the control the base's own 20,800M, 21,600M and 22,400M
+  (R221's and R220's numbers beside it). Read at each of those on K7 (greedy head to head, J1's best, B6's soup),
+  K1, K6, **and now also both sides sampling at 1 against the base and the two cross matches** (the reads that
+  showed what the pair arms did to the sampled play), with the sampling side's own-DEFCON losses. Metrics by the
+  turn's draw: win rate, entropy at 1 and as sampled, per-update KL, value loss, endings.
+* **Stop and bars:** under 48% greedy against the base at 21,600M stops it. It is worth continuing past 22,400M
+  if the greedy head to head is 52% or over, or K1 is 52% or over, with the sampled head to head not under 45%.
+
 **4. The Europe specialists as regular opponents.** P49c's absorption on the base: a share of games against the
 two exploiters of change 2, frozen and greedy, with the per-opponent critic prior. New against P49c: both seats,
 and K5 read.
@@ -119,8 +165,10 @@ wait for its reads.
    is the same with `--zero-avoid-temp1-only`, same length, reads and stop rule (under 48% at 21,600M).
 3b. **The sampled headline** (owner, 2026-12-08): Ames against Ames with its headline drawn from the policy,
    1,000 deals a side on the GPU after R221.
-3c. **Exploring windows** (sharp play by default, one seat exploring a turn at temperature 1, the policy learning
-   from the temperature-1 rows only) -- held until R221's reads; needs the owner's word.
+   **R221 was stopped at 22,080M (owner, 2026-12-08):** level with the base greedy at 20,800M and 21,600M, 14
+   points under it with both sampling.
+3c. **Exploring windows** (change 3c above) -- the owner's go given 2026-12-08, after the headline match; the
+   critic's form (returns cut at the turn boundary) and the launch on the owner's word.
 4. Change 2, then change 4, on the owner's word after the arm's reads.
 5. What passes, together; then the site.
 
