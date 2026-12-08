@@ -1,13 +1,13 @@
 # Do people use what they remember against the model? (2026-12-08)
 
-**Conclusion.** Across games, no: people do not score better against a model player the more games they have
-played against it (second half minus first half: -2.7 points, 95% -8.4 to +4.2, 25 pairs, 550 games). Within a
-game, one thing does show. After a break is left unrepaired, people press on it more when the owner's card in
-between was one of the opponent's or a scoring card -- a play it had to make -- than when it was a card of its own
-(30.1% against 22.0% take control with the next card); the model presses the same either way (25.3% against
-26.1%). What the owner holds unseen does not tell the two cases apart: the hands of those who repaired and those
-who did not carry the same number of harmful opponent cards. So the evidence people use is the play they just
-watched, which the deployed model is not shown.
+**Conclusion.** Nothing in the site games shows people using memory against the model. Across games they do not
+score better against a model player the more they have played it (second half minus first half: -2.7 points, 95%
+-8.4 to +4.2, 25 pairs, 550 games). Within a game, with the quality of a hidden hand taken in context from the
+critic (its value with the actual hand against hands redrawn from the unseen cards), neither side plays more
+aggressively when the other's hand is weak (correlation of pressure with the opponent's hand quality -0.013 ±
+0.007 for people and the same for the model), and that quality is not readable from the simple facts of what the
+opponent has played in the turn (correlations under 0.03). The tests are coarse: they do not rule out the
+specific readings a strong player makes.
 
 The question (owner): the model has no history input, so it cannot see when it is being read or use what an
 opponent's play has shown -- for one, that not answering a threat suggests a hand that cannot, which should be
@@ -76,10 +76,31 @@ After no repair, the breaker's next card takes control of the battleground:
   them can repair.
 * **What does differ is seen on the table:** a seventh of the unrepaired breaks were followed by a scoring card,
   none of the repaired ones.
-* **People read that and the model does not.** People take the battleground with their next card 8 points more
-  often when the owner's card in between was a forced kind (30.1% against 22.0%, about 3.5 standard errors); the
-  model's rate is the same in both cases. This is the owner's point in the form the data supports: the signal is
-  the previous play, one step of history.
+* People take the battleground with their next card 8 points more often when the owner's card in between was a
+  forced kind (30.1% against 22.0%); the model's rate is the same in both cases. **The reading first put on this
+  -- that people use the previous play as evidence -- is withdrawn** (owner, 2026-12-08): an unrepaired
+  battleground is to be taken whatever was played instead, so the difference is not an inference about the hand,
+  and what it reflects is not established.
+
+### The owner's hypothesis, tested as stated
+
+*Seeing the opponent play poor cards where better ones would have been very useful says its hand is poor, and
+calls for aggressive play; what is a good or a bad card depends on the position.* So the hand is valued in
+context, by R185's critic: its win probability from the hand's owner's view with the actual hand, minus the mean
+over 12 hands redrawn from the cards the other side cannot see (standard deviation 6.3 points; it correlates
++0.40 with the hand's mean Ops, as it should). 43,025 action-round card plays.
+
+| | a person to play, the model's hand unseen (21,150) | the model to play, a person's hand unseen (21,875) |
+|:---|---:|---:|
+| the hand's quality against what its owner has played this turn: mean Ops / share of low cards / share of the other side's cards | +0.018 / +0.013 / +0.004 | -0.002 / +0.003 / +0.027 |
+| pressure on the other side (points placed where it stands, plus its influence removed): its hand weak / middle / strong | 1.494 / 1.406 / 1.472 | 1.516 / 1.465 / 1.418 |
+| correlation of that pressure with the hand's quality, turn, VP and the position's value taken out | -0.013 ± 0.007 | -0.013 ± 0.007 |
+| breaks or takes one of its battlegrounds: weak / middle / strong | 15.7 / 15.2 / 15.5% | 25.8 / 27.0 / 25.1% |
+
+* **The hand is not readable from these simple facts of the turn's plays** (correlations under 0.03).
+* **Neither people nor the model press harder against a weak hand**, and the two are the same.
+* What this cannot see: the cases the hypothesis is about are specific -- a poor card played where a good one was
+  plainly called for -- and neither the features nor the critic's valuation single them out.
 
 ## What is already known beside it
 
