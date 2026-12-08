@@ -126,6 +126,11 @@ the policy taught only from the rows where it explored.**
   Eagle/Bear Has Landed discard at a turn's end is decided after the park and takes the next turn's draw; win
   rates and endings by draw are filed under the turn the game ended in; a headline row's value inputs are the
   turn's draw whichever way it is sampled. Policy rows are about 34% of the rows.
+* **The cut built (2026-12-08, merged):** `--explore-cut` -- every non-terminal turn boundary cuts each side's
+  chain, which continues from that side's pre-deal value read at the "nobody" inputs, for the win return, the
+  afterstate chain and the VP return; a game ending at a turn's end is a result, never bootstrapped. About 1.5%
+  of rows are boundaries and 3% of decision rows take a cut value. The arm's command: the base's flags plus
+  `--explore-windows --explore-headline draw --policy-temp1-only --explore-cut`.
 * **The arm:** the base's 20,000M state, 2,400M, alone; the control the base's own 20,800M, 21,600M and 22,400M
   (R221's and R220's numbers beside it). Read at each of those on K7 (greedy head to head, J1's best, B6's soup),
   K1, K6, **and now also both sides sampling at 1 against the base and the two cross matches** (the reads that
