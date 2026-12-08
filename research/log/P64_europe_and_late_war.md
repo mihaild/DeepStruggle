@@ -131,6 +131,7 @@ to 18%). Entropy indistinguishable from R220's at that point.
 | head to head against the base, 2,000 deals a side | **49.5%** (as US 48.6, as USSR 50.4; against the base's own seat balance -0.8 / -0.2) | 44.7% | |
 | J1's best / B6's soup | 68.6% / 61.3% | 64.4% / 59.3% | 70.4% / 61.8% |
 | K1, 2,000 turn-8 positions | 50.6% ± 0.5 | 47.9% | |
+| K6, greedy against its own play sampled at 1 | 83.0% (as US 82.0, as USSR 84.1) | 87.4% | 75.1% |
 | entropy at temperature 1 on (1, 1) rows, 20,790-20,800M | 1.055 | 1.061 | |
 | the same on (0.3, 0.3) rows / as sampled | 1.073 / 0.310 | 1.371 / 0.395 | |
 | on (1, 0.3) and (0.3, 1) rows | 1.056 and 1.100 | 1.200 and 1.280 | |
@@ -139,8 +140,10 @@ to 18%). Entropy indistinguishable from R220's at that point.
   0.04 over 800M against R220's 0.32. The (1, 1) rows drift as in R220 (about +0.06), as the gradient check
   said they would.
 * **Level is not yet a gain.** The arm matches the base; whether sharp games buy anything shows at 21,600M and
-  22,400M. K6 for this arm is being replayed (the first print carried R220's number by a tag error in the
-  follower).
+  22,400M.
+* **Its temperature-1 play is still relatively weaker than the base's** (K6 83.0% against 75.1%): greedy play
+  is level, so the sampled play has lost about 8 points against it, part of it the (1, 1) rows' entropy rising
+  from 0.99 to 1.06. The temperature-1 policy is what the arm explores with.
 
 Reads: 21,600M and 22,400M to come; the stop rule is under 48% at 21,600M.
 
