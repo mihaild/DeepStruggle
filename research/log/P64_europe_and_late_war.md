@@ -145,6 +145,24 @@ to 18%). Entropy indistinguishable from R220's at that point.
   is level, so the sampled play has lost about 8 points against it, part of it the (1, 1) rows' entropy rising
   from 0.99 to 1.06. The temperature-1 policy is what the arm explores with.
 
+**Is greedy play learning to trap sampled play, or is the sampled play weaker?** (owner's question; two cross
+matches at 20,800M, raw policy, 1,000 deals a side, against the base's own K6 of 75.1%.)
+
+| | score | the sampling side's games lost by its own DEFCON 1, as US / as USSR |
+|:---|---:|---:|
+| R221 greedy against the base sampling at 1 | 75.1% (as US 74.8, as USSR 75.5) | 7.4% / 8.3% |
+| the base greedy against R221 sampling at 1 | 84.2% (81.3 / 87.0) | 16.4% / 23.6% |
+
+In the K6 matches the sampling side lost by its own DEFCON 1 in 8.7% of games for the base, 20.3% for R221 and
+16.1% for R220.
+
+* **No trap-setting:** R221's greedy play scores against a sampling opponent exactly what the base's does.
+* **Its sampled play is 9 points weaker, and most of that is DEFCON suicide** -- 2.5 times the base's rate. A
+  row sampled at 0.3 almost never draws a tail move, so nothing there teaches the temperature-1 distribution to
+  keep such moves rare; only the (1, 1) and mixed games' sampling seats still do, in 55% of the rows.
+* Not measured: whether a sampling seat suicides more against a sharp opponent (the trainer logs endings by
+  pair, not by seat within it).
+
 Reads: 21,600M and 22,400M to come; the stop rule is under 48% at 21,600M.
 
 ## The sampled headline (built, the match queued)
