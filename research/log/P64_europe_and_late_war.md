@@ -42,5 +42,18 @@ network's own playouts.
 * Regret falls from round 5 to round 7 with the number of legal lines (about 17.5 against 9.8).
 * The base and R185 are level on both instruments, as in the full matches: a null for each.
 
+## The temperature-pair arm, `E9-A48-R219-S45@20000M+R220` (launched 2026-12-08 09:21 UTC)
+
+The base's flags from its 20,000M state plus `--temperature-pairs "1.0,1.0:0.4 1.0,0.3:0.15 0.3,1.0:0.15
+0.3,0.3:0.3"`, alone, to 22,400M; `launch_flags --diff` against the base prints that flag and the step count
+only. The control is the base's own 20,800M, 21,600M and 22,400M.
+
+**The build on the GPU** (about 20M steps from the base's 20,000M state, eager | compiled): no error and no NaN;
+the four pairs' metric groups present; per-update KL 0.00052 / 0.00054 | 0.00050 / 0.00052 (US / USSR); clip
+fraction 1.74% | 1.69%; value loss 0.0856 | 0.0859; explained variance 0.881 | 0.882; entropy at temperature 1
+1.020 | 1.024 and at the rows' own temperatures 0.673 | 0.678; 14.4 | 16.6 GB. As on the CPU.
+
+Reads: to come at 20,800M, 21,600M and 22,400M.
+
 **What it does not show.** Turn 10 only: the census's late leak covers turns 8 to 10, and K1 is the instrument
 for the whole of it. Regret is measured against the network's own continuation.

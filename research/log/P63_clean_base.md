@@ -104,5 +104,10 @@ run against itself US 51.6 / USSR 48.4) the two lines are level: by the plan's b
 as good and cleaner. The head-to-head series: 59.2 / 56.2 / 52.2 / 47.8 / 51.8 / 56.5 / 57.9 / 52.8 / 51.7 / 51.9
 / 50.9.
 
+**Past the base point.** The run continued to 22,400M as P64's control and was stopped there (2026-12-08 09:10
+UTC, owner). Its 22,320-22,400M SWA against R185's fixed 19,920-20,000M: 50.9% ± 0.8 (US 50.0 / USSR 50.5; its own
+seat balance US 48.5 / USSR 51.5), B6's soup 61.1%, J1's best 69.5%. Kept: the resume states at 20,000M, 20,800M,
+21,600M and 22,400M and the grid SWAs.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the line keeps its slope past 20,000M, which is the next doubling.
