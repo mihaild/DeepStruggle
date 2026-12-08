@@ -81,8 +81,8 @@ that explores against a sharper one (1, low) and both sharp (low, low), in one r
   ([`../log/E5_06_rollout_temperature.md`](../log/E5_06_rollout_temperature.md)); it says nothing about this
   form either way.
 
-**3c. Exploring windows** (owner, 2026-12-08, after the pair arms; the launch waits for the headline match and
-the owner's word on the critic's form). What the pair arms showed
+**3c. Exploring windows** (owner, 2026-12-08, after the pair arms; **the critic's form decided by the owner the
+same day: the cut**; the launch on his word). What the pair arms showed
 ([`../log/P64_europe_and_late_war.md`](../log/P64_europe_and_late_war.md)): with the zero-avoiding term kept to
 temperature-1 rows the arm is level with the base greedy and 14 points under it sampled -- rows sampled sharply
 keep the top move right and stop teaching the rest of the distribution, and the temperature-1 seats it explores
@@ -107,8 +107,9 @@ the policy taught only from the rows where it explored.**
   deviation from sharp play. Terminal results and final scoring are untouched. What it costs: credit across turns
   passes through the critic alone -- with a lambda of 0.96 most of a row's target already lies inside its turn,
   and the two changes of that reach that were tried (the 512-step window, lambda 0.98) read level.
-* **The fallback if the cut is not wanted:** no cut, and a third input for games played with no explorer at all
-  (a quarter of the games); a value at "nobody" in an exploring game then still carries the later turns' draws.
+* Not taken (the alternative to the cut): no cut, and a third input for games played with no explorer at all
+  (a quarter of the games); a value at "nobody" in an exploring game would then still carry the later turns'
+  draws.
 * **The build** (the running session's scoping, about a day; no engine and no observation change): the explorer
   per game redrawn at the pre-deal park; each row's temperature and inputs from it (the pairs' plumbing is already
   per row); headline card choices found from the observation and the mask, tested against the rollout root's own
@@ -173,8 +174,20 @@ wait for its reads.
    1,000 deals a side on the GPU after R221.
    **R221 was stopped at 22,080M (owner, 2026-12-08):** level with the base greedy at 20,800M and 21,600M, 14
    points under it with both sampling.
-3c. **Exploring windows** (change 3c above) -- the owner's go given 2026-12-08, after the headline match; the
-   critic's form (returns cut at the turn boundary) and the launch on the owner's word.
+3c. **Exploring windows** (change 3c above) -- the owner's go given 2026-12-08; the headline follows the draw
+   (the match: a sampled headline costs 3.4 points); the cut chosen by the owner and being built; the launch on
+   his word.
+3d. **An all-sharp check first?** (owner's question, 2026-12-08; held for his word.) Every game at (0.3, 0.3)
+   from the base's 20,000M state, read at 20,800M and 21,600M -- no build, about four hours. What the
+   zero-avoiding term does there is the open point, since it is what sets the spread the policy settles at:
+   on the temperature-1 distribution at every row it flattens (R220, measured); absent
+   (`--zero-avoid-coef 0`), the played distribution is free to sharpen and rare moves stop being tried; on the
+   played distribution at the base's strength (a small new option), every policy term is a function of logits /
+   T, the arm is the base's recipe started from a sharpened policy at about 1 / T times the step, and the played
+   spread relaxes back to the base's -- the temperature is a transient; on the played distribution at a smaller
+   coefficient, sharp play that lasts, which is the same experiment as a weaker floor in the base's recipe with
+   no temperature at all. Proposed for the check: absent, the limiting case, with the played entropy as its main
+   reading.
 4. Change 2, then change 4, on the owner's word after the arm's reads.
 5. What passes, together; then the site.
 
