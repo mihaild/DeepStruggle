@@ -27,6 +27,7 @@ if _root not in sys.path:
     sys.path.insert(0, _root)
 
 import ts_engine  # noqa: F401 -- the build require_fresh() checks before a game is played
+from ai.search.rollout_root import RolloutRootAgent
 from tools.lib.corpus_driver import load_policy
 from tools.lib.engine_fingerprint import require_fresh
 from tools.lib.player_agent import PlayerAgent, load_agent, resolve_device
@@ -383,7 +384,22 @@ def run_massive_tournament(
     return report_tournament(
         model_names, results, games_per_side, temperature, time.time() - t_start,
         anchor_model=anchor_model, anchor_elo=anchor_elo,
-        output_report=output_report, output_json=output_json)
+        output_report=output_report, output_json=output_json, extra=_headline_samples(agents))
+
+
+def _headline_samples(agents: Sequence[Any]) -> Dict[str, Any]:
+    """`{"headline_samples": {agent: {summary, log}}}` for every rollout root that sampled its headlines in this
+    process (RolloutRootAgent.headline_log; P64), else {}. Workers' agents live in their own processes and are not
+    collected."""
+    out: Dict[str, Any] = {}
+    for a in agents:
+        inner = getattr(a, "inner", a)
+        if isinstance(inner, RolloutRootAgent) and inner.root.cfg.headline_sample and inner.headline_log:
+            summary = inner.headline_summary()
+            print(f"[headline sample] {a.name}: {summary['differed']} of {summary['headlines']} headlines differed "
+                  f"from the root's pick")
+            out[a.name] = {**summary, "log": inner.headline_log}
+    return {"headline_samples": out} if out else {}
 
 
 def play_tournament_part(
@@ -471,8 +487,10 @@ def report_tournament(
     anchor_elo: float = 1500.0,
     output_report: Optional[str] = None,
     output_json: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Elo, matrices and reports from each matchup's result, keyed by (row, column) index."""
+    """Elo, matrices and reports from each matchup's result, keyed by (row, column) index. `extra` is added to
+    the JSON summary as it is (e.g. `headline_samples`)."""
     M = len(model_names)
     win_matrix = np.zeros((M, M), dtype=np.int32)
     loss_matrix = np.zeros((M, M), dtype=np.int32)
@@ -639,6 +657,7 @@ def report_tournament(
         "games_per_side": games_per_side,
         "temperature": temperature,
         "total_time_seconds": total_tournament_time,
+        **(extra or {}),
     }
 
     if output_json:

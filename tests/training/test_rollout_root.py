@@ -1,8 +1,8 @@
 """ai/search/rollout_root.py: legal and reproducible picks, the network's own move with one
 candidate, rollouts that spend rows only with a horizon, the measured player as the defaults, a
 model read in its own observation feature set, a stuck rollout refused, the spec, a leaf network
-(P33a) that reads the leaves in place of the root's own critic, racing, and two searchers deciding side
-by side in a tournament with the games they play in turn."""
+(P33a) that reads the leaves in place of the root's own critic, racing, two searchers deciding side
+by side in a tournament with the games they play in turn, and the sampled headline (P64)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,9 +16,10 @@ import ts_engine as ts
 import ai.search.rollout_root as rollout_root
 from ai.models.coldwar_net_v2 import create_coldwar_net_v2
 from ai.models.ladder_net import create_ladder_net
-from ai.search.rollout_root import (RolloutConfig, RolloutRoot, RolloutRootAgent, RolloutTeacher, parse_rule,
-                                   rollout_spec_config, rollout_spec_leaf)
+from ai.search.rollout_root import (RolloutConfig, RolloutRoot, RolloutRootAgent, RolloutTeacher, is_headline_choice,
+                                   parse_rule, rollout_spec_config, rollout_spec_leaf)
 from bindings.action_encoder import ActionEncoder
+from tools.lib import player_spec
 from tools.lib.batch_tournament import BatchMatchRunner
 from tools.lib.player_agent import load_agent
 
@@ -268,3 +269,101 @@ def test_two_searchers_side_by_side_play_the_games_they_play_in_turn(tmp_path: P
         logs[together] = log.read_text()
     assert logs[False] and logs[True] == logs[False]
     assert all(picks[False]) and picks[True] == picks[False]
+
+
+# -- P64: the sampled headline (RolloutConfig.headline_sample) --------------------------------------------------------
+
+def _headline_states(n: int = 6) -> List[ts.GameState]:
+    """`n` games at their first headline choice (first legal setup placements, then turn 1's headline)."""
+    runner = ts.VectorizedBatchRunner(n, 4242)
+    for _ in range(40):
+        sts = [runner.get_state(i) for i in range(n)]
+        if all(is_headline_choice(s) for s in sts):
+            return sts
+        masks = np.asarray(runner.get_action_masks())
+        runner.step_flat_all([int(np.flatnonzero(m)[0]) for m in masks], True)
+    raise AssertionError("no headline choice reached")
+
+
+def test_a_headline_choice_is_recognised() -> None:
+    assert all(is_headline_choice(s) for s in _headline_states())
+    others = _states()
+    assert all(not is_headline_choice(s) for s in others if s.current_phase != ts.Phase.HEADLINE)
+    assert not all(is_headline_choice(s) for s in others)
+
+
+def test_the_default_root_is_unchanged_and_the_option_moves_only_headlines() -> None:
+    """Without the option the agent plays the root's picks; with it, on a batch mixing headline choices and
+    action-round decisions, every non-headline pick is the default's (the root's generator advanced alike) and the
+    headline picks are the logged samples, with the root's own pick logged beside each."""
+    states = _headline_states() + _states(8)
+    cfg = dict(k=3, worlds=4, horizon=1, rule="argmax", seed=5)
+    root = RolloutRoot(_model(), RolloutConfig(**cfg)).choose([s.clone() for s in states])
+    plain = RolloutRootAgent(_model(), "plain", RolloutConfig(**cfg))
+    sampled = RolloutRootAgent(_model(), "hl", RolloutConfig(**cfg, headline_sample=True))
+    default_picks, sampled_picks = [], []
+    for _ in range(2):   # a second batch: the generators still agree
+        default_picks.append(plain.select_actions_batch([s.clone() for s in states]))
+        sampled_picks.append(sampled.select_actions_batch([s.clone() for s in states]))
+    assert default_picks[0] == root
+    assert plain.headline_log == []
+    hl = [is_headline_choice(s) for s in states]
+    for d, s in zip(default_picks, sampled_picks):
+        assert [a for a, h in zip(d, hl) if not h] == [a for a, h in zip(s, hl) if not h]
+    log = sampled.headline_log
+    assert len(log) == 2 * sum(hl)
+    assert [r["root"] for r in log] == [a for d in default_picks for a, h in zip(d, hl) if h]
+    assert [r["sampled"] for r in log] == [a for s in sampled_picks for a, h in zip(s, hl) if h]
+    # The draw is keyed by the game, not the agent's generator: the same positions draw the same cards.
+    assert [r["sampled"] for r in log[:sum(hl)]] == [r["sampled"] for r in log[sum(hl):]]
+    assert sampled.headline_summary()["headlines"] == len(log)
+
+
+def test_a_sampled_headline_follows_the_policy() -> None:
+    """One headline position, its game generator varied over n copies: the sampled cards' frequencies are the
+    network's policy at temperature 1 over the legal headline cards."""
+    base = _headline_states(1)[0]
+    n = 4000
+    states = []
+    for j in range(n):
+        st = base.clone()
+        st.rng_state = (0x9E3779B97F4A7C15 * (j + 1)) % (1 << 64)
+        states.append(st)
+    agent = RolloutRootAgent(_model(), "hl", RolloutConfig(k=1, worlds=1, horizon=0, headline_sample=True))
+    picks = agent.select_actions_batch(states)
+    lg, masks, _ = agent.root.last_forward
+    probs = rollout_root.policy_probs(lg[0], masks[0])
+    legal = np.flatnonzero(masks[0])
+    assert len(legal) > 2 and set(picks) <= set(int(a) for a in legal)
+    freq = np.bincount(picks, minlength=len(probs)) / n
+    sd = np.sqrt(probs * (1 - probs) / n)
+    assert np.all(np.abs(freq - probs) <= 5 * sd + 1e-9), (freq[legal], probs[legal])
+    assert 0.5 * np.abs(freq - probs).sum() < 0.04
+    # The root alone (k=1: the network's argmax) would have played one card every time.
+    assert len(set(picks)) > 2 and {r["root"] for r in agent.headline_log} == {int(np.argmax(np.where(
+        masks[0].astype(bool), lg[0], -np.inf)))}
+    # Reproducible: the same games draw the same cards.
+    again = RolloutRootAgent(_model(), "hl", RolloutConfig(k=1, worlds=1, horizon=0, headline_sample=True))
+    assert again.select_actions_batch([s.clone() for s in states]) == picks
+
+
+def test_the_sampled_headline_in_the_specs(tmp_path: Path) -> None:
+    path = tmp_path / "m.pt"
+    torch.save(_model().state_dict(), str(path))
+    _, cfg, label = rollout_spec_config(f"rollout:{path}:4:64:4:z2:earlier:own:keyed:aligned:box4:race16:hlsample")
+    assert cfg.headline_sample and label.endswith("-race16-hlsample-z2")
+    _, plain, plain_label = rollout_spec_config(f"rollout:{path}:4:64:4:z2:earlier:own:keyed:aligned:box4:race16")
+    assert not plain.headline_sample and "hlsample" not in plain_label
+    ames = ("N~rollout(k=4,worlds=64,horizon=4,rule=z2,stop=earlier,leaf=own,chance=keyed,aligned=true,box4=true,"
+            "race=16)")
+    net, spec = player_spec.parse_player_id(ames)
+    assert isinstance(spec, player_spec.Rollout) and spec.headline == "root"
+    assert player_spec.player_id(net, spec) == ames
+    assert player_spec.workbench_search(spec) == "rollout:4:64:4:z2:earlier:own:keyed:aligned:box4:race16"
+    hl = player_spec.parse_player_id(ames[:-1] + ",headline=sample)")[1]
+    assert player_spec.player_id(net, hl) == ames[:-1] + ",headline=sample)"
+    assert player_spec.load_spec(hl, "c.pt").endswith(":race16:hlsample")
+    assert player_spec.workbench_search(hl) is None
+    assert player_spec.spec_from_dict(player_spec.spec_to_dict(hl)) == hl
+    with pytest.raises(player_spec.PlayerSpecError):
+        player_spec.parse_player_id(ames[:-1] + ",headline=greedy)")

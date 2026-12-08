@@ -141,6 +141,12 @@ class RolloutConfig:
     #: challengers whose paired lead over it is not below 0 (RolloutBatch.race). 0: every candidate on
     #: every world, as every rollout player measured before it.
     race: int = 0
+    #: P64 (owner, 2026-12-08): at a headline card choice (`is_headline_choice`) play a card sampled from the
+    #: network's own policy at temperature 1 instead of the root's pick. The root still runs there -- its pick is
+    #: logged beside the sample (RolloutRootAgent.headline_log) and its generator advances as it would without the
+    #: option -- so every other decision is the root's exactly. The draw is keyed by the game's own rng_state, the
+    #: turn and the side (`headline_sample_draw`), so a game replays the same draw however it is batched or sharded.
+    headline_sample: bool = False
 
 
 @dataclass(frozen=True)
@@ -536,11 +542,48 @@ class RolloutRootAgent:
         self.belief: Optional[BeliefTracker] = (
             BeliefTracker(model, self.root.device, particles=config.belief, seed=config.seed, reveal=config.box4)
             if config.belief else None)
+        #: config.headline_sample: one record per headline choice -- the game (its runner row, when the harness
+        #: gives it), turn, side, the root's pick and the sampled card, with their policy probabilities.
+        self.headline_log: List[Dict[str, Any]] = []
 
     def reseed(self, seed: int) -> None:
         self.root.reseed(seed)
         if self.belief is not None:
             self.belief.reseed(seed)
+
+    def _sample_headlines(self, games: Optional[Sequence[int]], states: List[ts.GameState],
+                          picks: List[int]) -> List[int]:
+        """config.headline_sample: replace the root's pick at every headline choice by a card drawn from the network's
+        policy at temperature 1 (the root's own forward of this batch, `last_forward`), and log both."""
+        if not self.root.cfg.headline_sample:
+            return picks
+        lg, masks, _v = self.root.last_forward
+        out = list(picks)
+        for i, st in enumerate(states):
+            if not is_headline_choice(st):
+                continue
+            probs = policy_probs(lg[i], masks[i])
+            a = sample_index(probs, headline_sample_draw(st))
+            self.headline_log.append({
+                "game": None if games is None else int(games[i]), "turn": int(st.turn),
+                "side": "USSR" if acting_player(st) == ts.Player.USSR else "US",
+                "root": int(picks[i]), "sampled": a,
+                "root_name": ActionEncoder.get_action_name(st, int(picks[i])),
+                "sampled_name": ActionEncoder.get_action_name(st, a),
+                "p_root": float(probs[picks[i]]), "p_sampled": float(probs[a]), "p_max": float(probs.max())})
+            out[i] = a
+        return out
+
+    def headline_summary(self) -> Dict[str, Any]:
+        """How often the sampled headline differed from the root's pick, overall and by turn."""
+        log = self.headline_log
+        by_turn: Dict[int, List[int]] = {}
+        for r in log:
+            by_turn.setdefault(r["turn"], [0, 0])
+            by_turn[r["turn"]][0] += 1
+            by_turn[r["turn"]][1] += int(r["root"] != r["sampled"])
+        return {"headlines": len(log), "differed": sum(int(r["root"] != r["sampled"]) for r in log),
+                "by_turn": {str(t): {"headlines": n, "differed": d} for t, (n, d) in sorted(by_turn.items())}}
 
     # The tournament's game hooks (tools/lib/batch_tournament.py), for the belief's record.
     def new_games(self, auto_advance: bool) -> None:
@@ -564,7 +607,7 @@ class RolloutRootAgent:
         for st in states:   # it decides every root, under its own rules
             seat_decider(st, self.root.features)
         hands = None if self.belief is None else self.belief.worlds(list(games), states, self.root.cfg.worlds)
-        return self._checked(states, self.root.choose(states, hands))
+        return self._checked(states, self._sample_headlines(games, states, self.root.choose(states, hands)))
 
     def select_actions_batch(self, states: Sequence[ts.GameState]) -> List[int]:
         if self.belief is not None:
@@ -572,7 +615,7 @@ class RolloutRootAgent:
         states = list(states)
         for st in states:   # it decides every root, under its own rules
             seat_decider(st, self.root.features)
-        return self._checked(states, self.root.choose(states))
+        return self._checked(states, self._sample_headlines(None, states, self.root.choose(states)))
 
     def _checked(self, states: List[ts.GameState], picks: List[int]) -> List[int]:
         for i, (st, a) in enumerate(zip(states, picks)):
@@ -627,6 +670,43 @@ class TeacherPolicyTargets:
             z = np.exp(z - z.max())
             out.append((acts, z / z.sum()))
         return out
+
+
+#: Mixed into a headline draw's seed, so it never coincides with another generator keyed by the same game state.
+_HEADLINE_SALT = 0x48454144
+
+
+def is_headline_choice(st: ts.GameState) -> bool:
+    """A headline card choice: the headline phase's choosing stage, a SELECT_CARD outside any event."""
+    ctx = st.ctx()
+    return (st.current_phase == ts.Phase.HEADLINE and int(st.headline_stage) == 0
+            and int(ctx.decision_type) == int(ts.DecisionType.SELECT_CARD) and int(ctx.resolving_card) == 0)
+
+
+def policy_probs(logits: np.ndarray, mask: np.ndarray, temperature: float = 1.0) -> np.ndarray:
+    """The network's policy over the legal moves at `temperature`: softmax(logits / t) on the mask, 0 off it."""
+    legal = np.asarray(mask).astype(bool)
+    if not legal.any():
+        raise ValueError("no legal move to sample")
+    z = np.where(legal, np.asarray(logits, dtype=np.float64) / float(temperature), -np.inf)
+    p = np.exp(z - z[legal].max())
+    return p / p.sum()
+
+
+def headline_sample_draw(st: ts.GameState) -> float:
+    """A uniform draw in [0, 1) for a headline choice, keyed by the game's rng_state, the turn and the deciding side:
+    the same game reaches the same draw whatever shares its batch, and the two sides' headlines draw apart. Reads
+    the game's generator, never advances it."""
+    seq = np.random.SeedSequence([int(st.rng_state), int(st.turn), int(acting_player(st)), _HEADLINE_SALT])
+    return float(np.random.default_rng(seq).random())
+
+
+def sample_index(probs: np.ndarray, u: float) -> int:
+    """The move whose cumulative probability first exceeds `u` (inverse CDF); never an illegal (0) move."""
+    cdf = np.cumsum(probs)
+    a = int(np.searchsorted(cdf, u * cdf[-1], side="right"))
+    nz = np.flatnonzero(probs > 0)
+    return a if a < len(probs) and probs[a] > 0 else int(nz[-1])
 
 
 def is_entry_decision(st: ts.GameState) -> bool:
@@ -760,7 +840,7 @@ def _spec_tail(spec: str) -> Tuple[str, Optional[str], bool]:
             continue                                   # rollout_spec_config reads the leaf side
         elif p == "graphs":
             graphs = True
-        elif p in ("keyed", "keyed2", "keyedsym", "oracle", "aligned", "box4") or re.fullmatch(r"belief\d*|race\d+", p):
+        elif p in ("keyed", "keyed2", "keyedsym", "oracle", "aligned", "box4", "hlsample") or re.fullmatch(r"belief\d*|race\d+", p):
             continue                                   # rollout_spec_config reads them
         elif p.endswith(".pt") or os.sep in p:
             if leaf is not None:
@@ -769,7 +849,8 @@ def _spec_tail(spec: str) -> Tuple[str, Optional[str], bool]:
         else:
             raise ValueError(f"unknown field {p!r} in rollout spec {spec!r}: expected a stop "
                              f"({', '.join(STOPS)}), a leaf side ({', '.join(LEAF_SIDES)}), graphs, keyed, "
-                             f"keyed2, keyedsym, oracle, aligned, box4, belief<n>, race<n>, or a leaf checkpoint path")
+                             f"keyed2, keyedsym, oracle, aligned, box4, hlsample, belief<n>, race<n>, or a leaf "
+                             f"checkpoint path")
     return stop, leaf, graphs
 
 
@@ -798,7 +879,7 @@ def rollout_spec_leaf(spec: str) -> Optional[str]:
 
 
 def rollout_spec_config(spec: str) -> Tuple[str, RolloutConfig, str]:
-    """rollout:<checkpoint>[:k[:worlds[:horizon[:rule[:stop][:decider|own][:keyed|keyed2|keyedsym][:aligned][:box4][:oracle][:race<n>][:graphs][:leaf checkpoint]]]]] ->
+    """rollout:<checkpoint>[:k[:worlds[:horizon[:rule[:stop][:decider|own][:keyed|keyed2|keyedsym][:aligned][:box4][:oracle][:race<n>][:hlsample][:graphs][:leaf checkpoint]]]]] ->
     (checkpoint, config, label); an omitted field is the measured player's (4, 16, 4, z2, boundaries,
     the mover's side), the stop one of STOPS, `decider` reads each leaf from its decider's side, `own`
     plays on to the mover's next decision, `keyed` ties each draw to its situation (`keyed2` with the
@@ -806,7 +887,8 @@ def rollout_spec_config(spec: str) -> Tuple[str, RolloutConfig, str]:
     RolloutConfig.keyedsym), `aligned` counts every candidate's horizon from the end of the mover's
     own action round (the headline one boundary), `box4` keeps the opponent's headline revealed by Space Race box 4,
     `oracle` keeps the opponent's true hand in every world, `race<n>` races the worlds from the first n
-    (RolloutConfig.race), and the
+    (RolloutConfig.race), `hlsample` samples every headline card from the network's policy at temperature 1
+    (RolloutConfig.headline_sample), and the
     leaf checkpoint is `rollout_spec_leaf`'s."""
     parts = spec.split(":")
     if parts[0].lower() != "rollout" or len(parts) < 2:
@@ -824,7 +906,8 @@ def rollout_spec_config(spec: str) -> Tuple[str, RolloutConfig, str]:
                         keyedsym="keyedsym" in parts[6:],
                         oracle="oracle" in parts[6:],
                         aligned="aligned" in parts[6:], box4="box4" in parts[6:],
-                        belief=_belief_particles(parts[6:]), race=_race_worlds(parts[6:]))
+                        belief=_belief_particles(parts[6:]), race=_race_worlds(parts[6:]),
+                        headline_sample="hlsample" in parts[6:])
     if cfg.horizon < 0:
         raise ValueError(f"horizon must be >= 0 in {spec!r}")
     if cfg.keyed2 and cfg.keyedsym:
@@ -837,5 +920,6 @@ def rollout_spec_config(spec: str) -> Tuple[str, RolloutConfig, str]:
     horizon = "" if cfg.stop in ("turn", "predeal") else f"-h{cfg.horizon}"
     side_label = {"mover": "", "decider": "-dleaf", "own": "-ownleaf"}[cfg.leaf_side]
     keyed = ("-keyed2" if cfg.keyed2 else "-keyedsym" if cfg.keyedsym else "-keyed" if cfg.keyed else "") + ("-aligned" if cfg.aligned else "") + ("-box4" if cfg.box4 else "") + ("-oracle" if cfg.oracle else "") + (
-        f"-belief{cfg.belief}" if cfg.belief else "") + (f"-race{cfg.race}" if cfg.race else "")
+        f"-belief{cfg.belief}" if cfg.belief else "") + (f"-race{cfg.race}" if cfg.race else "") + (
+        "-hlsample" if cfg.headline_sample else "")
     return parts[1], cfg, f"rollout-k{cfg.k}-w{cfg.worlds}{horizon}{stop_label}{side_label}{keyed}-{cfg.rule}"
