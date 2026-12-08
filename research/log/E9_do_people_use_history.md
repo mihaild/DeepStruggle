@@ -1,11 +1,13 @@
 # Do people use what they remember against the model? (2026-12-08)
 
-**Conclusion.** Not in what the site games can show. People do not score better against a model player the more
-games they have played against it (second half minus first half of a person's games against one player: -2.7
-points, 95% -8.4 to +4.2, over 25 pairs and 550 games). And within a game the owner's example carries little: a
-battleground left unrepaired is weak evidence about the hand (89% of the people who did not restore could have
-afforded to with one card), and the model presses on an unrepaired break as often as people do (25.7% against
-25.8% control it with the next card).
+**Conclusion.** Across games, no: people do not score better against a model player the more games they have
+played against it (second half minus first half: -2.7 points, 95% -8.4 to +4.2, 25 pairs, 550 games). Within a
+game, one thing does show. After a break is left unrepaired, people press on it more when the owner's card in
+between was one of the opponent's or a scoring card -- a play it had to make -- than when it was a card of its own
+(30.1% against 22.0% take control with the next card); the model presses the same either way (25.3% against
+26.1%). What the owner holds unseen does not tell the two cases apart: the hands of those who repaired and those
+who did not carry the same number of harmful opponent cards. So the evidence people use is the play they just
+watched, which the deployed model is not shown.
 
 The question (owner): the model has no history input, so it cannot see when it is being read or use what an
 opponent's play has shown -- for one, that not answering a threat suggests a hand that cannot, which should be
@@ -42,10 +44,42 @@ pairs with eight or more games, 133 games): -4.2 points.
 | -- where the owner could not have afforded the repair | 48.6% / 34.3% | 45.8% / 31.4% |
 | -- where it could have | 38.3% / 24.7% | 31.6% / 25.3% |
 
-* **Not repairing is mostly a choice.** It raises the chance that the owner could not afford the repair from
-  about 4.5% of all breaks to 11%; the hands differ by about one Op in ten.
-* **The model presses as people do**, and both press more where the owner in fact could not have repaired --
-  which goes with a costlier break, visible on the board.
+* By Ops, not repairing looks like a choice (nine in ten could have afforded it). **That count is the wrong one**
+  (owner, 2026-12-08): what ties a hand is the opponent's cards whose events hurt, not Ops. Recounted below.
+
+### The same breaks, by what the held cards would do
+
+For the owner's hand at its next card, every opponent's card whose event would fire, and what the event would
+cost the owner (`ai.training.card_event_targets`: the event played on a copy of the position; VP, half the
+scoring margins, battlegrounds and a fifth of the influence).
+
+| | the person's battleground, broken by the model | the model's, broken by the person |
+|:---|---:|---:|
+| opponent's cards in hand whose event would fire: restored / not | 2.24 / 2.12 | 2.38 / 2.23 |
+| of them, events costing 2 or more: restored / not | 1.00 / 0.97 | 1.13 / 1.04 |
+| summed cost of those events: restored / not | 5.90 / 5.93 | 6.06 / 6.19 |
+| restored, by such cards in hand: none / one / two / three or more | 57.9 / 57.8 / 63.0 / 63.7% | 30.7 / 33.0 / 33.6 / 38.4% |
+| the card played when it did not restore: own / neutral / the opponent's / scoring | 32 / 19 / 34 / 14% | 29 / 21 / 36 / 13% |
+| the card played when it did | 39 / 29 / 32 / 0% | 42 / 23 / 35 / 0% |
+
+After no repair, the breaker's next card takes control of the battleground:
+
+| | the model, against a person | a person, against the model |
+|:---|---:|---:|
+| all | 25.7% (1,719) | 25.8% (1,403) |
+| the owner's card in between was the opponent's or a scoring card | 25.3% (802) | **30.1%** (668) |
+| it was a card of its own or a neutral one | 26.1% (917) | **22.0%** (733) |
+| the owner's unseen hand: summed event cost 5 or more / under 2 | 27.5% / 25.3% | 28.0% / 24.0% |
+
+* **The unseen hand does not separate those who repair from those who do not**: the same number of the
+  opponent's cards that would fire and the same cost. An opponent's card still carries its Ops, so a hand full of
+  them can repair.
+* **What does differ is seen on the table:** a seventh of the unrepaired breaks were followed by a scoring card,
+  none of the repaired ones.
+* **People read that and the model does not.** People take the battleground with their next card 8 points more
+  often when the owner's card in between was a forced kind (30.1% against 22.0%, about 3.5 standard errors); the
+  model's rate is the same in both cases. This is the owner's point in the form the data supports: the signal is
+  the previous play, one step of history.
 
 ## What is already known beside it
 
@@ -53,7 +87,9 @@ pairs with eight or more games, 133 games): -4.2 points.
   inferred from its past moves) was about 35 Elo over the plain root.
 * Against people the belief root is the weaker player on the site: 1770 ± 32 against the plain root's 1819 ± 32
   on the same network -- its beliefs are fitted to how the model plays.
-* One play of memory in the observation (`last_play`, P59) was used by the network and worth about a point.
+* One play of memory in the observation (`last_play`, P59) was used by the network and worth about a point in
+  self-play; it shows the opponent's last card play and how the card was used -- the signal above -- and was
+  never read against people.
 
 **What it does not show.** People who exploit a habit within their first few games; inferences finer than
 "could it afford the repair" (which cards the model must hold for what it did); and what a model could gain by
