@@ -246,5 +246,23 @@ Read from their last decisions:
 * The engine files the second kind's endings as "DEFCON 1 (opponent decision)" when the opponent makes the last
   choice (seeds 221, 223): counts of "own decision" alone leave those out.
 
+**The DEFCON losses recounted as the loser of any DEFCON 1 ending** (the figures above this section count "own
+decision" only; from the same logs, no new games; share of the sampling side's games, own + opponent's decision):
+
+| the sampling side | against | 20,800M | 21,600M |
+|:---|:---|---:|---:|
+| the base | its own greedy play (K6) | 13.8% (8.7 + 5.2) | 14.4% (9.0 + 5.4) |
+| R221 | its own greedy play (K6) | 27.6% (20.3 + 7.3) | 29.6% (23.0 + 6.7) |
+| R220 | its own greedy play (K6) | 21.6% (16.1 + 5.5) | |
+| the base, as US / as USSR | R221 greedy | 11.5% / 13.9% | 11.0% / 17.7% |
+| R221, as US / as USSR | the base greedy | 21.7% / 30.9% | 24.0% / 33.4% |
+| the base, as US / as USSR | R221 sampling | 5.0% / 7.2% | 5.0% / 8.0% |
+| R221, as US / as USSR | the base sampling | 16.9% / 21.4% | 15.7% / 20.9% |
+| the base, as US / as USSR | itself sampling | 7.0% / 9.1% | 7.6% / 11.0% |
+
+The opponent-decision endings add about half again: against a greedy opponent the base's sampling seat loses 14%
+of its games at DEFCON 1 and R221's 28 to 30%; the ratio between the two is as before. A greedy side loses this
+way in about 1% of its games.
+
 **What it does not show.** Turn 10 only: the census's late leak covers turns 8 to 10, and K1 is the instrument
 for the whole of it. Regret is measured against the network's own continuation.
