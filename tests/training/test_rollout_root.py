@@ -16,6 +16,7 @@ import ts_engine as ts
 import ai.search.rollout_root as rollout_root
 from ai.models.coldwar_net_v2 import create_coldwar_net_v2
 from ai.models.ladder_net import create_ladder_net
+from ai.search.pimcts import acting_player
 from ai.search.rollout_root import (RolloutConfig, RolloutRoot, RolloutRootAgent, RolloutTeacher, is_headline_choice,
                                    parse_rule, rollout_spec_config, rollout_spec_leaf)
 from bindings.action_encoder import ActionEncoder
@@ -274,12 +275,17 @@ def test_two_searchers_side_by_side_play_the_games_they_play_in_turn(tmp_path: P
 # -- P64: the sampled headline (RolloutConfig.headline_sample) --------------------------------------------------------
 
 def _headline_states(n: int = 6) -> List[ts.GameState]:
-    """`n` games at their first headline choice (first legal setup placements, then turn 1's headline)."""
+    """`n` games at each side's turn-1 headline choice (first legal setup placements, then turn 1's headline):
+    2n positions, the first side's n then the second's."""
     runner = ts.VectorizedBatchRunner(n, 4242)
+    out: List[ts.GameState] = []
     for _ in range(40):
         sts = [runner.get_state(i) for i in range(n)]
         if all(is_headline_choice(s) for s in sts):
-            return sts
+            out += [s.clone() for s in sts]
+            if len(out) == 2 * n:
+                assert {acting_player(s) for s in out} == {ts.Player.US, ts.Player.USSR}
+                return out
         masks = np.asarray(runner.get_action_masks())
         runner.step_flat_all([int(np.flatnonzero(m)[0]) for m in masks], True)
     raise AssertionError("no headline choice reached")
@@ -322,7 +328,7 @@ def test_the_default_root_is_unchanged_and_the_option_moves_only_headlines() -> 
 def test_a_sampled_headline_follows_the_policy() -> None:
     """One headline position, its game generator varied over n copies: the sampled cards' frequencies are the
     network's policy at temperature 1 over the legal headline cards."""
-    base = _headline_states(1)[0]
+    base = _headline_states(1)[1]   # the second side's, after the first's choice
     n = 4000
     states = []
     for j in range(n):

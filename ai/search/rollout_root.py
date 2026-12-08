@@ -697,7 +697,8 @@ def headline_sample_draw(st: ts.GameState) -> float:
     """A uniform draw in [0, 1) for a headline choice, keyed by the game's rng_state, the turn and the deciding side:
     the same game reaches the same draw whatever shares its batch, and the two sides' headlines draw apart. Reads
     the game's generator, never advances it."""
-    seq = np.random.SeedSequence([int(st.rng_state), int(st.turn), int(acting_player(st)), _HEADLINE_SALT])
+    seq = np.random.SeedSequence([int(st.rng_state), int(st.turn), int(acting_player(st) == ts.Player.USSR),
+                             _HEADLINE_SALT])
     return float(np.random.default_rng(seq).random())
 
 
