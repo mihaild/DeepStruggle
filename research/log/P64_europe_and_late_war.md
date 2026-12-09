@@ -455,6 +455,26 @@ label and by 4 games of the China Card rule.
   sharp play after the turn; its temperature-1 distribution has tightened (a wider logit spread, K6's gap 5
   points narrower) without the tail R221 lost.
 
+**Second read, 21,600M: a point under the base again; the stop rule not met.** SWA of 21,520-21,600M:
+
+| | R223 at 21,600M | at 20,800M | the base |
+|:---|---:|---:|---:|
+| greedy head to head, 2,000 deals a side | **48.9%** (as US 49.0, as USSR 48.8; against the base's own seat balance -1.1 / -1.1) | 49.0% | |
+| J1's best / B6's soup | 67.4% / 64.0% | 67.8% / 62.4% | 69.6% / 63.9% |
+| K1, 2,000 turn-8 positions | 49.8% ± 0.5 | 49.3% | |
+| both sampling at 1 | 50.6% (against the base's balance at 1 -0.6 / +1.8) | 53.0% | |
+| the base greedy against it sampling at 1 (the base against its own 75.3%) | 73.3% | 71.8% | |
+| K6 at 1 | 69.8% | 71.2% | 75.3% |
+| both sampling at 0.3 | 48.6% (against the base's balance at 0.3 -2.1 / -0.7) | 48.5% | |
+| K6 at 0.3 | 52.5% | 50.2% | 50.8% |
+
+Entropy by draw unchanged from the start (nobody 0.830 at 1 and 0.241 as sampled; explorer turns 0.82 and 0.52
+to 0.53); the logits' spread level with the base's now (2.40 | 2.21 against 2.38 | 2.27). DEFCON 1 when sampling
+level with the base. **Greedy 49.0% then 48.9%: about a point under the base at both reads, each within one and
+a half standard errors, 2 points under against J1's best, level against the soup and from turn 8.** The gain in
+sampled play at 1 is smaller than at the first read (+0.6 against +3.0 with both sampling; 2 points harder for
+greedy play to beat against 4). It runs on to 22,400M.
+
 **(The void first launch) its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045
 against 0.085; entropy at temperature 1 0.840 (the base 0.879), as sampled 0.437. By the draw of the turn a game
