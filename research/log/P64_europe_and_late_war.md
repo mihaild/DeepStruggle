@@ -375,6 +375,13 @@ change in place of 2026-12-07 was the review-fixes session's reading of the owne
 'fix', I'll change the slot in place rather than add a new feature bit"), after it had itself listed the item as
 changing the meaning of an observation slot.
 
+**Does the corrected slot cost a network not trained on it strength, or only change its games?** (owner's
+question; one seat of the same network observed with the bit `coup_loss_slot` -- the corrected slot, Cuban
+Missile Crisis included -- and the other without.) R185's 19,920-20,000M SWA, raw policy, greedy, 4,000 deals a
+side: the seat with the bit **49.5%** (as US 48.8, as USSR 50.2; standard error 0.56); the same network without
+it on both seats, 1,000 a side, US 49.0 / USSR 51.0 -- so -0.2 as US and -0.8 as USSR against that balance. No
+measurable cost for the raw network. Ames with the bit against Ames without is running.
+
 **Decided (owner, 2026-12-09): the corrected slot becomes a feature bit** -- "We want this as observation, but
 obviously we should never run model on observations it was not trained on." A seat without the bit reads the
 slot as before `a3ca5c9`; new from-scratch runs take the bit by default; every existing checkpoint has none.
