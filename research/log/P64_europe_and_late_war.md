@@ -243,6 +243,21 @@ the gap between the top two hardly moves, so it is the tail that falls away.
 * **The outputs do not run away:** a tenth to a sixth wider in 800M and slowing, as a push that fades with the
   probability it pushes on would give.
 
+**Does it play longer plans?** (owner's question; 2,000 greedy self-play games of each 20,720-20,800M SWA on the
+same deals, a session probe.)
+
+| | R222 | the base |
+|:---|---:|---:|
+| ends at final scoring / by 20 VP / by Wargames | 39.1% / 38.8% / 14.5% | 34.0% / 42.9% / 16.2% |
+| Europe battlegrounds held at the start of turn 2, US / USSR | 1.81 / 2.15 | 1.97 / 2.18 |
+| the USSR holds four or more of Europe's five at turn 6 / turn 10 | 7.6% / 12.8% | 10.4% / 14.9% |
+| games won by Europe Control (USSR) | 1.1% | 1.8% |
+
+More of its games go the distance (5 points more end at final scoring, 4 fewer by 20 VP), and it builds no more
+in Europe -- a little less in both seats. Nothing here or in the strength reads says that 800M of sharp-only
+games made the policy plan further ahead; and at 0.3 it tries only moves it already rates within a fraction of
+a point of its best, so a plan it does not already hold cannot be found this way.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
