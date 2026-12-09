@@ -565,6 +565,19 @@ void RolloutBatch::step(const float* logits) {
     finish_step();
 }
 
+void RolloutBatch::fill_listed(float* obs, uint8_t* masks, size_t lo, size_t hi) {
+    hi = std::min(hi, live_order_.size());
+    if (lo >= hi) return;
+    for_rows(static_cast<int64_t>(hi - lo), [&](int64_t i) {
+        const size_t j = lo + static_cast<size_t>(i);
+        const Row& r = rows_[live_order_[j]];
+        extract_observation_features(r.state, acting_player(r.state), cfg_.features, obs + i * obs_width_);
+        ActionMask::generate_flat_mask_212(r.state, live_mask(j));
+        std::memcpy(masks + i * A, live_mask(j), A);
+        keep_live_mask(j);
+    });
+}
+
 void RolloutBatch::finish_step() noexcept {
     live_order_.clear();
     live_mask_kept_.clear();

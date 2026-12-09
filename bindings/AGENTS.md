@@ -303,7 +303,9 @@ are cited from elsewhere; keep them.
   spec for the plain forward): each side's network at the eager batch size, captured as a CUDA graph per exact size
   from its second occurrence and checked against the eager forward at every capture. It pipelines a ply's chunks
   with `list_live(chunk)` (the listing alone), `fill_listed_codes(book, codes, masks, lo, hi, chunk, us_rows,
-  side_slot)` (rows [lo, hi) of it), `step_range(logits, lo)` and `finish_step()`: chunk c is coded while chunk c - 1
+  side_slot)` (rows [lo, hi) of it; `fill_listed(obs, masks, lo, hi)` writes them as floats instead, for a chunk
+  whose values overflow the 256 a codebook holds -- the root starts a book every ply, which holds ~115 values on the
+  measured player), `step_range(logits, lo)` and `finish_step()`: chunk c is coded while chunk c - 1
   is on the GPU, and stepped while chunk c + 1 is (`test_a_listing_filled_and_stepped_a_range_at_a_time_plays_the_
   rows_fill_live_plays`). A fill keeps the masks it writes (`live_mask`) and `step` reads them instead of generating
   each row's mask again; `race` and `decide` read a decision's own rows (`position_rows`: one contiguous run per

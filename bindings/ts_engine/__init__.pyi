@@ -1185,6 +1185,11 @@ class RolloutBatch:
         step() for listed rows [lo, lo + len(logits)) alone; the listing stays until finish_step().
         """
 
+    def fill_listed(self, obs: Annotated[NDArray[numpy.float32], dict(shape=(None, None), order='C', device='cpu')], masks: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], lo: int, hi: int) -> None:
+        """
+        fill_live's observations and masks of list_live's rows [lo, hi), into the buffers' rows [0, hi - lo) (the rollout root's plies, when a chunk's values overflow a codebook).
+        """
+
     def finish_step(self) -> None:
         """End the listing step_range stepped (step() does it itself)."""
 

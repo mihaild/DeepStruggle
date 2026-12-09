@@ -255,7 +255,12 @@ class _ExactPlies:
         self.graphable = isinstance(model, LadderNet) and model.ussr_heads is None
         #: The side slot (I_AM_US) the C++ listing is checked against; -1 for a network that does not split.
         self.side_slot = int(model.GLOBAL_OFFSET + I_AM_US_GLOBAL) if self.split else -1
+        #: The codes of the current ply (or leaf read). A fresh book every call: a book holds 256 values, and the
+        #: observations' values grow over a long match (the uncapped deficit slots, counts) -- a 64-game match sees
+        #: ~120 -- while one ply's rows hold far fewer. A ply that ever held more raises, never codes wrongly.
         self.book = ts.ObsCodebook()
+        #: The most values one call's book held: how far from the 256 limit the plies run.
+        self.book_peak = 0
         self.table = torch.zeros(256, dtype=torch.float32, device=device)
         self.table_size = 0
         self.cap = 0
@@ -279,6 +284,8 @@ class _ExactPlies:
         #: behind each other on the default stream.
         self.stream = torch.cuda.Stream(device=device)
         self.warm: set[int] = set()
+        #: Chunks whose values overflowed a codebook and went through the float path (exact, slower).
+        self.overflows = 0
         self.captures = self.replays = self.eager = 0
 
     def _grow(self, n: int) -> None:
@@ -291,14 +298,19 @@ class _ExactPlies:
         self.h_values = torch.zeros(cap, dtype=torch.float32).pin_memory()
         self.cap = cap
 
-    def _part_forward(self, part: int, m: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _part_forward(self, part: int, m: int, floats: Optional[torch.Tensor] = None
+                      ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Part `part`'s network (its side's under a side split, else the whole network) on rows [0, m) of its
-        device buffers -- the computation the eager forward runs on those rows at batch size m."""
+        device buffers -- the computation the eager forward runs on those rows at batch size m. `floats`: the rows'
+        observations as floats on the device, in place of the coded buffer (a chunk whose values overflowed)."""
         net = self.model
-        codes = self.d_codes[part][:m]
-        # The decode is a gather from the 256-entry table: exactly the floats C++ coded. int32 indices: half the
-        # bytes of the int64 that plain indexing would widen every code to.
-        obs = play_obs(net, self.table.index_select(0, codes.reshape(-1).int()).view(m, self.width))
+        if floats is None:
+            codes = self.d_codes[part][:m]
+            # The decode is a gather from the 256-entry table: exactly the floats C++ coded. int32 indices: half the
+            # bytes of the int64 that plain indexing would widen every code to.
+            obs = play_obs(net, self.table.index_select(0, codes.reshape(-1).int()).view(m, self.width))
+        else:
+            obs = play_obs(net, floats)
         masks = self.d_masks[part][:m]
         if self.split:
             lg, v, _ = net.side_forward(part, SIDE_ROW_FNS["forward"], obs, masks)
@@ -361,6 +373,11 @@ class _ExactPlies:
         self.eager += 1
         out.copy_(lg, non_blocking=True)
 
+    def _new_book(self) -> None:
+        self.book_peak = max(self.book_peak, int(self.book.size()))
+        self.book = ts.ObsCodebook()
+        self.table_size = 0
+
     def _parts(self, n: int, us_rows: Sequence[int]) -> List[Tuple[int, int, int]]:
         """(part, first row, rows) of each network call over a listing of n rows -- the eager forward's: per chunk
         of _ROWS rows, the US rows and then the USSR rows under a side split, else the chunk whole."""
@@ -375,7 +392,9 @@ class _ExactPlies:
     def _upload(self, part: int, lo: int, m: int) -> None:
         size = int(self.book.size())
         if size != self.table_size:
-            self.table[:size].copy_(torch.from_numpy(np.asarray(self.book.values())))
+            # Pinned and asynchronous, so a chunk's new values do not wait for the chunk before it on the GPU (the
+            # host allocator keeps the pinned block until the copy has run).
+            self.table[:size].copy_(torch.from_numpy(np.asarray(self.book.values())).pin_memory(), non_blocking=True)
             self.table_size = size
         self.d_codes[part][:m].copy_(self.h_codes[lo:lo + m], non_blocking=True)
         self.d_masks[part][:m].copy_(self.h_masks[lo:lo + m], non_blocking=True)
@@ -388,13 +407,18 @@ class _ExactPlies:
         stepping them all at once."""
         self._grow(int(batch.live()))
         chunk = _ROWS if self.split else 0
+        self._new_book()
         n, us_rows = batch.list_live(chunk)
         parts = self._parts(n, us_rows)
-        codes, masks = self.h_codes.numpy(), self.h_masks.numpy()
         pending: List[Tuple[Any, int, int]] = []          # (event, lo, hi) of chunks on the GPU
         for lo in range(0, n, _ROWS):
             hi = min(n, lo + _ROWS)
-            batch.fill_listed_codes(self.book, codes, masks, lo, hi, chunk, us_rows, self.side_slot)
+            if not self._fill_codes(batch, lo, hi, chunk, us_rows):
+                self._float_chunk(batch, lo, hi, parts)
+                pending.append((None, lo, hi))
+                if len(pending) > 1:
+                    self._step_chunk(batch, *pending.pop(0))
+                continue
             with torch.cuda.stream(self.stream):
                 for part, plo, m in parts:
                     if lo <= plo < hi:
@@ -409,16 +433,57 @@ class _ExactPlies:
             self._step_chunk(batch, *p)
         batch.finish_step()
 
+    def _fill_codes(self, batch: Any, lo: int, hi: int, chunk: int, us_rows: Sequence[int]) -> bool:
+        """Listed rows [lo, hi) coded into the pinned buffers; False when they hold more values than a book does (its
+        256), the codes then unusable."""
+        try:
+            batch.fill_listed_codes(self.book, self.h_codes.numpy(), self.h_masks.numpy(), lo, hi, chunk, us_rows,
+                                    self.side_slot)
+            return True
+        except RuntimeError:
+            if int(self.book.size()) < 256:
+                raise
+            return False
+
+    def _float_chunk(self, batch: Any, lo: int, hi: int, parts: Sequence[Tuple[int, int, int]]) -> None:
+        """A chunk whose values overflowed the book: its rows' float observations (`fill_listed`, fill_live's) through
+        the eager forward, uploaded and run before the next chunk is filled. Exact, only slower; counted in
+        `overflows`. The next chunk starts a fresh book."""
+        self.overflows += 1
+        obs = np.zeros((hi - lo, self.width), dtype=np.float32)
+        masks = np.zeros((hi - lo, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+        batch.fill_listed(obs, masks, lo, hi)
+        with torch.cuda.stream(self.stream), torch.no_grad():
+            for part, plo, m in parts:
+                if lo <= plo < hi:
+                    rows = torch.from_numpy(obs[plo - lo:plo - lo + m]).to(self.device)
+                    self.d_masks[part][:m].copy_(torch.from_numpy(masks[plo - lo:plo - lo + m]))
+                    lg, _v = self._part_forward(part, m, floats=rows)
+                    self.h_logits[plo:plo + m].copy_(lg)
+        self.stream.synchronize()
+        self._new_book()
+
     def _step_chunk(self, batch: Any, done: Any, lo: int, hi: int) -> None:
-        done.synchronize()
+        if done is not None:
+            done.synchronize()
         batch.step_range(self.h_logits[lo:hi].numpy(), lo)
 
-    def leaves(self, batch: Any) -> np.ndarray:
+    def leaves(self, batch: Any) -> Optional[np.ndarray]:
         """The leaves' values (the eager forward's, in fill_leaves_codes' listing: what `set_leaf_values` reads). Two
-        calls a decision at sizes that rarely repeat, so they run eagerly, from the coded rows and the host's split."""
+        calls a decision at sizes that rarely repeat, so they run eagerly, from the coded rows and the host's split.
+        None when the leaves hold more values than a codebook (counted in `overflows`): the caller reads them with
+        the plain eager forward."""
         self._grow(int(batch.leaves_pending()))
-        n, us_rows = batch.fill_leaves_codes(self.book, self.h_codes.numpy(), self.h_masks.numpy(),
-                                             chunk=_ROWS if self.split else 0, side_slot=self.side_slot)
+        self._new_book()
+        try:
+            n, us_rows = batch.fill_leaves_codes(self.book, self.h_codes.numpy(), self.h_masks.numpy(),
+                                                 chunk=_ROWS if self.split else 0, side_slot=self.side_slot)
+        except RuntimeError:
+            if int(self.book.size()) < 256:
+                raise
+            self.overflows += 1
+            self._new_book()
+            return None
         values = self.h_values
         with torch.cuda.stream(self.stream), torch.no_grad():
             for part, lo, m in self._parts(n, us_rows):
@@ -566,12 +631,13 @@ class RolloutRoot:
             raise RuntimeError(f"{batch.live()} playouts still running after {_MAX_ROLLOUT_STEPS} plies")
         if batch.refused():
             raise RuntimeError(f"the engine refused a playout action in {batch.refused()} rows")
-        if self._exact_leaf is not None:
+        if self._exact_leaf is not None and batch.leaves_pending():
             rows = int(batch.leaves_pending())
-            if rows:
-                batch.set_leaf_values(self._exact_leaf.leaves(batch))
+            values = self._exact_leaf.leaves(batch)
+            if values is not None:
+                batch.set_leaf_values(values)
                 self.rows += rows
-            return
+                return
         obs, masks = batch.fill_leaves()
         if obs.shape[0]:
             _lg, v = self._net(np.ascontiguousarray(obs), np.ascontiguousarray(masks), self.leaf_model)

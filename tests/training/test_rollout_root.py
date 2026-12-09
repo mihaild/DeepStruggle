@@ -265,6 +265,38 @@ def test_the_exact_plies_with_a_leaf_network_are_the_eager_root_bit_for_bit() ->
     assert out[0] == out[1]
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_chunks_that_overflow_the_codebook_take_the_float_path_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chunk whose values would overflow the 256-value codebook goes through fill_listed's floats and the eager
+    forward, and leaves that would go through the plain eager read: every other chunk and leaf read is made to
+    overflow here, and the picks and statistics are still the eager root's exactly."""
+    monkeypatch.setattr(rollout_root, "_ROWS", 64)
+    dev = torch.device("cuda")
+    torch.manual_seed(7)
+    model = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    states = _states(16, advance=80)
+    cfg = dict(k=3, worlds=8, horizon=2, rule="z2", stop="earlier", leaf_side="own", keyed=True, race=4, seed=1)
+    eager = RolloutRoot(model, RolloutConfig(**cfg, eager=True), device=dev)
+    want = [(eager.choose(states), eager.last_stats) for _ in range(2)]
+    calls = {"fill": 0, "leaves": 0}
+    plain_fill, plain_leaves = rollout_root._ExactPlies._fill_codes, rollout_root._ExactPlies.leaves
+
+    def fill(self: Any, *a: Any) -> bool:
+        calls["fill"] += 1
+        return plain_fill(self, *a) if calls["fill"] % 2 else False
+
+    def leaves(self: Any, batch: Any) -> Any:
+        calls["leaves"] += 1
+        return plain_leaves(self, batch) if calls["leaves"] % 2 else None
+
+    monkeypatch.setattr(rollout_root._ExactPlies, "_fill_codes", fill)
+    monkeypatch.setattr(rollout_root._ExactPlies, "leaves", leaves)
+    root = RolloutRoot(model, RolloutConfig(**cfg), device=dev)
+    got = [(root.choose(states), root.last_stats) for _ in range(2)]
+    assert got == want
+    assert root._exact is not None and root._exact.overflows > 0 and calls["leaves"] > 1
+
+
 def test_racing_spends_fewer_rows_and_picks_only_candidates_left_in_the_race() -> None:
     states = _states(24)
     whole = RolloutRoot(_model(), RolloutConfig(k=4, worlds=8, horizon=1, rule="argmax", seed=5))

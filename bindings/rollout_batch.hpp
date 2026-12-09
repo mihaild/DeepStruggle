@@ -229,6 +229,9 @@ public:
     // until finish_step(). A caller can step one chunk of a listing while the network reads the next: the rows
     // are independent, so stepping them in any grouping is step()'s result.
     void step_range(const float* logits, size_t lo, size_t hi);
+    // fill_live for listed rows [lo, hi) alone, into the buffers' rows [0, hi - lo): their observations (from each
+    // row's acting side) and masks, the masks kept for step_range.
+    void fill_listed(float* obs, uint8_t* masks, size_t lo, size_t hi);
     void finish_step() noexcept;
     // fill_leaves' listing alone, by side as list_live_by_side lists the live rows: each chunk's leaves read from the
     // US side first (`leaf_side`), then the others. set_leaf_values() reads its values in this listing.

@@ -1165,6 +1165,12 @@ def test_a_listing_filled_and_stepped_a_range_at_a_time_plays_the_rows_fill_live
         cmask = np.zeros((n, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
         ranges = [(lo, min(n, lo + chunk)) for lo in range(0, n, chunk)]
         for i, (lo, hi) in enumerate(ranges):
+            if i % 3 == 2:                                   # the float fill of a range: fill_live's rows
+                fobs = np.zeros((hi - lo, width), dtype=np.float32)
+                fmask = np.zeros((hi - lo, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+                ranged.fill_listed(fobs, fmask, lo, hi)
+                assert np.array_equal(fobs.view(np.uint32), obs[order][lo:hi].view(np.uint32))
+                assert np.array_equal(fmask, masks[order][lo:hi])
             ranged.fill_listed_codes(book, codes, cmask, lo, hi, chunk, us_rows, slot)
             if i:
                 a, b = ranges[i - 1]

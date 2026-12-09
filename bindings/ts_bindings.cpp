@@ -1684,6 +1684,19 @@ NB_MODULE(ts_engine, m) {
                      self.step_range(lg, lo, hi);
                  }, nb::arg("logits"), nb::arg("lo"),
                  "step() for listed rows [lo, lo + len(logits)) alone; the listing stays until finish_step().")
+            .def("fill_listed", [](RB& self, nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> obs,
+                                   U8Rows masks, size_t lo, size_t hi) {
+                     if (lo > hi || hi > self.listed())
+                         throw std::invalid_argument("fill_listed: rows [lo, hi) must be in the listing");
+                     if (obs.shape(0) < hi - lo || obs.shape(1) != self.obs_width())
+                         throw std::invalid_argument("fill_listed: obs must be (at least hi - lo, obs_width) float32");
+                     if (masks.shape(0) < hi - lo || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                         throw std::invalid_argument("fill_listed: masks must be (at least hi - lo, action space) uint8");
+                     nb::gil_scoped_release release;
+                     self.fill_listed(obs.data(), masks.data(), lo, hi);
+                 }, nb::arg("obs"), nb::arg("masks"), nb::arg("lo"), nb::arg("hi"),
+                 "fill_live's observations and masks of list_live's rows [lo, hi), into the buffers' rows [0, hi - lo) "
+                 "(the rollout root's plies, when a chunk's values overflow a codebook).")
             .def("finish_step", &RB::finish_step, "End the listing step_range stepped (step() does it itself).")
             .def("fill_leaves_codes", [codes_fill](RB& self, ts::labels::ObsCodebook& book, U8Rows codes,
                                                    U8Rows masks, size_t chunk, int64_t side_slot) {
