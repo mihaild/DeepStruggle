@@ -298,11 +298,14 @@ greedy self-play games on the same seeds, one game a seed, on the build before t
 | 20 VP / final scoring / Wargames | 42.9 / 34.0 / 16.1% | 42.2 / 34.2 / 16.1% |
 | DEFCON 1, opponent's decision / own / headline | 3.0 / 0.7 / 0.7% | 3.8 / 0.7 / 0.8% |
 
-One game in eight changes, none before the mid war, and nothing in the totals moves. **An earlier line of this
+At least one game in eight changes (this record of a game is coarse, so the count is a lower bound: matched by
+seed, 17.0% of the turn-8 bank's 1,960 common seeds have a different turn-8 position on the new build, and 40
+more reach turn 8 on one build only), none before the mid war, and nothing in the totals moves. Which of the
+three fixes accounts for it is being traced from the first differing decision. **An earlier line of this
 log read the fixes as large because the turn-8 bank, rewritten on the new build, shared only 5 of 2,000 positions
-with the old one; that was the bank's collection** (positions drawn from a stream of games, 3,072 against 2,816
-needed, so one changed game shifts what follows), **not the rules**: by the start of turn 8 about 7% of games
-differ. K1 uses the rewritten bank and is not comparable with R221's and R222's. The arm trains on the fixed
+with the old one; that was a comparison of the two banks row by row** (rows are stored in collection order, so
+one game that changes or no longer reaches turn 8 shifts every later row), **not the rules**: matched by seed,
+83% of the turn-8 positions are identical. K1 uses the rewritten bank and is not comparable with R221's and R222's. The arm trains on the fixed
 rules from 20,000M and its control, the base's same windows, trained on the old ones.
 
 **Its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
