@@ -301,7 +301,27 @@ greedy self-play games on the same seeds, one game a seed, on the build before t
 At least one game in eight changes (this record of a game is coarse, so the count is a lower bound: matched by
 seed, 17.0% of the turn-8 bank's 1,960 common seeds have a different turn-8 position on the new build, and 40
 more reach turn 8 on one build only), none before the mid war, and nothing in the totals moves. Which of the
-three fixes accounts for it is being traced from the first differing decision. **An earlier line of this
+three fixes accounts for it is being traced from the first differing decision.
+
+**It is none of the three: it is an observation change that came with them** (owner's question, 2026-12-09). The
+engine diff between the two builds also holds `a3ca5c9` (2026-12-07, "owner: fix in place"): board slot 7, "a coup
+here would lose the game", was 1 for every battleground the mover can coup at DEFCON 2 and is now 0 for a US coup
+while Nuclear Subs is active -- content changed at the same width, so every checkpoint trained before it reads
+that slot differently. On the same 2,000 games, what each game met on the new build before its first seen
+difference:
+
+| | met in | of the 252 games seen to differ, met before the difference | of the 1,748 not seen to differ |
+|:---|---:|---:|---:|
+| the US decides under Nuclear Subs at DEFCON 2 (slot 7 changed) | 53.3% of games | **252 (100%)**, the only one met in 140 | 46.6% |
+| the China Card held with scoring cards needing every round (no longer offered) | 43.2% | 112 (44%) | 42.5% |
+| a headline by a player owing Missile Envy | 1 game | 0 | 1 game |
+| Missile Envy against a hand with nothing to take | 0 | 0 | 0 |
+
+The China Card's mask changes in two games of five and the greedy choice with it in none that shows; the two
+Missile Envy rulings almost never arise. The slot changes the US's reading for a turn in half of all games. In
+self-play the totals do not move (the US wins 48.2% before, 48.6% after), which does not measure what it does to
+a pre-fix network against one trained on the new slot. R223 trains on the new slot from 20,000M; its control did
+not. The running session's two-build trace of first differing decisions is to confirm this. **An earlier line of this
 log read the fixes as large because the turn-8 bank, rewritten on the new build, shared only 5 of 2,000 positions
 with the old one; that was a comparison of the two banks row by row** (rows are stored in collection order, so
 one game that changes or no longer reaches turn 8 shifts every later row), **not the rules**: matched by seed,
