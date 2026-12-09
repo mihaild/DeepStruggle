@@ -382,6 +382,15 @@ side: the seat with the bit **49.5%** (as US 48.8, as USSR 50.2; standard error 
 it on both seats, 1,000 a side, US 49.0 / USSR 51.0 -- so -0.2 as US and -0.8 as USSR against that balance. No
 measurable cost for the raw network. Ames with the bit against Ames without is running.
 
+**The bit accepted and merged** (the running session, 2026-12-09): `coup_loss_slot`, bit 16, no width. Without it
+slot 7 equals the pre-rebase build's bit for bit (2,952 saved positions, five feature sets, both sides); with it
+the slot is 1 exactly where the mover can coup and the coup ends the game (an unpayable Cuban Missile Crisis
+against it, or DEFCON 2 and a coup that lowers it) -- 98,908 slot values checked against executing the coup on a
+copy. The base's greedy games on the two builds again, all 2,826 seeds: 2,685 identical, 140 identical but for
+the scoring card the China Card rule now plays without asking, and 1 that differs by that rule itself (turn 10,
+the old build offered the China Card with scoring cards still held and the network played it). None parts on
+slot 7. The turn-8 bank rewritten on the fixed build is identical by seed to the old build's.
+
 **Decided (owner, 2026-12-09): the corrected slot becomes a feature bit** -- "We want this as observation, but
 obviously we should never run model on observations it was not trained on." A seat without the bit reads the
 slot as before `a3ca5c9`; new from-scratch runs take the bit by default; every existing checkpoint has none.
