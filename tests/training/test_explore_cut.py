@@ -22,7 +22,7 @@ import ts_engine as ts
 from ai.models.ladder_net import temperature_value_inputs, with_value_inputs
 from ai.training import train as train_cli
 from ai.training.afterstate_critic import missing_last_moments, next_decision_targets
-from ai.training.nash_pg import _value_only, _vp_only
+from ai.training.nash_pg import PredealRows, _value_only, _vp_only
 from ai.training.temperature_pairs import headline_choice_rows
 from tests.training.test_afterstate_advantage import _gae_numpy
 from tests.training.test_explore_windows import WINDOWS, _no_launch, _trainer, fixed_threads  # noqa: F401
@@ -267,6 +267,46 @@ def test_the_boundary_row_is_the_pre_deal_step(fixed_threads: Any) -> None:
             assert rvp[k, e] == pytest.approx(want_vp, abs=1e-6)
             boundary_moves += int(k == c)
     assert boundary_moves > 0
+
+
+@pytest.mark.parametrize("chunk", [32768, 7])
+def test_the_batched_read_is_a_read_at_each_park(fixed_threads: Any, chunk: int) -> None:
+    """The rollout's cut values are read in a few batches after its last step (one host copy a rollout): on a hand-built
+    rollout of real park views -- several parks a step, steps with none, a park dropped (a game that ended at its park),
+    batches split mid-step -- each step's values are the separate forward of that step's kept parks at nobody's inputs
+    (the read at each park the batching replaced) within float noise, NaN everywhere else."""
+    t = _trainer(explore_cut=True, envs=16, buffer_size=160)
+    t.collect_rollouts()
+    w = t.buffer.obs_dim
+    rows = [PredealRows(pd.step, pd.envs, pd.us[:, :w], pd.ussr[:, :w]) for pd in t._predeal_rows]
+    keep = [np.ones(r.envs.size, dtype=bool) for r in rows]
+    multi = next(i for i, r in enumerate(rows) if r.envs.size > 1)
+    keep[multi][0] = False
+    assert sum(r.envs.size for r in rows) > chunk or chunk > 1000
+    got_win, got_vp = t._read_cut_values(rows, keep, chunk=chunk)
+    want_win = np.full_like(got_win, np.nan)
+    want_vp = np.full_like(got_vp, np.nan)
+    for r, k in zip(rows, keep):
+        envs = r.envs[k]
+        n = int(envs.size)
+        x = with_value_inputs(torch.cat([r.us[k], r.ussr[k]]).float(),
+                              temperature_value_inputs(torch.full((2 * n,), 0.3), torch.full((2 * n,), 0.3)))
+        with torch.no_grad():
+            vw, vv = _value_only(t.active_net, x).reshape(-1).numpy(), _vp_only(t.active_net, x).reshape(-1).numpy()
+        want_win[0, r.step, envs], want_win[1, r.step, envs] = vw[:n], vw[n:]
+        want_vp[0, r.step, envs], want_vp[1, r.step, envs] = vv[:n], vv[n:]
+    assert np.array_equal(np.isfinite(got_win), np.isfinite(want_win))
+    assert np.array_equal(np.isfinite(got_vp), np.isfinite(want_win))
+    assert not np.isfinite(got_win[:, rows[multi].step, rows[multi].envs[0]]).any()
+    assert int(np.isfinite(got_win[0]).sum()) == sum(int(k.sum()) for k in keep) > 0
+    np.testing.assert_allclose(got_win, want_win, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(got_vp, want_vp, rtol=0, atol=1e-6)
+    all_win, _ = t._read_cut_values(rows, chunk=chunk)               # keep None: every park
+    assert int(np.isfinite(all_win[0]).sum()) == sum(r.envs.size for r in rows)
+    with pytest.raises(ValueError, match="keep flags"):
+        t._read_cut_values(rows, keep[:-1])
+    empty_win, empty_vp = t._read_cut_values([])
+    assert np.isnan(empty_win).all() and np.isnan(empty_vp).all() and empty_win.shape == got_win.shape
 
 
 def test_metrics_and_the_update(fixed_threads: Any) -> None:

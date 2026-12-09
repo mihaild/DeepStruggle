@@ -276,7 +276,8 @@ inputs say who explores this turn (the pre-deal row the next turn's) and the pla
 read only the rows sampled at 1, each side's mean over its own, the advantages normalised over them; the critic every
 row (`tests/training/test_explore_windows.py`). `--explore-cut` (part 2, owner 2026-12-08) cuts every return at each turn
 boundary that does not end the game -- the row of the move ending the turn, where the pre-deal park is filed -- and
-continues each side's chain from its pre-deal win / VP value read at rollout time at nobody's inputs (0.7, 0.7),
+continues each side's chain from its pre-deal win / VP value at nobody's inputs (0.7, 0.7), read by the rollout
+network in a few batches after the rollout's last step (one host copy a rollout, not a forward a step: 2026-12-09),
 whatever the next turn's draw: `ts.gae_per_player` / `ts.vp_returns_per_player`'s `cut_boot`, and the afterstate rows'
 targets (`next_decision_targets`' `cut_boot`); the pre-deal rows keep the next turn's first return, itself cut at that
 turn's end (`tests/training/test_explore_cut.py`).
