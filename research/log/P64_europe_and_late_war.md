@@ -243,6 +243,22 @@ the gap between the top two hardly moves, so it is the tail that falls away.
 * **The outputs do not run away:** a tenth to a sixth wider in 800M and slowing, as a push that fades with the
   probability it pushes on would give.
 
+**Second and last read, 21,600M: further behind.** SWA of 21,520-21,600M against the base's same window:
+
+| | R222 | the base |
+|:---|---:|---:|
+| greedy head to head, 2,000 deals a side | **46.5%** (as US 45.7, as USSR 47.2; against the base's own seat balance -4.4 / -2.7) | |
+| J1's best / B6's soup | 66.0% / 60.0% | 69.7% / 63.9% |
+| K1, 2,000 turn-8 positions | 49.3% ± 0.5 | |
+| both sampling at 0.3 | 47.7% (as US 45.7, as USSR 49.7; against the base's balance at 0.3 -1.5 / -2.9) | |
+| greedy against its own play at 0.3 | 51.2% | 50.3% |
+
+Entropy at temperature 1 / as sampled 0.728 / 0.200 (as sampled down 22% from the start). The logits' standard
+deviation 2.61 | 2.62 against the base's 2.38 | 2.27 (US | USSR), still creeping; the gap between the top two
+1.97 | 1.90 against 1.98 | 1.66. The arm ended at its last step, under the 48% line: **47.7% then 46.5% greedy,
+3 to 4 points under the base against both references, and level from turn 8 (49.7%, 49.3%).** Sharp-only games
+with the zero-avoiding term off lose strength steadily, and in the first seven turns.
+
 **Does it play longer plans?** (owner's question; 2,000 greedy self-play games of each 20,720-20,800M SWA on the
 same deals, a session probe.)
 
