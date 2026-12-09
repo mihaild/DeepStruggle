@@ -8,6 +8,7 @@
 #include "ts/engine.hpp"
 #include "ts/map_data.hpp"
 #include "ts/observation.hpp"
+#include "ts/card_handlers.hpp"
 #include "ts/ops.hpp"
 #include "ts/space_race.hpp"
 
@@ -494,10 +495,30 @@ bool coup_loses_base(const ts::GameState& s, ts::Player p, uint8_t c) {
     return s.defcon <= 2 && ts::MapData::get_country(c).battleground && ts::Operations::can_coup(s, p, c);
 }
 
-// The rule computed independently of coup_loses_game: make the coup on a copy and see whether the game ended in the
-// coupers loss by the crisis or by DEFCON 1. `other_end` counts coups that ended the game some other way.
+// Whether p is choosing a coup target now: an Ops coup's target (op mode COUP) or an Event's own coup (Che, Ortega).
+bool choosing_coup_target(const ts::GameState& s, ts::Player p) {
+    const auto& ctx = s.ctx();
+    if (ctx.decision_type != ts::DecisionType::POINT_NODE || ctx.decision_player != p) return false;
+    if (ctx.resolving_card == ts::card_ids::CHE || ctx.resolving_card == ts::card_ids::ORTEGA_ELECTED_IN_NICARAGUA) {
+        return true;
+    }
+    return ctx.resolving_card == 0 && s.current_phase != ts::Phase::SETUP && ctx.op_mode == ts::OpMode::COUP;
+}
+
+// Whether p may coup c now: at its own choice of a coup target, what the decision's mask offers; else can_coup.
+bool may_coup(const ts::GameState& s, ts::Player p, uint8_t c) {
+    if (!choosing_coup_target(s, p)) return ts::Operations::can_coup(s, p, c);
+    uint8_t mask[256] = {};
+    size_t n = 0;
+    ts::ActionMask::generate_mask(s, mask, &n);
+    ASSERT_EQ(n, 84u);
+    return mask[c] != 0;
+}
+
+// The rule computed independently of coup_loses_game: if p may coup c now, make the coup on a copy and see whether
+// the game ended in the coupers loss by the crisis or by DEFCON 1. `other_end` counts coups that ended it otherwise.
 bool coup_ends_game(const ts::GameState& s, ts::Player p, uint8_t c, size_t& other_end) {
-    if (!ts::Operations::can_coup(s, p, c)) return false;
+    if (!may_coup(s, p, c)) return false;
     ts::GameState t = s;
     ts::Operations::execute_coup(t, p, c, 1, 1);
     if (t.current_phase != ts::Phase::GAME_OVER) return false;
@@ -522,10 +543,12 @@ size_t check_coup_slot(const ts::GameState& s, ts::Player p, uint32_t extra, siz
         const uint8_t c = static_cast<uint8_t>(j / ts::V23_BOARD_FEATURES);
         ASSERT_EQ(base[j], coup_loses_base(s, p, c) ? 1.0f : 0.0f);
         ASSERT_EQ(with[j], coup_ends_game(s, p, c, other_end) ? 1.0f : 0.0f);
+        if (with[j] > 0.0f) ASSERT_TRUE(may_coup(s, p, c));      // never a country it cannot coup now
         moved += base[j] != with[j];
     }
-    // Only a crisis against the perspective, or the US under Nuclear Subs, ever moves it.
-    if (!ts::cuban_missile_crisis_against(s, p) &&
+    // Only a crisis against the perspective, the US under Nuclear Subs, or its own choice of a coup target (which can
+    // offer fewer than can_coup) ever moves it.
+    if (!ts::cuban_missile_crisis_against(s, p) && !choosing_coup_target(s, p) &&
         !(p == ts::Player::US && s.has_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE))) {
         ASSERT_EQ(moved, 0u);
     }
@@ -649,6 +672,73 @@ TEST(ObservationFeatures, CoupLossSlotUnderAnUnpaidCrisisMarksEveryCoup) {
     ASSERT_EQ(other, 0u);
 }
 
+TEST(ObservationFeatures, CoupLossSlotAtAnEventsCoupMarksOnlyItsTargets) {
+    // Che offers the USSR coups in non-battlegrounds of Central / South America and Africa. At DEFCON 2 the base marks
+    // the battlegrounds it can coup -- which Che does not offer -- and the bit marks nothing outside Che's targets; under
+    // a crisis the USSR cannot pay, every target Che offers is fatal and is marked, and still nothing outside them.
+    namespace cid = ts::countries;
+    const auto US = ts::Player::US, USSR = ts::Player::USSR;
+    ts::GameState s{};
+    ts::Engine::init_game(s, 5);
+    s.current_phase = ts::Phase::ACTION_ROUND;
+    s.turn = 5;
+    s.defcon = 2;
+    const uint8_t colombia = cid::COLOMBIA;                                     // non-battleground, South America
+    const uint8_t venezuela = ts::MapData::get_country_by_name("Venezuela");   // battleground, South America
+    const uint8_t nigeria = ts::MapData::get_country_by_name("Nigeria");       // battleground, Africa
+    for (uint8_t c : {colombia, venezuela, nigeria}) s.countries[c].us_influence = 2;
+    ASSERT_TRUE(!ts::MapData::get_country(colombia).battleground && ts::MapData::get_country(venezuela).battleground);
+    ASSERT_FALSE(ts::CardHandlers::trigger_event(s, ts::card_ids::CHE, USSR));
+    ASSERT_TRUE(s.ctx().decision_type == ts::DecisionType::POINT_NODE && s.ctx().decision_player == USSR);
+    uint8_t targets[84];
+    ASSERT_TRUE(ts::ActionMask::coup_choice_targets(s, targets));
+    ASSERT_EQ(targets[colombia], 1);
+    ASSERT_EQ(targets[venezuela], 0);
+    ASSERT_TRUE(ts::Operations::can_coup(s, USSR, venezuela) && ts::Operations::can_coup(s, USSR, nigeria));
+    ASSERT_EQ(coup_slot(s, USSR, 0, venezuela), 1.0f);                      // the base: a coupable battleground
+    ASSERT_EQ(coup_slot(s, USSR, 0, nigeria), 1.0f);
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, venezuela), 0.0f);    // not on offer
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, nigeria), 0.0f);
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, colombia), 0.0f);     // offered, and not a battleground
+    size_t other = 0;
+    ASSERT_GT(check_coup_slot(s, USSR, 0, other), 1u);
+    // The US, observing the USSR's choice, keeps can_coup: its own coups are not this decision's.
+    check_coup_slot(s, US, 0, other);
+    // An unpaid crisis against the USSR: Che's coups are fatal, and the slot marks exactly them.
+    s.set_flag(ts::effect_bits::CMC_ACTIVE_US);
+    s.countries[cid::CUBA].ussr_influence = 0;
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, colombia), 1.0f);
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, venezuela), 0.0f);
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, nigeria), 0.0f);
+    const auto w = obs(s, USSR, of::COUP_LOSS_SLOT);
+    for (uint8_t c = 0; c < 84; ++c) ASSERT_EQ(slot(w, c, of::BOARD_COUP_LOSES), targets[c] ? 1.0f : 0.0f);
+    check_coup_slot(s, USSR, 0, other);
+    ASSERT_EQ(other, 0u);
+}
+
+TEST(ObservationFeatures, CoupLossSlotAtOrtegasCoupMarksOnlyItsTargets) {
+    // Ortega Elected in Nicaragua: one free USSR coup next to Nicaragua. At DEFCON 2 Cuba (a battleground next to it)
+    // is fatal and marked; Panama, a battleground the USSR could otherwise coup, is not offered and not marked.
+    namespace cid = ts::countries;
+    const auto USSR = ts::Player::USSR;
+    ts::GameState s{};
+    ts::Engine::init_game(s, 5);
+    s.current_phase = ts::Phase::ACTION_ROUND;
+    s.turn = 5;
+    s.defcon = 2;
+    const uint8_t panama = ts::MapData::get_country_by_name("Panama");
+    for (uint8_t c : {cid::CUBA, panama}) s.countries[c].us_influence = 1;
+    ASSERT_FALSE(ts::CardHandlers::trigger_event(s, ts::card_ids::ORTEGA_ELECTED_IN_NICARAGUA, USSR));
+    ASSERT_TRUE(s.ctx().decision_type == ts::DecisionType::POINT_NODE && s.ctx().decision_player == USSR);
+    ASSERT_TRUE(ts::Operations::can_coup(s, USSR, panama) && ts::MapData::get_country(panama).battleground);
+    ASSERT_EQ(coup_slot(s, USSR, 0, panama), 1.0f);
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, panama), 0.0f);
+    ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, cid::CUBA), 1.0f);
+    size_t other = 0;
+    ASSERT_GT(check_coup_slot(s, USSR, 0, other), 0u);
+    ASSERT_EQ(other, 0u);
+}
+
 TEST(ObservationFeatures, CoupLossSlotOverRandomGamesIsTheCoupsOwnOutcome) {
     // Every position of 16 random games, both sides, alone and with E9's default view bits, against the coup itself
     // (made on a copy): as played, and in three variants that meet the rule far more often than random play does --
@@ -656,10 +746,17 @@ TEST(ObservationFeatures, CoupLossSlotOverRandomGamesIsTheCoupsOwnOutcome) {
     // Nuclear Subs at DEFCON <= 2 where each side can pay.
     const uint32_t e9 = of::HEADLINE_REVEAL | of::OPP_EVENT_GATED | of::UNCAPPED_DEFICIT | of::HONEST_CONTEXT |
                         of::RELATIVE_EFFECTS;
-    size_t moved = 0, other_end = 0, positions = 0;
+    size_t moved = 0, other_end = 0, positions = 0, coup_choices = 0, narrower = 0;
     for (uint64_t seed = 1; seed <= 16; ++seed) {
         random_game(seed, [&](const ts::GameState& t, const uint8_t*, uint16_t) {
             ++positions;
+            for (ts::Player p : {ts::Player::US, ts::Player::USSR}) {
+                if (!choosing_coup_target(t, p)) continue;
+                ++coup_choices;
+                for (uint8_t c = 0; c < 84; ++c) {
+                    if (ts::Operations::can_coup(t, p, c) && !may_coup(t, p, c)) { ++narrower; break; }
+                }
+            }
             ts::GameState subs = t;
             subs.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE);
             subs.defcon = std::min<uint8_t>(subs.defcon, 2);
@@ -682,6 +779,41 @@ TEST(ObservationFeatures, CoupLossSlotOverRandomGamesIsTheCoupsOwnOutcome) {
     ASSERT_GT(positions, 1000u);
     ASSERT_GT(moved, 0u);
     // A coup that ends the game another way (Yuri and Samantha's VP to the USSR's 20) is not a loss the slot names.
-    std::cout << "  coup loss slot: " << positions << " positions, " << moved << " slots moved, " << other_end
+    ASSERT_GT(coup_choices, 0u);
+    std::cout << "  coup loss slot: " << positions << " positions, " << coup_choices << " coup-target choices ("
+              << narrower << " offering fewer than can_coup), " << moved << " slots moved, " << other_end
               << " coups ending the game otherwise\n";
+}
+
+TEST(ObservationFeatures, CoupLossSlotAtEveryCoupChoiceOfManyGames) {
+    // Every coup-target choice of 400 random games -- Ops coups, the region-locked free coups (Junta, Tear Down This
+    // Wall) and the Events' own (Che, Ortega) -- as played and with Nuclear Subs at DEFCON <= 2 and both crises in
+    // force, against the coup made on a copy, among the targets the decision's mask offers.
+    namespace cid = ts::countries;
+    size_t choices = 0, narrower = 0, moved = 0, other_end = 0;
+    for (uint64_t seed = 1; seed <= 400; ++seed) {
+        random_game(seed, [&](const ts::GameState& t, const uint8_t*, uint16_t) {
+            const ts::Player p = t.ctx().decision_player;
+            if (p == ts::Player::NONE || !choosing_coup_target(t, p)) return;
+            ++choices;
+            for (uint8_t c = 0; c < 84; ++c) {
+                if (ts::Operations::can_coup(t, p, c) && !may_coup(t, p, c)) { ++narrower; break; }
+            }
+            ts::GameState v = t;
+            v.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE | ts::effect_bits::CMC_ACTIVE_US | ts::effect_bits::CMC_ACTIVE_USSR);
+            v.defcon = std::min<uint8_t>(v.defcon, 2);
+            ts::GameState paid = v;
+            paid.countries[cid::CUBA].ussr_influence = std::max<uint8_t>(paid.countries[cid::CUBA].ussr_influence, 2);
+            paid.countries[cid::TURKEY].us_influence = std::max<uint8_t>(paid.countries[cid::TURKEY].us_influence, 2);
+            for (ts::Player q : {ts::Player::US, ts::Player::USSR}) {
+                moved += check_coup_slot(t, q, 0, other_end);
+                moved += check_coup_slot(v, q, 0, other_end);
+                moved += check_coup_slot(paid, q, 0, other_end);
+            }
+        });
+    }
+    ASSERT_GT(choices, 1000u);
+    ASSERT_GT(narrower, 0u);
+    std::cout << "  coup choices: " << choices << " (" << narrower << " offering fewer than can_coup), " << moved
+              << " slots moved, " << other_end << " coups ending the game otherwise\n";
 }

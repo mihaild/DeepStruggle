@@ -86,12 +86,13 @@ public:
     // Whether p's coup in country_id lowers DEFCON: a battleground, unless Nuclear Subs spares a US
     // coup. The one statement of the rule, read by execute_coup and by coup_loses_game.
     static bool coup_lowers_defcon(const GameState& state, Player p, uint8_t country_id) noexcept;
-    // Whether p's coup in country_id would end the game in p's loss, as execute_coup plays it: p can coup
-    // there (can_coup, the mask's own test of a coup target), and either a Cuban Missile Crisis is in force
-    // against p that it cannot pay off (cuban_missile_crisis_against, can_pay_off_cuban_missile_crisis: any
-    // coup then loses), or DEFCON is at 2 or below and the coup lowers it (coup_lowers_defcon; a crisis p
-    // can pay is paid by the coup, which then lowers DEFCON as usual). The observation's board slot 7
-    // reads it under obs_features::COUP_LOSS_SLOT (the base slot is the pre-2026-12-07 one).
+    // Whether p's coup in country_id, if made, would end the game in p's loss, as execute_coup plays it:
+    // either a Cuban Missile Crisis is in force against p that it cannot pay off (cuban_missile_crisis_against,
+    // can_pay_off_cuban_missile_crisis: any coup then loses), or DEFCON is at 2 or below and the coup lowers
+    // it (coup_lowers_defcon; a crisis p can pay is paid by the coup, which then lowers DEFCON as usual).
+    // Whether p may make that coup is the caller's question: the observation's board slot 7 under
+    // obs_features::COUP_LOSS_SLOT asks it of the targets the decision in progress offers p
+    // (ActionMask::coup_choice_targets) or, at any other decision, of can_coup.
     static bool coup_loses_game(const GameState& state, Player p, uint8_t country_id) noexcept;
 
     // Realignment Rolls

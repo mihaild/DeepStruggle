@@ -107,8 +107,9 @@ are cited from elsewhere; keep them.
     ([`engine/AGENTS.md`](../engine/AGENTS.md) §26); `hypothesis_rows` / `place_hand` need nothing new, since the hands
     they deal are the hidden cards.
     `OBS_FEATURE_COUP_LOSS_SLOT` (bit 16, owner 2026-12-09) is an observation bit of no width: board slot 7 ("a coup
-    here loses the game") is `Operations::coup_loses_game` -- an unpaid Cuban Missile Crisis against the mover marks
-    every coup target, otherwise a DEFCON-lowering coup at DEFCON <= 2 (Nuclear Subs spares the US's); clear, the slot
+    here loses the game") is `Operations::coup_loses_game` among the coups the mover may make now (at its own coup-target
+    choice only the targets it offers, `ActionMask::coup_choice_targets`) -- an unpaid Cuban Missile Crisis against the
+    mover marks every one, otherwise a DEFCON-lowering coup at DEFCON <= 2 (Nuclear Subs spares the US's); clear, the slot
     every network before 2026-12-07 read ([`engine/AGENTS.md`](../engine/AGENTS.md) §28). The wasm page exports it by
     name with the other bits and observes each model in its own recorded set.
     `OBS_FEATURE_LAST_PLAY` (bit 14, P59, owner 2026-11-29) is a block of 176 floats, the opponent's last completed

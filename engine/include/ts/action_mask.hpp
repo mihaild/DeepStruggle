@@ -58,6 +58,14 @@ public:
     // Writes exactly 212 uint8 flags (1 = legal, 0 = illegal) into mask_212.
     static void generate_flat_mask_212(const GameState& state, uint8_t* mask_212) noexcept;
 
+    // The coup targets the decision in progress offers its decider, when it is the choice of a coup target --
+    // written to out_84 (1 offered, 0 not) with true; false, out_84 untouched, at any other decision. An Ops
+    // coup's (op mode COUP: can_coup, a region-locked free coup -- Junta, Tear Down This Wall -- kept to its
+    // region) or an Event's own coup (Che, Ortega Elected in Nicaragua: the Event's targets,
+    // CardHandlers::get_event_action_mask). The mask's coup-target generation is the same code, so the two
+    // agree; the observation's board slot 7 reads it under obs_features::COUP_LOSS_SLOT.
+    static bool coup_choice_targets(const GameState& state, uint8_t* out_84) noexcept;
+
     // Decodes a flat action index [0..211] into a concrete MicroAction
     static MicroAction decode_flat_action_212(const GameState& state, uint16_t action_idx) noexcept;
 

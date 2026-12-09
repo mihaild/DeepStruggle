@@ -14,6 +14,23 @@ namespace ts {
 
 namespace {
 
+// An Ops coup's targets for p: can_coup, and a region-locked free coup (Junta, Tear Down This Wall) kept to its region.
+// The mask's and ActionMask::coup_choice_targets' one statement of them.
+void ops_coup_targets(const GameState& state, Player p, uint8_t* mask_out) noexcept {
+    const auto& ctx = state.ctx();
+    Operations::get_coup_target_mask(state, p, mask_out);
+    if (free_action::region_locked(ctx.pending_op_card, ctx.event_granted_ops)) {
+        for (uint8_t i = 0; i < 84; ++i) {
+            const auto& c = MapData::get_country(i);
+            if (ctx.pending_op_card == card_ids::JUNTA) {
+                if (c.region != Region::CENTRAL_AMERICA && c.region != Region::SOUTH_AMERICA) mask_out[i] = 0;
+            } else if (c.region != Region::EUROPE) {
+                mask_out[i] = 0;
+            }
+        }
+    }
+}
+
 // The action rounds `p` has left this turn, this one included (StateMachine::action_rounds_this_turn).
 uint8_t action_rounds_left(const GameState& state, Player p) noexcept {
     const uint8_t cap = StateMachine::action_rounds_this_turn(state, p);
@@ -484,17 +501,7 @@ void ActionMask::generate_mask(const GameState& state, uint8_t* mask_out, size_t
 
             // Standard Op Mode Node Selection
             if (ctx.op_mode == OpMode::COUP) {
-                Operations::get_coup_target_mask(state, p, mask_out);
-                if (free_action::region_locked(ctx.pending_op_card, ctx.event_granted_ops)) {
-                    for (uint8_t i = 0; i < 84; ++i) {
-                        const auto& c = MapData::get_country(i);
-                        if (ctx.pending_op_card == card_ids::JUNTA) {
-                            if (c.region != Region::CENTRAL_AMERICA && c.region != Region::SOUTH_AMERICA) mask_out[i] = 0;
-                        } else if (c.region != Region::EUROPE) {
-                            mask_out[i] = 0;
-                        }
-                    }
-                }
+                ops_coup_targets(state, p, mask_out);
             } else if (ctx.op_mode == OpMode::REALIGN) {
                 Operations::get_realign_target_mask(state, p, mask_out);
                 Operations::mask_region_budget(state, p, /*influence=*/false, mask_out);
@@ -992,6 +999,22 @@ int16_t ActionMask::encode_micro_action_212(const GameState& state, const MicroA
         default:
             return -1;
     }
+}
+
+bool ActionMask::coup_choice_targets(const GameState& state, uint8_t* out_84) noexcept {
+    const auto& ctx = state.ctx();
+    if (ctx.decision_type != DecisionType::POINT_NODE || ctx.decision_player == Player::NONE) return false;
+    if (ctx.resolving_card == card_ids::CHE || ctx.resolving_card == card_ids::ORTEGA_ELECTED_IN_NICARAGUA) {
+        // The Event's own coup: its targets are what generate_mask's POINT_NODE asks the card for.
+        uint8_t buf[256] = {};
+        size_t n = 84;
+        CardHandlers::get_event_action_mask(state, buf, &n);
+        std::memcpy(out_84, buf, 84);
+        return true;
+    }
+    if (ctx.resolving_card != 0 || state.current_phase == Phase::SETUP || ctx.op_mode != OpMode::COUP) return false;
+    ops_coup_targets(state, ctx.decision_player, out_84);
+    return true;
 }
 
 } // namespace ts
