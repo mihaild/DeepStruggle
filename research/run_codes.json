@@ -4926,6 +4926,40 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R223": {
+   "description": "Exploring windows: every move at 0.3 except each turn's explorer (nobody / US / USSR, a third each) at 1, headlines following the draw; the policy terms only on rows sampled at 1; every return cut at the turn boundary and continued from the pre-deal value at the nobody inputs (--explore-windows --explore-headline draw --policy-temp1-only --explore-cut) -- P64 change 3c, a branch of E9-A48-R219-S45 from 20,000M to 22,400M (owner, 2026-12-08).",
+   "first": "E9-A48-R219-S45@20000M+R223_20261209_122827",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "side_independent_update": true,
+    "zero_avoid_temp1_only": true,
+    "explore_windows": true,
+    "explore_headline": "draw",
+    "policy_temp1_only": true,
+    "explore_cut": true,
+    "block_lambda": "off",
+    "lr_schedule": "cosine",
+    "lr_schedule_start": 4800000000,
+    "lr_schedule_span": 4800000000,
+    "lr_min": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -5365,7 +5399,8 @@
   "E9-A48-R219-S45_20261203_222755": "E9-A48-R219-S45",
   "E9-A48-R219-S45@20000M+R220_20261208_092129": "E9-A48-R219-S45@20000M+R220",
   "E9-A48-R219-S45@20000M+R221_20261208_123744": "E9-A48-R219-S45@20000M+R221",
-  "E9-A48-R219-S45@20000M+R222_20261208_230718": "E9-A48-R219-S45@20000M+R222"
+  "E9-A48-R219-S45@20000M+R222_20261208_230718": "E9-A48-R219-S45@20000M+R222",
+  "E9-A48-R219-S45@20000M+R223_20261209_122827": "E9-A48-R219-S45@20000M+R223"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
