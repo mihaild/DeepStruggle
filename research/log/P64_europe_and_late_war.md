@@ -419,6 +419,12 @@ of the turn a game ended in (entropy at 1 / as sampled, the US's win rate, DEFCO
 headline): nobody 0.852 / 0.246, 48.8%, 2.2 / 4.1 / 1.6%; the US explores 0.838 / 0.538, 40.8%, 7.4 / 5.3 / 1.4%;
 the USSR explores 0.844 / 0.533, 58.5%, 9.1 / 7.3 / 1.4%. Within noise of the void launch's same check.
 
+**Continued in place from 20,490.6M on a faster cut** (owner's request to the running session): the park rows
+are read once a rollout on the device instead of twice a step through the host (28% of the rollout's time). The
+cut values agree to 5e-4 (4e-7 in full precision), the run is bit for bit the same with the cut off, flags and
+learning rate unchanged; 90.8k steps a second from then on, value loss and clip fraction continuous across the
+stop.
+
 **(The void first launch) its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045
 against 0.085; entropy at temperature 1 0.840 (the base 0.879), as sampled 0.437. By the draw of the turn a game
