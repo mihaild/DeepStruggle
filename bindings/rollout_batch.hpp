@@ -207,6 +207,22 @@ public:
     // and legal masks, row-major, into caller buffers of live() * obs_width() floats and
     // live() * FLAT_ACTION_SPACE_SIZE bytes; returns the count and remembers the order for step().
     size_t fill_live(float* obs, uint8_t* masks);
+    // fill_live's listing alone, nothing written: the live rows in fill_live's order, except that with `chunk` > 0
+    // each run of `chunk` rows of that order lists the rows whose acting side is the US first and then the others,
+    // each part in order -- the order a side-split network's batch is split in (LadderNet._routed: per chunk of
+    // rows, the US rows' index_select then the USSR rows'). `us_rows` gets each chunk's US count. step() reads its
+    // logits in this listing. The rows and what step() does to each are fill_live's; only the order differs.
+    size_t list_live_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
+    uint32_t listed_row(size_t j) const noexcept { return live_order_[j]; }   // the j-th row the last listing wrote
+    // fill_leaves' listing alone, by side as list_live_by_side lists the live rows: each chunk's leaves read from the
+    // US side first (`leaf_side`), then the others. set_leaf_values() reads its values in this listing.
+    size_t list_leaves_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
+    // The side a leaf row's observation is read from (fill_leaves): its decider's under Leaf::kDecider (but at the
+    // park), else the root mover's.
+    Player leaf_side(const Row& r) const noexcept {
+        return cfg_.leaf == Leaf::kDecider && !r.parked ? acting_player(r.state) : movers_[r.position];
+    }
+    const Config& config() const noexcept { return cfg_; }
     // Advance every row fill_live listed by the masked argmax of its logits row
     // (count x FLAT_ACTION_SPACE_SIZE), the guard applied, then settle what the player does not
     // control; count boundaries; mark terminal rows and rows at their horizon done.

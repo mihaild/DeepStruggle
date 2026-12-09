@@ -208,6 +208,63 @@ def test_cuda_graphs_agree_with_the_eager_root() -> None:
     assert root.choose(states) == eager
 
 
+def test_the_eager_field_in_the_spec() -> None:
+    _, cfg, label = rollout_spec_config("rollout:m.pt:4:64:4:z2:earlier:own:keyed:aligned:box4:race16:eager")
+    assert cfg.eager and cfg.race == 16
+    assert label == rollout_spec_config("rollout:m.pt:4:64:4:z2:earlier:own:keyed:aligned:box4:race16")[2]
+    assert not rollout_spec_config("rollout:m.pt:4:64")[1].eager
+    assert RolloutRoot(_model(), RolloutConfig())._exact is None          # the CPU root is the eager forward
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("net,rows", [("side_nets", 4096), ("side_nets", 64), ("ladder", 64), ("side_heads", 4096),
+                                      ("coldwar", 4096)])
+def test_the_exact_plies_are_the_eager_root_bit_for_bit(net: str, rows: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_ExactPlies (the default on a GPU) runs every ply's rows as the eager forward does -- coded observations, the
+    host's side split, CUDA graphs at the exact batch sizes -- so the picks and every candidate's statistics are the
+    eager root's exactly, through enough batches that the graphs are captured and replayed -- also when a ply's rows
+    span several network calls (`rows`, the eager forward's chunk)."""
+    monkeypatch.setattr(rollout_root, "_ROWS", rows)
+    dev = torch.device("cuda")
+    torch.manual_seed(5)
+    model = (create_coldwar_net_v2("cpu") if net == "coldwar" else
+             create_ladder_net("cpu", **_LADDER, **({net: True} if net.startswith("side") else {}))).to(dev).eval()
+    states = _states(24, advance=80)
+    cfg = dict(k=3, worlds=8, horizon=2, rule="z2", stop="earlier", leaf_side="own", keyed=True, aligned=True,
+               race=4)
+    runs = {}
+    for eager in (True, False):
+        root = RolloutRoot(model, RolloutConfig(**cfg, eager=eager), device=dev)
+        assert (root._exact is None) == eager
+        out = []
+        for seed in range(4):
+            root.reseed(seed)
+            out.append((root.choose(states), root.last_stats, root.rows))
+        runs[eager] = out
+        if not eager:
+            ex = root._exact
+            assert ex is not None and ex.split == (net == "side_nets")
+            assert (ex.captures > 0 and ex.replays > 0) == (net in ("side_nets", "ladder"))
+    assert runs[False] == runs[True]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_the_exact_plies_with_a_leaf_network_are_the_eager_root_bit_for_bit() -> None:
+    """A leaf network (P33a) reads the leaves through its own coded rows and side split, exactly as eagerly."""
+    dev = torch.device("cuda")
+    torch.manual_seed(6)
+    model = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    leaf = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    states = _states(24, advance=80)
+    out = []
+    for eager in (True, False):
+        root = RolloutRoot(model, RolloutConfig(k=3, worlds=8, horizon=2, seed=2, leaf_side="own", eager=eager),
+                           device=dev, leaf_model=leaf)
+        assert eager or (root._exact_leaf is not None and root._exact_leaf.model is leaf)
+        out.append([(root.choose(states), root.last_stats, root.rows) for _ in range(3)])
+    assert out[0] == out[1]
+
+
 def test_racing_spends_fewer_rows_and_picks_only_candidates_left_in_the_race() -> None:
     states = _states(24)
     whole = RolloutRoot(_model(), RolloutConfig(k=4, worlds=8, horizon=1, rule="argmax", seed=5))

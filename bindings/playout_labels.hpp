@@ -31,6 +31,7 @@
 
 #include "ts/action_mask.hpp"
 #include "ts/game_state.hpp"
+#include "rollout_batch.hpp"
 #include "ts/scoring.hpp"
 
 namespace ts::labels {
@@ -68,6 +69,18 @@ private:
 // OpenMP team. Returns false if the codebook overflowed.
 bool encode_observations(const GameState* states, size_t n, uint32_t features, ObsCodebook& book,
                          uint8_t* codes);
+
+// The rollout root's ply rows as codes (ai/search/rollout_root.py's exact plies): `batch`'s live rows listed by
+// RolloutBatch::list_live_by_side(chunk, us_rows), and each listed row's observation -- from its acting side, in the
+// batch's feature set, exactly fill_live's -- written as its codes in `book`, with its legal mask, into caller buffers
+// of rows x obs_width() bytes and rows x FLAT_ACTION_SPACE_SIZE bytes. `side_slot` >= 0 checks every row's
+// observation at that index (the network's I_AM_US) against the side it was listed under. Returns the rows listed;
+// SIZE_MAX if the codebook overflowed, SIZE_MAX - 1 if a row's side slot disagreed with its listing.
+size_t rollout_fill_live_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
+                               uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows);
+// The same for the leaves (RolloutBatch::list_leaves_by_side; fill_leaves' observations, each from its leaf side).
+size_t rollout_fill_leaves_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
+                                 uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows);
 
 struct Config {
     uint32_t features = 0;      // obs_features of the network that plays

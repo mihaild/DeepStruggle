@@ -1487,6 +1487,32 @@ NB_MODULE(ts_engine, m) {
                                    nb::ndarray<nb::numpy, float, nb::ndim<2>>(obs, 2, so, own_o),
                                    nb::ndarray<nb::numpy, uint8_t, nb::ndim<2>>(masks, 2, sm, own_m));
         };
+        using U8Rows = nb::ndarray<uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+        auto codes_fill = [](RB& self, ts::labels::ObsCodebook& book, U8Rows codes, U8Rows masks, size_t chunk,
+                             int64_t side_slot, bool leaves) {
+            const size_t rows = leaves ? self.leaves_pending() : self.live();
+            if (codes.shape(0) < rows || codes.shape(1) != self.obs_width())
+                throw std::invalid_argument("fill_*_codes: codes must be (at least the rows listed, obs_width) uint8");
+            if (masks.shape(0) < rows || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                throw std::invalid_argument("fill_*_codes: masks must be (at least the rows listed, action space) uint8");
+            if (side_slot >= static_cast<int64_t>(self.obs_width()))
+                throw std::invalid_argument("fill_*_codes: side_slot is outside the observation");
+            std::vector<uint32_t> us_rows;
+            size_t n;
+            {
+                nb::gil_scoped_release release;
+                n = leaves ? ts::labels::rollout_fill_leaves_codes(self, book, chunk, side_slot, codes.data(),
+                                                                   masks.data(), us_rows)
+                           : ts::labels::rollout_fill_live_codes(self, book, chunk, side_slot, codes.data(),
+                                                                 masks.data(), us_rows);
+            }
+            if (n == SIZE_MAX)
+                throw std::runtime_error("fill_*_codes: more than 256 distinct observation values in the codebook");
+            if (n == SIZE_MAX - 1)
+                throw std::runtime_error("fill_*_codes: a row's observation at side_slot disagrees with the side it "
+                                         "was listed under");
+            return std::make_pair(n, us_rows);
+        };
         nb::class_<RB>(m, "RolloutBatch",
             "The rollout root's playouts for one or more decisions: the sampled worlds of each "
             "candidate move, their greedy playouts to a horizon of action-round boundaries (stop="
@@ -1578,6 +1604,8 @@ NB_MODULE(ts_engine, m) {
                  }, nb::arg("position"))
             .def("rows", &RB::rows)
             .def("live", &RB::live)
+            .def("leaves_pending", &RB::leaves_pending, "Rows at their stop still waiting for a leaf value: what the "
+                 "next fill_leaves lists.")
             .def("all_done", &RB::all_done)
             .def("obs_width", &RB::obs_width)
             .def("refused", &RB::refused)
@@ -1590,6 +1618,24 @@ NB_MODULE(ts_engine, m) {
                      return nb::make_tuple(o, mk);
                  }, "(observations, masks) of the live rows, each row from its acting side, in the "
                     "order step() expects.")
+            .def("fill_live_codes", [codes_fill](RB& self, ts::labels::ObsCodebook& book, U8Rows codes, U8Rows masks,
+                                                 size_t chunk, int64_t side_slot) {
+                     return codes_fill(self, book, codes, masks, chunk, side_slot, false);
+                 }, nb::arg("book"), nb::arg("codes"), nb::arg("masks"), nb::arg("chunk") = 0,
+                 nb::arg("side_slot") = -1,
+                 "fill_live with each observation float written as its one-byte code in `book` (exact: "
+                 "book.values()[codes] is fill_live's observation), into the caller's buffers (rows >= live()). "
+                 "With `chunk` > 0 each run of `chunk` listed rows has its US rows first, then the USSR rows, each "
+                 "part in fill_live's order -- a side-split network's split -- and step() reads the logits in this "
+                 "order. Returns (rows, each chunk's US rows). `side_slot` >= 0 checks each row's observation there "
+                 "(I_AM_US) against its listing.")
+            .def("fill_leaves_codes", [codes_fill](RB& self, ts::labels::ObsCodebook& book, U8Rows codes,
+                                                   U8Rows masks, size_t chunk, int64_t side_slot) {
+                     return codes_fill(self, book, codes, masks, chunk, side_slot, true);
+                 }, nb::arg("book"), nb::arg("codes"), nb::arg("masks"), nb::arg("chunk") = 0,
+                 nb::arg("side_slot") = -1,
+                 "fill_leaves as fill_live_codes is fill_live: the leaves' observations (each from its leaf side) as "
+                 "codes, listed by side per chunk; set_leaf_values() reads the values in this order.")
             .def("step", [](RB& self, nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> logits) {
                      if (logits.shape(0) != self.listed() || logits.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
                          throw std::invalid_argument("step: logits must be (rows of the last fill_live, action space)");

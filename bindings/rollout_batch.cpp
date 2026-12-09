@@ -454,6 +454,49 @@ size_t RolloutBatch::fill_live(float* obs, uint8_t* masks) {
     return static_cast<size_t>(n);
 }
 
+namespace {
+// Each run of `chunk` entries of `order` with the rows `is_us` marks first, then the others, each part in order;
+// each run's US count into `us_rows`. chunk 0 leaves the order as it is.
+template <class IsUs>
+void partition_by_side(std::vector<uint32_t>& order, size_t chunk, std::vector<uint32_t>& us_rows, IsUs is_us) {
+    us_rows.clear();
+    if (chunk == 0) return;
+    std::vector<uint32_t> others;
+    for (size_t lo = 0; lo < order.size(); lo += chunk) {
+        const size_t hi = std::min(order.size(), lo + chunk);
+        others.clear();
+        size_t us = lo;
+        for (size_t j = lo; j < hi; ++j) {
+            const uint32_t r = order[j];
+            if (is_us(r)) order[us++] = r;
+            else others.push_back(r);
+        }
+        std::copy(others.begin(), others.end(), order.begin() + static_cast<std::ptrdiff_t>(us));
+        us_rows.push_back(static_cast<uint32_t>(us - lo));
+    }
+}
+}  // namespace
+
+size_t RolloutBatch::list_live_by_side(size_t chunk, std::vector<uint32_t>& us_rows) {
+    live_order_.clear();
+    for (uint32_t i = 0; i < rows_.size(); ++i) {
+        if (!rows_[i].done) live_order_.push_back(i);
+    }
+    partition_by_side(live_order_, chunk, us_rows,
+                      [&](uint32_t r) { return acting_player(rows_[r].state) == Player::US; });
+    return live_order_.size();
+}
+
+size_t RolloutBatch::list_leaves_by_side(size_t chunk, std::vector<uint32_t>& us_rows) {
+    leaf_order_.clear();
+    for (uint32_t i = 0; i < rows_.size(); ++i) {
+        const Row& r = rows_[i];
+        if (r.done && !r.terminal && !r.refused && !r.leaf_valued) leaf_order_.push_back(i);
+    }
+    partition_by_side(leaf_order_, chunk, us_rows, [&](uint32_t r) { return leaf_side(rows_[r]) == Player::US; });
+    return leaf_order_.size();
+}
+
 uint16_t RolloutBatch::guarded_choice(const GameState& s, const float* logits, const uint8_t* mask,
                                       uint16_t argmax, uint64_t world_key) const noexcept {
     if (!cfg_.guard || !guarded_decision(s)) return argmax;
@@ -508,7 +551,7 @@ size_t RolloutBatch::fill_leaves(float* obs, uint8_t* masks) {
     const int64_t n = static_cast<int64_t>(leaf_order_.size());
     for_rows(n, [&](int64_t j) {
         const Row& r = rows_[leaf_order_[j]];
-        const Player side = cfg_.leaf == Leaf::kDecider && !r.parked ? acting_player(r.state) : movers_[r.position];
+        const Player side = leaf_side(r);
         extract_observation_features(r.state, side, cfg_.features, obs + j * obs_width_);
         ActionMask::generate_flat_mask_212(r.state, masks + j * A);
     });
