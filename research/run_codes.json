@@ -4928,7 +4928,7 @@
    }
   },
   "R223": {
-   "description": "Exploring windows: every move at 0.3 except each turn's explorer (nobody / US / USSR, a third each) at 1, headlines following the draw; the policy terms only on rows sampled at 1; every return cut at the turn boundary and continued from the pre-deal value at the nobody inputs (--explore-windows --explore-headline draw --policy-temp1-only --explore-cut) -- P64 change 3c, a branch of E9-A48-R219-S45 from 20,000M to 22,400M (owner, 2026-12-08).",
+   "description": "Exploring windows: every move at 0.3 except each turn's explorer (nobody / US / USSR, a third each) at 1, headlines following the draw; the policy terms only on rows sampled at 1; every return cut at the turn boundary and continued from the pre-deal value at the nobody inputs (--explore-windows --explore-headline draw --policy-temp1-only --explore-cut) -- P64 change 3c, a branch of E9-A48-R219-S45 from 20,000M to 22,400M (owner, 2026-12-08). The first folder (_20261209_122827) ran on the build where board slot 7 read the Nuclear Subs correction the network was not trained on and is invalid (INVALID.txt); the run of record is _20261209_161457 (build 86a4a9d, the base's feature set).",
    "first": "E9-A48-R219-S45@20000M+R223_20261209_122827",
    "flags": {
     "reward_scheme": "terminal",
