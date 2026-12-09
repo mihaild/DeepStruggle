@@ -31,7 +31,7 @@ from ai.training.temperature_pairs import (EXPLORE_DRAWS, ExploreWindows, headli
 from bindings.ts_env import TsVectorizedEnv
 from tests.training.test_launch_flags import _lf, _run
 from tests.training.test_side_split import CFG
-from tests.training.test_temperature_pairs import R219_STATE, _positions
+from tests.training.test_temperature_pairs import _positions, r219_state  # noqa: F401 (r219_state: a fixture)
 from tools.scripts import run_codes
 
 #: The base's (R219's) observation feature set.
@@ -324,11 +324,11 @@ def test_metrics_by_the_turn_s_draw() -> None:
 
 # --- a branch of a state without the inputs ---------------------------------------------------------------------------
 
-def test_a_branch_of_r219_grows_the_inputs_and_plays_at_nobody_s() -> None:
-    """--explore-windows on R219's 20,000M resume state (R221's branch, with the windows' pairs): the inputs grow onto
+def test_a_branch_of_r219_grows_the_inputs_and_plays_at_nobody_s(r219_state: str) -> None:
+    """--explore-windows on an R219-shaped resume state (R221's branch, with the windows' pairs): the inputs grow onto
     the network through zero weights, the play pair is nobody's (0.3, 0.3), and every logit and value is the saved
     network's -- read without inputs and at each draw's inputs, both sides."""
-    blob = torch.load(R219_STATE, map_location="cpu", weights_only=False)
+    blob = torch.load(r219_state, map_location="cpu", weights_only=False)
     cfg = ladder_config_from_state_dict(blob["model_state_dict"])
     assert cfg is not None and not cfg.get("value_temp_inputs")
     plain = create_ladder_net("cpu", **cfg)
@@ -339,7 +339,7 @@ def test_a_branch_of_r219_grows_the_inputs_and_plays_at_nobody_s() -> None:
                       afterstate_value_coef=1.0, afterstate_frac=1.0, side_independent_update=True,
                       predeal_value_coef=1.0, explore=WINDOWS, policy_temp1_only=True)
     rng_state = torch.get_rng_state()
-    load_resume_state(R219_STATE, grown, t, seed=45)
+    load_resume_state(r219_state, grown, t, seed=45)
     torch.set_rng_state(rng_state)
     assert value_temp_play(grown) == pytest.approx((0.3, 0.3))
     obs, masks, _other = _positions(t.env, 6)

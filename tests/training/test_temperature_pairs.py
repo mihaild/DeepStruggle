@@ -6,7 +6,7 @@ the zero-avoiding term; and a plain network's pooled update), the new inputs' we
 stores its temperature and the log-probability at it (exactly the rollout's tempered distribution), so the update's
 first ratio is 1 at every temperature to the float noise today's temperature-1 rows have; the update reads pi_ref and
 the policy at the row's temperature; the value inputs are each side's (1 - own, 1 - opponent's) on the decision,
-afterstate (and roll outcome) and pre-deal rows; growing the inputs onto R219's 20,000M state leaves every logit and
+afterstate (and roll outcome) and pre-deal rows; growing the inputs onto an R219-shaped resume state leaves every logit and
 value as it was (CPU, a few positions, both sides); the spec is parsed and refused as it should be (0 above all); the
 options the pairs do not carry are refused; the setting is a recorded recipe flag. --zero-avoid-temp1-only
 (2026-12-08): on the single (1, 1) pair the update bit for bit; with pairs the zero-avoiding term's gradient exactly 0
@@ -16,7 +16,6 @@ refused without pairs or the term; a recorded recipe flag, off for R220."""
 from __future__ import annotations
 
 import hashlib
-import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,11 +24,13 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+import ts_engine as ts
+
 import ai.training.nash_pg as nash_pg
 from ai.training import train as train_cli
 from ai.models.ladder_net import (LadderNet, ValueTempInputs, create_ladder_net, ladder_config_from_state_dict,
                                   play_obs, set_value_temp_play, value_temp_play, with_value_inputs)
-from ai.training.generic_trainer import load_resume_state
+from ai.training.generic_trainer import load_resume_state, save_resume_state
 from ai.training.nash_pg import NashPGTrainer
 from ai.training.temperature_pairs import TemperaturePairs, episode_pair_stats, parse_temperature_pairs
 from bindings.ts_env import TsVectorizedEnv
@@ -37,7 +38,36 @@ from tests.training.test_launch_flags import _lf, _run
 from tests.training.test_side_split import CFG
 from tools.scripts import run_codes
 
-R219_STATE = "/workspace/data/checkpoints/E9-A48-R219-S45_20261203_222755/resume_20000014336steps.pt"
+#: R219's network (E9-A48-R219-S45: A48's structural flags and feature set, as ladder_config_from_state_dict reads
+#: them from its resume state) at a test's width. Its real resume state lives under data/, which no test may assume
+#: holds anything (CLAUDE.md): CI has no checkpoints, and reading the file in place failed there.
+R219_CFG: Dict[str, Any] = dict(
+    input_mode="grouped", aggregation="flatten", entity_dim=0, card_self_attention=False, cross_attention=False,
+    per_entity_heads=16, head_context=True, head_static=True, head_entities="country", identity_dim=0,
+    card_lookup=False, card_lookup_heads=0, card_lookup_dim=0, card_lookup_identity_dim=0, token_layers=0,
+    token_dim=0, drop_static=True, hidden_dim=64, num_res_blocks=0, entity_proj_dim=32, num_attn_heads=4,
+    head_center=True, categorical_value=False, aux_heads=False, card_aux=False, opp_legal_aux=False,
+    branch_head=True, play_mode_head=True, side_nets=True,
+    obs_features=int(ts.OBS_FEATURE_HEADLINE_REVEAL | ts.OBS_FEATURE_UNCAPPED_DEFICIT | ts.OBS_FEATURE_HONEST_CONTEXT
+                     | ts.OBS_FEATURE_RELATIVE_EFFECTS | ts.OBS_FEATURE_OWN_KNOWN))
+
+
+@pytest.fixture(scope="module")
+def r219_state(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """An R219-shaped resume state, written by the trainer's own save after one update (so it carries Adam moments,
+    pi_ref and everything a real one does): what a branch of R219 grows its inputs onto."""
+    torch.manual_seed(45)
+    np.random.seed(45)
+    net = create_ladder_net("cpu", **R219_CFG)
+    t = NashPGTrainer(active_net=net, env=TsVectorizedEnv(num_envs=4, base_seed=45), num_envs=4, buffer_size=16,
+                      batch_size=32, cuda_graphs=False, device=torch.device("cpu"), per_player_gae=True,
+                      afterstate_value_coef=1.0, afterstate_frac=1.0, side_independent_update=True)
+    t.collect_rollouts()
+    t.train_step()
+    assert t.optimizer.state, "the state must carry Adam moments, which the growth restores"
+    path = str(tmp_path_factory.mktemp("r219") / "resume_64steps.pt")
+    save_resume_state(path, net, t, iteration=1, total_env_steps=64, elapsed_seconds=1.0, seed=45)
+    return path
 PLAN_PAIRS = "1.0,1.0:0.4 1.0,0.3:0.15 0.3,1.0:0.15 0.3,0.3:0.3"
 
 
@@ -513,12 +543,11 @@ def _positions(env: TsVectorizedEnv, steps: int) -> Tuple[torch.Tensor, torch.Te
             torch.from_numpy(np.concatenate(other)))
 
 
-def test_growing_the_inputs_onto_r219_leaves_logits_and_values_unchanged() -> None:
-    """--temperature-pairs on R219's 20,000M resume state: the inputs grow onto the network and pi_ref through zero
+def test_growing_the_inputs_onto_r219_leaves_logits_and_values_unchanged(r219_state: str) -> None:
+    """--temperature-pairs on an R219-shaped resume state: the inputs grow onto the network and pi_ref through zero
     weights (every saved Adam moment restored), and on positions of both sides every logit and value is exactly the
     saved network's -- read without inputs (the sharp pair, 0.7 / 0.7), at (1, 1), and at any other pair."""
-    assert os.path.exists(R219_STATE), f"{R219_STATE} is R219's 20,000M resume state, read in place"
-    blob = torch.load(R219_STATE, map_location="cpu", weights_only=False)
+    blob = torch.load(r219_state, map_location="cpu", weights_only=False)
     cfg = ladder_config_from_state_dict(blob["model_state_dict"])
     assert cfg is not None and cfg.get("side_nets") and not cfg.get("value_temp_inputs")
     plain = create_ladder_net("cpu", **cfg)
@@ -533,7 +562,7 @@ def test_growing_the_inputs_onto_r219_leaves_logits_and_values_unchanged() -> No
                       afterstate_value_coef=1.0, afterstate_frac=1.0, side_independent_update=True,
                       temperature_pairs=pairs)
     rng_state = torch.get_rng_state()
-    load_resume_state(R219_STATE, grown, t, seed=45)
+    load_resume_state(r219_state, grown, t, seed=45)
     torch.set_rng_state(rng_state)
     assert value_temp_play(grown) == pytest.approx((0.3, 0.3))
     names = [n for n, _ in grown.named_parameters()]
