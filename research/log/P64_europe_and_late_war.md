@@ -274,6 +274,24 @@ in Europe -- a little less in both seats. Nothing here or in the strength reads 
 games made the policy plan further ahead; and at 0.3 it tries only moves it already rates within a fraction of
 a point of its best, so a plan it does not already hold cannot be found this way.
 
+## The exploring-window arm, `E9-A48-R219-S45@20000M+R223` (launched 2026-12-09 12:28 UTC)
+
+The plan's change 3c on the owner's go of 2026-12-08: the base's flags from its 20,000M state plus
+`--explore-windows --explore-headline draw --policy-temp1-only --explore-cut` (and `--zero-avoid-temp1-only`,
+implied; the base's coefficient 0.01 stays), alone, to 22,400M; `launch_flags --diff` against the base prints
+those and the step count. The GPU run before it (8M steps): no error, no NaN, all three draws; policy rows 33.1%
+of the rows; cut boundaries 1.6% of rows and 3.1% of decision rows continuing from a cut value; clip fraction on
+the policy rows 2.6%; per-update KL 0.00061 / 0.00062; value loss 0.045 (the base's 0.085 -- returns that end at
+the turn are easier to fit, not a gain); entropy at temperature 1 0.858, as sampled 0.445.
+
+**It runs on `main`'s rules and the base did not.** The running session's branch was rebased on `main` before
+the launch, with three engine rule fixes inside E9. They are not rare in effect: rewritten on the new build from
+the same network and seed, only 5 of the 2,000 turn-8 bank positions are the same, so most of the base's greedy
+games have parted from the old build's by turn 8. The arm trains on the fixed rules from 20,000M; its control,
+the base's same windows, trained on the old ones and is played on the new. K1 uses the rewritten bank and is not
+comparable with R221's and R222's. The first read carries the base's greedy self-play on the same seeds on both
+builds.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
