@@ -104,3 +104,25 @@ def test_no_coup_loses_above_defcon_two_without_a_crisis() -> None:
     ng = _country("Nigeria")
     for features in (0, LOSS_SLOT):
         assert _slot(st, ng, ts.Player.US, features) == 0.0 and _slot(st, ng, ts.Player.USSR, features) == 0.0
+
+
+def test_with_the_bit_an_events_coup_marks_only_its_targets() -> None:
+    """At Che's coup choice (non-battlegrounds of Central / South America and Africa) the slot never marks a country Che
+    does not offer, though the USSR could coup it with Ops; under a crisis it cannot pay, it marks exactly Che's targets.
+    The base slot keeps marking the coupable battlegrounds, as every earlier network read it."""
+    st = ts.GameState()
+    ts.Engine.init_game(st, 5)
+    st.current_phase = ts.Phase.ACTION_ROUND
+    st.turn = 5
+    st.defcon = 2
+    co, ve = _country("Colombia"), _country("Venezuela")
+    for c in (co, ve):
+        st.set_country(c, 2, 0)
+    assert not ts.CardHandlers.trigger_event(st, 107, ts.Player.USSR)       # Che
+    assert st.ctx().decision_type == ts.DecisionType.POINT_NODE and st.ctx().decision_player == ts.Player.USSR
+    offered = np.asarray(ts.get_flat_action_mask(st))[ts.FLAT_NODE:ts.FLAT_NODE + 84].astype(bool)
+    assert offered[co] and not offered[ve]
+    assert _slot(st, ve, ts.Player.USSR, 0) == 1.0 and _slot(st, ve, ts.Player.USSR, LOSS_SLOT) == 0.0
+    st.set_flag(ts.EffectBits.CMC_ACTIVE_US)
+    marked = _obs(st, ts.Player.USSR, LOSS_SLOT)[SLOT7] == 1.0
+    assert np.array_equal(marked, offered) and marked[co]

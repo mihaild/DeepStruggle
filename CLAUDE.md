@@ -353,8 +353,9 @@ it with zero new input columns, and A42 is A40 reading it. `OWN_KNOWN` (bit 15, 
 2026-11-30, P60 form A; opt-in, not a default) sets card slot 2 (KNOWN_OPPONENT_HAND) also on my own cards whose holder is
 public (a hand card the opponent knows, the China card I hold, my revealed headline), so such a row carries MY_HAND and
 KNOWN_OPPONENT_HAND together (`engine/AGENTS.md` §26). `COUP_LOSS_SLOT` (bit 16, `coup_loss_slot`, no width, owner
-2026-12-09) makes board slot 7 ("a coup here loses the game") the coup's own outcome (`Operations::coup_loses_game`):
-every coup target under a Cuban Missile Crisis the mover cannot pay off, otherwise a DEFCON-lowering coup at DEFCON <= 2
+2026-12-09) makes board slot 7 ("a coup here loses the game") the coup's own outcome (`Operations::coup_loses_game`)
+among the coups the mover may make now (at its own coup-target choice, only the targets that choice offers): every one
+under a Cuban Missile Crisis the mover cannot pay off, otherwise a DEFCON-lowering coup at DEFCON <= 2
 (Nuclear Subs spares the US's); without it the slot is the one every earlier network read, every battleground coup at
 DEFCON <= 2 (a3ca5c9 had changed the base in place; `engine/AGENTS.md` §28). **It joined the default `--obs-features`
 of new runs on 2026-12-09**; an A code names it, so earlier runs keep their codes, and `--resume-add-features

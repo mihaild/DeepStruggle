@@ -268,7 +268,7 @@ bool Operations::coup_lowers_defcon(const GameState& state, Player p, uint8_t co
 }
 
 bool Operations::coup_loses_game(const GameState& state, Player p, uint8_t country_id) noexcept {
-    if (!can_coup(state, p, country_id)) return false;
+    if (country_id >= 84 || p == Player::NONE) return false;
     if (cuban_missile_crisis_against(state, p) && !can_pay_off_cuban_missile_crisis(state, p)) return true;
     return state.defcon <= 2 && coup_lowers_defcon(state, p, country_id);
 }

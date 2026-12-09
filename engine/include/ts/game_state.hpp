@@ -754,15 +754,16 @@ namespace obs_features {
     // after the base's headline override, so a known card committed face down keeps its mark. Clear, the base bit for
     // bit. It edits base slots, so only a model trained with the bit reads them so.
     constexpr uint32_t OWN_KNOWN = 1u << 15;
-    // No width (owner, 2026-12-09): board slot 7 ("a coup here loses the game") is 1 exactly where the perspective's
-    // coup would end the game in its loss, as the coup plays it (Operations::coup_loses_game): every country it can
-    // coup while a Cuban Missile Crisis it cannot pay off is in force against it, and otherwise a coup that lowers
-    // DEFCON at DEFCON <= 2 (Operations::coup_lowers_defcon: a battleground, unless Nuclear Subs spares a US coup).
-    // Clear, the slot every network before 2026-12-07 was trained on: 1 for every battleground the perspective can
-    // coup at DEFCON <= 2, Nuclear Subs and the crisis ignored (commit a3ca5c9 changed the base in place for Nuclear
-    // Subs; the owner moved the correction into this bit). It differs from the base only under a crisis against the
-    // perspective or for the US under Nuclear Subs. It edits a base slot, so only a model trained (or branched) with
-    // the bit reads it so.
+    // No width (owner, 2026-12-09): board slot 7 ("a coup here loses the game") is 1 exactly where a coup the
+    // perspective may make would end the game in its loss, as the coup plays it (Operations::coup_loses_game): under
+    // a Cuban Missile Crisis it cannot pay off, every such coup; otherwise one that lowers DEFCON at DEFCON <= 2
+    // (Operations::coup_lowers_defcon: a battleground, unless Nuclear Subs spares a US coup). The coups it may make
+    // are, at its own choice of a coup target, the targets that choice offers (ActionMask::coup_choice_targets: an
+    // Event's coup -- Che, Ortega -- or a region-locked free coup offers fewer than can_coup), and at any other
+    // decision can_coup. Clear, the slot every network before 2026-12-07 was trained on: 1 for every battleground the
+    // perspective can coup at DEFCON <= 2, Nuclear Subs, the crisis and the decision's targets ignored (commit a3ca5c9
+    // changed the base in place for Nuclear Subs; the owner moved the correction into this bit). It edits a base
+    // slot, so only a model trained (or branched) with the bit reads it so.
     constexpr uint32_t COUP_LOSS_SLOT = 1u << 16;
     constexpr size_t BOARD_COUP_LOSES = 7;
     constexpr std::array<std::pair<uint8_t, uint8_t>, 5> RELATIVE_EFFECT_PAIRS{{

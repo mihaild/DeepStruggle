@@ -659,14 +659,21 @@ size_t extract_observation_features(const GameState& state, Player perspective, 
         }
     }
     if (features & obs_features::COUP_LOSS_SLOT) {
-        // Slot 7 as the coup plays it (Operations::coup_loses_game). Without a Cuban Missile Crisis against the
-        // perspective, and unless it is the US under Nuclear Subs, that is the base's slot (a legal battleground coup at
-        // DEFCON <= 2), so only those states are rewritten.
-        if (cuban_missile_crisis_against(state, perspective) ||
+        // Slot 7 as the coup plays it (Operations::coup_loses_game), among the coups the perspective may make: at its
+        // own choice of a coup target, the targets that choice offers (ActionMask::coup_choice_targets, the mask's own
+        // generation -- an Event's coup or a region-locked free coup can offer fewer than can_coup); at any other
+        // decision, can_coup. Without such a choice, a Cuban Missile Crisis against the perspective, or the US under
+        // Nuclear Subs, that is the base's slot (a legal battleground coup at DEFCON <= 2), so only those states are
+        // rewritten.
+        uint8_t targets[84];
+        const bool choosing = state.ctx().decision_player == perspective &&
+                              ActionMask::coup_choice_targets(state, targets);
+        if (choosing || cuban_missile_crisis_against(state, perspective) ||
             (perspective == Player::US && state.has_flag(effect_bits::NUCLEAR_SUBS_ACTIVE))) {
             for (uint8_t i = 0; i < 84; ++i) {
+                const bool may = choosing ? targets[i] != 0 : Operations::can_coup(state, perspective, i);
                 out[static_cast<size_t>(i) * V23_BOARD_FEATURES + obs_features::BOARD_COUP_LOSES] =
-                    Operations::coup_loses_game(state, perspective, i) ? 1.0f : 0.0f;
+                    (may && Operations::coup_loses_game(state, perspective, i)) ? 1.0f : 0.0f;
             }
         }
     }
