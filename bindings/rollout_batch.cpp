@@ -151,6 +151,25 @@ void determinize(GameState& s, Player me, uint64_t& rng, bool keep_hand, bool ke
     }
 }
 
+// Rows are independent (each its own GameState), so the per-row work in this file runs across the OpenMP
+// team with gomp_parallel_for -- the pool the batch runner shares with torch (gomp_parallel.hpp). The
+// rows to visit are listed serially first, so every output slot and every result is the same at any
+// thread count; small batches stay serial, where the team's start-up would cost more than it saves.
+namespace {
+constexpr int64_t kParallelRows = 32;
+
+template <class F>
+void for_rows(int64_t n, F body) {
+#ifndef __EMSCRIPTEN__
+    if (n >= kParallelRows) {
+        gomp_parallel_for(n, std::move(body));
+        return;
+    }
+#endif
+    for (int64_t j = 0; j < n; ++j) body(j);
+}
+}  // namespace
+
 RolloutBatch::RolloutBatch(const Config& cfg, uint64_t seed) noexcept
     : cfg_(cfg), rng_(seed),
       obs_width_(OBS_SIZE_V23 + obs_features::extra_width(cfg.features)) {}
@@ -257,15 +276,46 @@ size_t RolloutBatch::add(const GameState& given, const uint16_t* candidates, siz
 }
 
 size_t RolloutBatch::add_worlds(uint32_t position, size_t worlds, const uint8_t* hands) {
-    const GameState& base = bases_[position];
-    const std::vector<uint16_t>& candidates = cands_[position];
-    const std::vector<uint8_t>& in = in_race_[position];
+    const GameState base = bases_[position];
+    const std::vector<uint16_t> candidates = cands_[position];
+    const std::vector<uint8_t> in = in_race_[position];
     const size_t k = candidates.size();
     const Player mover = movers_[position];
     const uint32_t first_row = static_cast<uint32_t>(rows_.size());
-    size_t added = 0;
+    // The worlds, drawn in order from the batch's stream (serial: every draw advances it), each world's legal moves,
+    // the rows of the worlds every candidate is legal in, and last the candidates' own moves across the team: the
+    // rows are independent, so the result is the one-at-a-time loop's. Each row's own stream (no shared dice) is
+    // drawn right after its world's, as that loop drew it, so the worlds are then checked in the same serial pass;
+    // otherwise all are drawn first and checked across the team.
+    const bool row_streams = !cfg_.shared_dice && !cfg_.keyed;
+    std::vector<GameState> drawn(worlds, base);
+    std::vector<uint8_t> kept(worlds, 0);
+    auto check = [&](size_t w) {
+        uint8_t wm[A];
+        ActionMask::generate_flat_mask_212(drawn[w], wm);
+        bool all_legal = true;
+        for (size_t c = 0; c < k; ++c) all_legal = all_legal && (!in[c] || wm[candidates[c]]);
+        kept[w] = all_legal ? 1 : 0;
+    };
+    auto make_rows = [&](size_t w) {
+        const GameState& world = drawn[w];
+        const uint16_t world_index = static_cast<uint16_t>(worlds_used_[position]++);
+        for (size_t c = 0; c < k; ++c) {
+            if (!in[c]) continue;
+            Row r{};
+            r.state = world;
+            if (row_streams) r.state.rng_state = Prng::next_u64(rng_);
+            r.position = position;
+            r.world = world_index;
+            r.candidate = static_cast<uint16_t>(c);
+            r.start_turn = base.turn;
+            r.value = std::numeric_limits<float>::quiet_NaN();
+            r.world_key = world.rng_state;
+            rows_.push_back(r);
+        }
+    };
     for (size_t w = 0; w < worlds; ++w) {
-        GameState world = base;
+        GameState& world = drawn[w];
         if (Engine::is_terminal(world)) {
         } else if (hands != nullptr) {
             forget_unseen(world, mover, cfg_.box4);
@@ -273,61 +323,56 @@ size_t RolloutBatch::add_worlds(uint32_t position, size_t worlds, const uint8_t*
         } else {
             determinize(world, mover, rng_, cfg_.oracle, cfg_.box4);
         }
-        if (cfg_.shared_dice || cfg_.keyed) world.rng_state = Prng::next_u64(rng_);
-        uint8_t wm[A];
-        ActionMask::generate_flat_mask_212(world, wm);
-        bool all_legal = true;
-        for (size_t c = 0; c < k; ++c) all_legal = all_legal && (!in[c] || wm[candidates[c]]);
-        if (!all_legal) continue;
-        const uint16_t world_index = static_cast<uint16_t>(worlds_used_[position]++);
-        for (size_t c = 0; c < k; ++c) {
-            if (!in[c]) continue;
-            Row r{};
-            r.state = world;
-            if (!cfg_.shared_dice && !cfg_.keyed) r.state.rng_state = Prng::next_u64(rng_);
-            r.position = position;
-            r.world = world_index;
-            r.candidate = static_cast<uint16_t>(c);
-            r.start_turn = base.turn;
-            r.value = std::numeric_limits<float>::quiet_NaN();
-            r.world_key = world.rng_state;
-            if (cfg_.keyed) keyed::key(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym));
-            if (!Engine::step_flat(r.state, candidates[c])) {
-                r.refused = r.done = true;
-            } else {
-                // The move's own settling is not a boundary: a candidate that ends the action
-                // round settles into the next one, and the horizon counts from there.
-                advance(r);
-                if (Engine::is_terminal(r.state)) {
-                    r.done = r.terminal = true;
-                    r.value = mover_value(r.state, mover);
-                } else {
-                    record_key(r);
-                    // Aligned: every candidate counts its horizon from the end of the mover's own
-                    // action round. A move that ends the round inside its own settling has left it
-                    // already (that boundary was never counted); a move that leaves choices inside
-                    // the round -- Ops points, an event's choices, the opponent placing its event's
-                    // influence -- leaves it later in the playout, and that boundary is not counted
-                    // either. Counting it reads those candidates an action round earlier than the
-                    // others of the same decision, a different point of the turn: on the owner's
-                    // replay the root played the USSR's Decolonization for its event over space at
-                    // +0.10, which read at one point for every candidate trails space by 0.12
-                    // (2026-10-19). Horizon 0 keeps reading the position the move leads to. The
-                    // headline is one round whoever is phasing in it (key_changed).
-                    const bool still_in_round = cfg_.aligned && cfg_.horizon > 0 && r.turn == base.turn &&
-                                                r.action_round == base.action_round &&
-                                                (r.phasing == base.phasing_player || r.phase == Phase::HEADLINE) &&
-                                                r.phase == base.current_phase;
-                    r.crossed = still_in_round ? -1 : 0;
-                    // A move that ends the turn has already reached the next one: under kTurnEnd
-                    // and kEarlier its row is a leaf at once.
-                    r.done = at_stop(r);
-                }
-            }
-            rows_.push_back(r);
-            ++added;
+        if (!row_streams) world.rng_state = Prng::next_u64(rng_);
+        if (row_streams) {
+            check(w);
+            if (kept[w]) make_rows(w);
         }
     }
+    if (!row_streams) {
+        for_rows(static_cast<int64_t>(worlds), [&](int64_t w) { check(static_cast<size_t>(w)); });
+        for (size_t w = 0; w < worlds; ++w) {
+            if (kept[w]) make_rows(w);
+        }
+    }
+    const size_t added = rows_.size() - first_row;
+    for_rows(static_cast<int64_t>(added), [&](int64_t i) {
+        Row& r = rows_[first_row + static_cast<size_t>(i)];
+        const uint16_t move = candidates[r.candidate];
+        if (cfg_.keyed) keyed::key(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym));
+        if (!Engine::step_flat(r.state, move)) {
+            r.refused = r.done = true;
+            return;
+        }
+        // The move's own settling is not a boundary: a candidate that ends the action
+        // round settles into the next one, and the horizon counts from there.
+        advance(r);
+        if (Engine::is_terminal(r.state)) {
+            r.done = r.terminal = true;
+            r.value = mover_value(r.state, mover);
+            return;
+        }
+        record_key(r);
+        // Aligned: every candidate counts its horizon from the end of the mover's own
+        // action round. A move that ends the round inside its own settling has left it
+        // already (that boundary was never counted); a move that leaves choices inside
+        // the round -- Ops points, an event's choices, the opponent placing its event's
+        // influence -- leaves it later in the playout, and that boundary is not counted
+        // either. Counting it reads those candidates an action round earlier than the
+        // others of the same decision, a different point of the turn: on the owner's
+        // replay the root played the USSR's Decolonization for its event over space at
+        // +0.10, which read at one point for every candidate trails space by 0.12
+        // (2026-10-19). Horizon 0 keeps reading the position the move leads to. The
+        // headline is one round whoever is phasing in it (key_changed).
+        const bool still_in_round = cfg_.aligned && cfg_.horizon > 0 && r.turn == base.turn &&
+                                    r.action_round == base.action_round &&
+                                    (r.phasing == base.phasing_player || r.phase == Phase::HEADLINE) &&
+                                    r.phase == base.current_phase;
+        r.crossed = still_in_round ? -1 : 0;
+        // A move that ends the turn has already reached the next one: under kTurnEnd
+        // and kEarlier its row is a leaf at once.
+        r.done = at_stop(r);
+    });
     if (added) position_rows_[position].emplace_back(first_row, static_cast<uint32_t>(rows_.size()));
     return added;
 }
@@ -411,24 +456,6 @@ size_t RolloutBatch::race(size_t position, size_t worlds, const uint8_t* hands) 
     return add_worlds(static_cast<uint32_t>(position), worlds, hands);
 }
 
-// Rows are independent (each its own GameState), so the per-row work below runs across the OpenMP
-// team with gomp_parallel_for -- the pool the batch runner shares with torch (gomp_parallel.hpp). The
-// rows to visit are listed serially first, so every output slot and every result is the same at any
-// thread count; small batches stay serial, where the team's start-up would cost more than it saves.
-namespace {
-constexpr int64_t kParallelRows = 32;
-
-template <class F>
-void for_rows(int64_t n, F body) {
-#ifndef __EMSCRIPTEN__
-    if (n >= kParallelRows) {
-        gomp_parallel_for(n, std::move(body));
-        return;
-    }
-#endif
-    for (int64_t j = 0; j < n; ++j) body(j);
-}
-}  // namespace
 
 void hypothesis_rows(const GameState& s, Player me, const uint8_t* held, size_t n, uint32_t features,
                      float* obs, uint8_t* masks) {
