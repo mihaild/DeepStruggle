@@ -406,7 +406,13 @@ one game that changes or no longer reaches turn 8 shifts every later row), **not
 83% of the turn-8 positions are identical. K1 uses the rewritten bank and is not comparable with R221's and R222's. The arm trains on the fixed
 rules from 20,000M and its control, the base's same windows, trained on the old ones.
 
-**Its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
+**Relaunched 2026-12-09 16:15 UTC on the fixed build** (owner: "Lets rerun it, on correct features"), folder
+`..._20261209_161457`, the run of record: the base's 20,000M state and the base's feature set -- no
+`coup_loss_slot`, so slot 7 reads as the base trained on it -- the same command and the same diff against the
+base. The first folder (`..._122827`, 120M on the mis-read slot) is void; the paragraph below is from it. K1
+uses a bank rewritten on this build, identical by seed to the one R221 and R222 were read on.
+
+**(The void first launch) its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045
 against 0.085; entropy at temperature 1 0.840 (the base 0.879), as sampled 0.437. By the draw of the turn a game
 ended in (entropy at 1 / as sampled, the US's win rate, DEFCON 1 endings own / opponent's decision / headline):
