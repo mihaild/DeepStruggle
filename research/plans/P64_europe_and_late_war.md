@@ -131,13 +131,16 @@ the policy taught only from the rows where it explored.**
   afterstate chain and the VP return; a game ending at a turn's end is a result, never bootstrapped. About 1.5%
   of rows are boundaries and 3% of decision rows take a cut value. The arm's command: the base's flags plus
   `--explore-windows --explore-headline draw --policy-temp1-only --explore-cut`.
-* **A rules difference to carry in the reads:** the running session's branch is being rebased on `main` after
-  R222's last read (owner's request), and `main` brings three engine rule fixes inside E9 (an owed Missile Envy
-  may not be headlined; Missile Envy with nothing to take; the China Card gated by a held scoring card). The
-  exploring-window arm trains and is read on those rules; the base, R220, R221 and R222 trained on the rules
-  before them. The arm's control is still the base's same windows, played on the new build. Sized on
-  2,000 greedy games of the base on the same seeds: 87.4% of games are identical on the two builds, the others
-  part from turn 5 on, and no total moves (the log).
+* **The build it runs on** (2026-12-09). The rebase on `main` brought three engine rule fixes, which change no
+  game of the base in 413 traced seeds, and an observation change made in place -- board slot 7 ("a coup here
+  loses the game") corrected for Nuclear Subs -- which changes the US's reading for a turn in 53% of the base's
+  games and accounts for every game that parted between the builds
+  ([`../log/P64_europe_and_late_war.md`](../log/P64_europe_and_late_war.md)). The first launch of the arm trained
+  on it for 120M and is void. **Owner's decision: the corrected slot goes behind a feature bit** (correct for
+  Cuban Missile Crisis too; on by default for the next from-scratch run; no existing checkpoint has it). The arm
+  is relaunched from the base's 20,000M state with the base's feature set, without the bit, so arm and control
+  read the same observation -- after the bit has passed its seed-matched acceptance and the owner has seen the
+  match of Ames with the bit against Ames without.
 * **The arm:** the base's 20,000M state, 2,400M, alone; the control the base's own 20,800M, 21,600M and 22,400M
   (R221's and R220's numbers beside it). Read at each of those on K7 (greedy head to head, J1's best, B6's soup),
   K1, K6, **and now also both sides sampling at 1 against the base and the two cross matches** (the reads that

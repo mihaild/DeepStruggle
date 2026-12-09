@@ -68,6 +68,14 @@ beside the old line's. The noise measurement of P61 (split cosine of rollout gra
 * Past 20,000M the run continues on the same schedule toward the next doubling; the owner's target of 75%
   against J1's best is expected near 40,000M at the old line's rate.
 
+## For the next from-scratch run (owner, 2026-12-09)
+
+It takes the corrected "a coup here loses the game" slot (the feature bit decided 2026-12-09: board slot 7 marks
+every coup by the mover that would end the game -- under an unpayable Cuban Missile Crisis every country it can
+coup, otherwise a battleground at DEFCON 2 unless Nuclear Subs spares a US coup), for consistency; this base and
+everything branched from it read the slot as it was
+([`../log/P64_europe_and_late_war.md`](../log/P64_europe_and_late_war.md)).
+
 ## Cost
 
 About 100k steps a second alone: 20,000M in about 2.3 days of the GPU, reads on CPU.
