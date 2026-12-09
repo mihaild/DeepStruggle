@@ -342,7 +342,13 @@ scoring card alone, the runner plays it without asking, and that decision leaves
 the game is the same, a `(seed, actions)` dataset written before it is not. **The only game-changing difference
 between the builds is the observation's board slot 7 under Nuclear Subs.** Carrying it: R223 and all its reads
 (arm and base); not R220-R222 or anything read before 12:23 UTC on 2026-12-09; the site, if deployed since
-2026-12-07 (its engine is built from `main`); no leaderboard match yet. **An earlier line of this
+2026-12-07 (its engine is built from `main`); no leaderboard match yet.
+
+**Decided (owner, 2026-12-09): the corrected slot becomes a feature bit** -- "We want this as observation, but
+obviously we should never run model on observations it was not trained on." A seat without the bit reads the
+slot as before `a3ca5c9`; new from-scratch runs take the bit by default; every existing checkpoint has none.
+R223's run on the mis-read slot is stopped and is no result; the arm is relaunched from the base's 20,000M state
+on the fixed build once the two builds' games agree seed by seed. **An earlier line of this
 log read the fixes as large because the turn-8 bank, rewritten on the new build, shared only 5 of 2,000 positions
 with the old one; that was a comparison of the two banks row by row** (rows are stored in collection order, so
 one game that changes or no longer reaches turn 8 shifts every later row), **not the rules**: matched by seed,
