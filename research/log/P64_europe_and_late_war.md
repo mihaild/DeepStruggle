@@ -425,6 +425,36 @@ cut values agree to 5e-4 (4e-7 in full precision), the run is bit for bit the sa
 learning rate unchanged; 90.8k steps a second from then on, value loss and clip fraction continuous across the
 stop.
 
+**First read, 20,800M: level greedy, and its sampled play better than the base's.** SWA of 20,720-20,800M
+against the base's same window, the values read at the "nobody" inputs:
+
+| | R223 | R221 | R222 | the base |
+|:---|---:|---:|---:|---:|
+| greedy head to head, 2,000 deals a side | **49.0%** (as US 49.1, as USSR 49.0; against the base's own seat balance -0.3 / -1.6) | 49.5% | 47.7% | |
+| J1's best / B6's soup | 67.8% / 62.4% | 68.6% / 61.3% | 67.1% / 61.1% | 70.4% / 61.8% |
+| K1, 2,000 turn-8 positions | 49.3% ± 0.5 | 50.6% | 49.7% | |
+| both sampling at 1 | **53.0%** (as US 53.6, as USSR 52.4; against the base's balance at 1 +6.4 / -0.9) | 36.3% | | |
+| the base greedy against it sampling at 1 (the base against its own sampling 76.1%) | 71.8% | 84.2% | | |
+| it greedy against the base sampling at 1 | 73.0% | 75.1% | | |
+| K6 at 1, greedy against its own sampling | 71.2% | 83.0% | | 76.1% |
+| both sampling at 0.3 | 48.5% (as US 49.8, as USSR 47.2; against the base's balance at 0.3 +1.0 / -4.0) | | 47.0% | |
+| K6 at 0.3 | 50.2% | | 50.2% | 51.6% |
+
+DEFCON 1 by loser, sampling at 1: R223's sampling side 10.2% / 19.9% (US / USSR) of its games against a greedy
+opponent, the base's 11.6% / 17.5% -- level, not R221's doubling. Entropy by draw steady (nobody 0.835 at 1 and
+0.242 as sampled; explorer turns 0.82 to 0.83 and 0.52 to 0.53), no alert. The logits (turn-8 bank; standard
+deviation and top-two gap, US | USSR): 2.44 and 1.88 | 2.37 and 1.77 against the base's 2.23 and 1.79 | 2.23 and
+1.69. The rules check that came with the read: the base's greedy self-play on the same seeds on the pre-rebase
+build and this one has the same wins by seat, draws and average length; the endings differ by the new headline
+label and by 4 games of the China Card rule.
+
+* **Greedy it is a point under the base, within the matches' error** (± 0.8), 2.6 under against J1's best, 0.6
+  over against the soup; level from turn 8.
+* **Its temperature-1 play is the first of the three arms to gain: +3 against the base with both sampling, and 4
+  points harder for a greedy opponent to beat.** The policy is taught only from its exploring rows, judged by
+  sharp play after the turn; its temperature-1 distribution has tightened (a wider logit spread, K6's gap 5
+  points narrower) without the tail R221 lost.
+
 **(The void first launch) its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045
 against 0.085; entropy at temperature 1 0.840 (the base 0.879), as sampled 0.437. By the draw of the turn a game
