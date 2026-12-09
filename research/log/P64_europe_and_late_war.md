@@ -380,7 +380,11 @@ question; one seat of the same network observed with the bit `coup_loss_slot` --
 Missile Crisis included -- and the other without.) R185's 19,920-20,000M SWA, raw policy, greedy, 4,000 deals a
 side: the seat with the bit **49.5%** (as US 48.8, as USSR 50.2; standard error 0.56); the same network without
 it on both seats, 1,000 a side, US 49.0 / USSR 51.0 -- so -0.2 as US and -0.8 as USSR against that balance. No
-measurable cost for the raw network. Ames with the bit against Ames without is running.
+measurable cost for the raw network. **Ames with the bit against Ames without** (the same SWA under Ames' root,
+1,000 deals a side, GPU): the seat with the bit **48.6%** (as US 47.2, as USSR 50.0; 21 drawn; standard error
+1.1) -- 1.4 points under even, 1.3 standard errors, no ending standing out among its losses. Both lean the way
+the owner expected, a small cost to a network reading a slot it was not trained on, and neither is significant.
+(Played before the bit's last refinement, which differs only at an Event's narrower coup choice.)
 
 **The bit accepted and merged** (the running session, 2026-12-09): `coup_loss_slot`, bit 16, no width. Without it
 slot 7 equals the pre-rebase build's bit for bit (2,952 saved positions, five feature sets, both sides); with it
