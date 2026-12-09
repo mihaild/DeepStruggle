@@ -25,8 +25,10 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
+#include "ts/action_mask.hpp"
 #include "ts/game_state.hpp"
 
 namespace ts::rollout {
@@ -188,6 +190,10 @@ public:
     size_t worlds_used(size_t position) const noexcept { return worlds_used_[position]; }
     size_t rows() const noexcept { return rows_.size(); }
     const Row& row(size_t r) const noexcept { return rows_[r]; }
+    // The rows of decision `position`: one contiguous run per add_worlds (the first stage's, a race's), in order.
+    const std::vector<std::pair<uint32_t, uint32_t>>& position_rows(size_t position) const noexcept {
+        return position_rows_[position];
+    }
     size_t obs_width() const noexcept { return obs_width_; }
     size_t live() const noexcept;           // rows not yet done
     bool all_done() const noexcept { return live() == 0; }
@@ -207,6 +213,35 @@ public:
     // and legal masks, row-major, into caller buffers of live() * obs_width() floats and
     // live() * FLAT_ACTION_SPACE_SIZE bytes; returns the count and remembers the order for step().
     size_t fill_live(float* obs, uint8_t* masks);
+    // fill_live's listing alone, nothing written: the live rows in fill_live's order, except that with `chunk` > 0
+    // each run of `chunk` rows of that order lists the rows whose acting side is the US first and then the others,
+    // each part in order -- the order a side-split network's batch is split in (LadderNet._routed: per chunk of
+    // rows, the US rows' index_select then the USSR rows'). `us_rows` gets each chunk's US count. step() reads its
+    // logits in this listing. The rows and what step() does to each are fill_live's; only the order differs.
+    size_t list_live_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
+    uint32_t listed_row(size_t j) const noexcept { return live_order_[j]; }   // the j-th row the last listing wrote
+    // Listed row j's legal mask, as a fill writes it: kept so step() does not generate it again. A fill that writes
+    // listed row j's mask here marks it with keep_live_mask(j); step() reads a marked row's mask and generates the
+    // others' itself.
+    uint8_t* live_mask(size_t j) noexcept { return live_masks_.data() + j * FLAT_ACTION_SPACE_SIZE; }
+    void keep_live_mask(size_t j) noexcept { live_mask_kept_[j] = 1; }
+    // step() for the listed rows [lo, hi) alone, `logits` holding those rows' (row lo first); the listing stays
+    // until finish_step(). A caller can step one chunk of a listing while the network reads the next: the rows
+    // are independent, so stepping them in any grouping is step()'s result.
+    void step_range(const float* logits, size_t lo, size_t hi);
+    // fill_live for listed rows [lo, hi) alone, into the buffers' rows [0, hi - lo): their observations (from each
+    // row's acting side) and masks, the masks kept for step_range.
+    void fill_listed(float* obs, uint8_t* masks, size_t lo, size_t hi);
+    void finish_step() noexcept;
+    // fill_leaves' listing alone, by side as list_live_by_side lists the live rows: each chunk's leaves read from the
+    // US side first (`leaf_side`), then the others. set_leaf_values() reads its values in this listing.
+    size_t list_leaves_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
+    // The side a leaf row's observation is read from (fill_leaves): its decider's under Leaf::kDecider (but at the
+    // park), else the root mover's.
+    Player leaf_side(const Row& r) const noexcept {
+        return cfg_.leaf == Leaf::kDecider && !r.parked ? acting_player(r.state) : movers_[r.position];
+    }
+    const Config& config() const noexcept { return cfg_; }
     // Advance every row fill_live listed by the masked argmax of its logits row
     // (count x FLAT_ACTION_SPACE_SIZE), the guard applied, then settle what the player does not
     // control; count boundaries; mark terminal rows and rows at their horizon done.
@@ -232,7 +267,10 @@ private:
     std::vector<std::vector<uint16_t>> cands_;      // and its candidates
     std::vector<std::vector<uint8_t>> in_race_;     // and which are still in the race
     std::vector<uint8_t> raced_;
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> position_rows_;   // [begin, end) runs of each decision
     std::vector<uint32_t> live_order_;
+    std::vector<uint8_t> live_masks_;               // the listed rows' masks (live_mask), valid when kept
+    std::vector<uint8_t> live_mask_kept_;           // per listed row: live_mask(j) holds its mask
     std::vector<uint32_t> leaf_order_;
     const char* error_ = "";
 

@@ -1053,3 +1053,135 @@ def test_the_guards_probe_rolls_the_die_the_playout_rolls(mode: Dict[str, bool])
     assert "space" not in unguarded and 0 < unguarded.count("lost") < len(unguarded)
     assert "lost" not in guarded
     assert [g == "space" for g in guarded] == [u == "lost" for u in unguarded]
+
+
+def _row_logits(obs: np.ndarray, masks: np.ndarray) -> np.ndarray:
+    """Logits that depend on each row's own observation and mask only, computed exactly (integer arithmetic), so
+    two listings of the same rows in different orders get the same logits row for row."""
+    key = obs.view(np.uint32).astype(np.uint64).sum(axis=1) % np.uint64(9973)
+    a = np.arange(masks.shape[1], dtype=np.uint64)
+    lg = ((a[None, :] * np.uint64(2654435761) + key[:, None]) % np.uint64(1000)).astype(np.float32)
+    return np.ascontiguousarray(np.where(masks > 0, lg, -1e9).astype(np.float32))
+
+
+def _two_position_batch(leaf: str = "mover") -> ts.RolloutBatch:
+    b = ts.RolloutBatch(horizon=3, shared_dice=True, guard=True, features=0, seed=11, keyed=True, leaf=leaf)
+    for plies, seed in ((60, 7), (90, 3)):
+        st = _position(plies, seed)
+        b.add(st, _legal(st)[:3], 6)
+    return b
+
+
+def _side_order(us: np.ndarray, chunk: int) -> np.ndarray:
+    """Each run of `chunk` rows with its US rows first, then the others, each part in order."""
+    if not chunk:
+        return np.arange(len(us))
+    return np.concatenate([np.concatenate([np.flatnonzero(us[lo:lo + chunk]) + lo, np.flatnonzero(~us[lo:lo + chunk]) + lo])
+                           for lo in range(0, len(us), chunk)])
+
+
+@pytest.mark.parametrize("chunk,leaf", [(0, "mover"), (7, "mover"), (4096, "mover"), (7, "decider")])
+def test_coded_rows_are_fill_lives_rows_listed_by_side(chunk: int, leaf: str) -> None:
+    """fill_live_codes (the rollout root's exact plies, ai/search/rollout_root._ExactPlies): every listed row's
+    codes decode to fill_live's observation of that row and its mask is fill_live's, each chunk lists its US rows
+    first and then the USSR rows, each in fill_live's order, and step() played in that listing plays every row
+    exactly as fill_live's listing does; the same for the leaves (fill_leaves_codes, set_leaf_values)."""
+    plain, coded = _two_position_batch(leaf), _two_position_batch(leaf)
+    book = ts.ObsCodebook()
+    width = plain.obs_width()
+    slot = 84 * 26 + 110 * 14 + 61                      # I_AM_US in the base layout
+    sides_seen = set()
+    plies = 0
+    while not plain.all_done():
+        assert not coded.all_done()
+        obs, masks = plain.fill_live()
+        codes = np.zeros((coded.live(), width), dtype=np.uint8)
+        cmask = np.zeros((coded.live(), ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+        n, us_rows = coded.fill_live_codes(book, codes, cmask, chunk=chunk, side_slot=slot)
+        assert n == obs.shape[0]
+        decoded = np.asarray(book.values())[codes]
+        us = obs[:, slot] > 0.5
+        sides_seen |= set(us.tolist())
+        order = _side_order(us, chunk)
+        if chunk:
+            assert len(us_rows) == -(-n // chunk)
+            assert list(us_rows) == [int(us[lo:lo + chunk].sum()) for lo in range(0, n, chunk)]
+        assert np.array_equal(decoded.view(np.uint32), obs[order].view(np.uint32))
+        assert np.array_equal(cmask, masks[order])
+        lg = _row_logits(obs, masks)
+        plain.step(lg)
+        coded.step(np.ascontiguousarray(lg[order]))
+        plies += 1
+    assert coded.all_done() and plies > 3 and sides_seen == {True, False}
+    obs, masks = plain.fill_leaves()
+    n = coded.leaves_pending()
+    codes = np.zeros((n, width), dtype=np.uint8)
+    cmask = np.zeros((n, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+    got, us_rows = coded.fill_leaves_codes(book, codes, cmask, chunk=chunk, side_slot=slot)
+    us = obs[:, slot] > 0.5
+    order = _side_order(us, chunk)
+    assert got == n == obs.shape[0] > 0 and (not chunk or list(us_rows) == [int(us[lo:lo + chunk].sum())
+                                                                              for lo in range(0, n, chunk)])
+    assert np.array_equal(np.asarray(book.values())[codes].view(np.uint32), obs[order].view(np.uint32))
+    assert np.array_equal(cmask, masks[order])
+    values = ((obs.view(np.uint32).astype(np.uint64).sum(axis=1) % np.uint64(201)).astype(np.float32) - 100) / 100
+    plain.set_leaf_values(np.ascontiguousarray(values))
+    coded.set_leaf_values(np.ascontiguousarray(values[order]))
+    assert not np.isnan(plain.values()).any()
+    assert np.array_equal(np.nan_to_num(plain.values(), nan=7.0), np.nan_to_num(coded.values(), nan=7.0))
+    assert plain.row_crossed() == coded.row_crossed() and plain.row_terminal() == coded.row_terminal()
+    for r in range(plain.rows()):
+        assert plain.row_state(r).raw_bytes() == coded.row_state(r).raw_bytes()
+
+
+def test_coded_rows_check_their_buffers_and_side_slot() -> None:
+    b = _two_position_batch()
+    book = ts.ObsCodebook()
+    with pytest.raises(ValueError, match="codes"):
+        b.fill_live_codes(book, np.zeros((1, b.obs_width()), np.uint8), np.zeros((b.live(), ActionEncoder.FLAT_ACTION_SIZE), np.uint8))
+    with pytest.raises(RuntimeError, match="side_slot"):     # slot 0 is not I_AM_US: the check fails loudly
+        b.fill_live_codes(book, np.zeros((b.live(), b.obs_width()), np.uint8), np.zeros((b.live(), ActionEncoder.FLAT_ACTION_SIZE), np.uint8),
+                          chunk=4096, side_slot=0)
+
+
+def test_a_listing_filled_and_stepped_a_range_at_a_time_plays_the_rows_fill_live_plays() -> None:
+    """The rollout root's pipelined plies: list_live, then fill_listed_codes and step_range a chunk at a time (each
+    chunk stepped only after the next is filled), then finish_step -- every row ends where fill_live and step take
+    it, and a step_range outside the listing is refused."""
+    plain, ranged = _two_position_batch(), _two_position_batch()
+    book = ts.ObsCodebook()
+    width = plain.obs_width()
+    slot = 84 * 26 + 110 * 14 + 61
+    chunk = 5
+    while not plain.all_done():
+        obs, masks = plain.fill_live()
+        n, us_rows = ranged.list_live(chunk)
+        assert n == obs.shape[0]
+        us = obs[:, slot] > 0.5
+        order = _side_order(us, chunk)
+        lg = _row_logits(obs, masks)
+        plain.step(lg)
+        codes = np.zeros((n, width), dtype=np.uint8)
+        cmask = np.zeros((n, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+        ranges = [(lo, min(n, lo + chunk)) for lo in range(0, n, chunk)]
+        for i, (lo, hi) in enumerate(ranges):
+            if i % 3 == 2:                                   # the float fill of a range: fill_live's rows
+                fobs = np.zeros((hi - lo, width), dtype=np.float32)
+                fmask = np.zeros((hi - lo, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+                ranged.fill_listed(fobs, fmask, lo, hi)
+                assert np.array_equal(fobs.view(np.uint32), obs[order][lo:hi].view(np.uint32))
+                assert np.array_equal(fmask, masks[order][lo:hi])
+            ranged.fill_listed_codes(book, codes, cmask, lo, hi, chunk, us_rows, slot)
+            if i:
+                a, b = ranges[i - 1]
+                ranged.step_range(np.ascontiguousarray(lg[order][a:b]), a)
+        a, b = ranges[-1]
+        assert np.array_equal(np.asarray(book.values())[codes].view(np.uint32), obs[order].view(np.uint32))
+        assert np.array_equal(cmask, masks[order])
+        ranged.step_range(np.ascontiguousarray(lg[order][a:b]), a)
+        with pytest.raises(ValueError, match="step_range"):
+            ranged.step_range(np.ascontiguousarray(lg[:1]), n)
+        ranged.finish_step()
+    assert ranged.all_done()
+    for r in range(plain.rows()):
+        assert plain.row_state(r).raw_bytes() == ranged.row_state(r).raw_bytes()

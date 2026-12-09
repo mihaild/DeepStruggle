@@ -291,6 +291,27 @@ are cited from elsewhere; keep them.
   network is on the GPU. Each builds the batches it builds alone, so the picks are bit for bit those of
   deciding in turn (`tests/training/test_rollout_root.py`); splitting one searcher's batch instead would
   not be, since a different batch size picks different GPU kernels (logits differ by ~3e-5).
+  **Coded rows** (native only, 2026-12-09): `fill_live_codes(book, codes, masks, chunk, side_slot)` and
+  `fill_leaves_codes(...)` write fill_live's / fill_leaves' rows into the caller's (pinned) buffers with each
+  observation float as its one-byte code in a `ts.ObsCodebook` (`playout_labels.hpp`; exact, a quarter of the
+  upload), and list them as a side-split network's batch is split (`RolloutBatch::list_live_by_side` /
+  `list_leaves_by_side`): each run of `chunk` rows of fill_live's order with its US rows first, then the USSR rows,
+  each part in order -- `LadderNet._routed`'s index_select order -- returning each chunk's US count, so the caller
+  splits on the host with no device sync; `side_slot` (I_AM_US) checks every row's observation against its listing
+  and raises on a disagreement. `step` / `set_leaf_values` then read their inputs in that listing; the rows and what
+  is done to them are fill_live's, so a batch plays bit for bit the same (`test_coded_rows_are_fill_lives_rows_
+  listed_by_side`). `ai/search/rollout_root._ExactPlies` drives the plies with them (the GPU default; `:eager` in a
+  spec for the plain forward): each side's network at the eager batch size, captured as a CUDA graph per exact size
+  from its second occurrence (at most 3,000 a network, for the most used sizes, and none below 2 GB of free device
+  memory: a graph holds ~0.6 MB) and checked against the eager forward at every capture. It pipelines a ply's chunks
+  with `list_live(chunk)` (the listing alone), `fill_listed_codes(book, codes, masks, lo, hi, chunk, us_rows,
+  side_slot)` (rows [lo, hi) of it; `fill_listed(obs, masks, lo, hi)` writes them as floats instead, for a chunk
+  whose values overflow the 256 a codebook holds -- the root starts a book every ply, which holds ~115 values on the
+  measured player), `step_range(logits, lo)` and `finish_step()`: chunk c is coded while chunk c - 1
+  is on the GPU, and stepped while chunk c + 1 is (`test_a_listing_filled_and_stepped_a_range_at_a_time_plays_the_
+  rows_fill_live_plays`). A fill keeps the masks it writes (`live_mask`) and `step` reads them instead of generating
+  each row's mask again; `race` and `decide` read a decision's own rows (`position_rows`: one contiguous run per
+  stage) instead of scanning the whole batch for each decision, which was quadratic in a tournament's batch.
   Python `leaf="mover"|"decider"|"own"`, the page's eighth argument (0 / 1 / 2). `Config::aligned`
   (Python `aligned=True`, the page's tenth argument, the spec's `:aligned`, the player id's
   `aligned=true`; off by default, so every measured player keeps its count) counts every candidate's

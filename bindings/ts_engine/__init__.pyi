@@ -1149,6 +1149,11 @@ class RolloutBatch:
 
     def live(self) -> int: ...
 
+    def leaves_pending(self) -> int:
+        """
+        Rows at their stop still waiting for a leaf value: what the next fill_leaves lists.
+        """
+
     def all_done(self) -> bool: ...
 
     def obs_width(self) -> int: ...
@@ -1158,6 +1163,39 @@ class RolloutBatch:
     def fill_live(self) -> tuple:
         """
         (observations, masks) of the live rows, each row from its acting side, in the order step() expects.
+        """
+
+    def fill_live_codes(self, book: ObsCodebook, codes: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], masks: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], chunk: int = 0, side_slot: int = -1) -> tuple[int, list[int]]:
+        """
+        fill_live with each observation float written as its one-byte code in `book` (exact: book.values()[codes] is fill_live's observation), into the caller's buffers (rows >= live()). With `chunk` > 0 each run of `chunk` listed rows has its US rows first, then the USSR rows, each part in fill_live's order -- a side-split network's split -- and step() reads the logits in this order. Returns (rows, each chunk's US rows). `side_slot` >= 0 checks each row's observation there (I_AM_US) against its listing.
+        """
+
+    def list_live(self, chunk: int = 0) -> tuple[int, list[int]]:
+        """
+        fill_live_codes' listing alone: (rows, each chunk's US rows). Fill it with fill_listed_codes, a range at a time, step it with step_range, and end it with finish_step.
+        """
+
+    def fill_listed_codes(self, book: ObsCodebook, codes: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], masks: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], lo: int, hi: int, chunk: int = 0, us_rows: Sequence[int] = [], side_slot: int = -1) -> None:
+        """
+        Rows [lo, hi) of list_live's listing as fill_live_codes writes them, into the buffers' rows [lo, hi); `chunk` and `us_rows` are the listing's (for the side check).
+        """
+
+    def step_range(self, logits: Annotated[NDArray[numpy.float32], dict(shape=(None, None), order='C', device='cpu', writable=False)], lo: int) -> None:
+        """
+        step() for listed rows [lo, lo + len(logits)) alone; the listing stays until finish_step().
+        """
+
+    def fill_listed(self, obs: Annotated[NDArray[numpy.float32], dict(shape=(None, None), order='C', device='cpu')], masks: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], lo: int, hi: int) -> None:
+        """
+        fill_live's observations and masks of list_live's rows [lo, hi), into the buffers' rows [0, hi - lo) (the rollout root's plies, when a chunk's values overflow a codebook).
+        """
+
+    def finish_step(self) -> None:
+        """End the listing step_range stepped (step() does it itself)."""
+
+    def fill_leaves_codes(self, book: ObsCodebook, codes: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], masks: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu')], chunk: int = 0, side_slot: int = -1) -> tuple[int, list[int]]:
+        """
+        fill_leaves as fill_live_codes is fill_live: the leaves' observations (each from its leaf side) as codes, listed by side per chunk; set_leaf_values() reads the values in this order.
         """
 
     def step(self, logits: Annotated[NDArray[numpy.float32], dict(shape=(None, None), order='C', device='cpu', writable=False)]) -> None:

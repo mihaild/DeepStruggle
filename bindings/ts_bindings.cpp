@@ -233,9 +233,18 @@ private:
 // index and the playouts would run on garbage. Refused where the floats come in. -inf is allowed
 // (a masked logit).
 void require_no_nan(const float* data, size_t n, const char* what) {
-    for (size_t i = 0; i < n; ++i) {
-        if (std::isnan(data[i])) {
-            throw nb::value_error((std::string(what) + ": NaN at index " + std::to_string(i)).c_str());
+    // Scanned in blocks with no early exit, which vectorizes (the rollout root checks ~600k logits a ply); the
+    // first NaN's index is looked for only once a block holds one.
+    constexpr size_t kBlock = 4096;
+    for (size_t lo = 0; lo < n; lo += kBlock) {
+        const size_t hi = std::min(n, lo + kBlock);
+        bool nan = false;
+        for (size_t i = lo; i < hi; ++i) nan |= data[i] != data[i];
+        if (!nan) continue;
+        for (size_t i = lo; i < hi; ++i) {
+            if (std::isnan(data[i])) {
+                throw nb::value_error((std::string(what) + ": NaN at index " + std::to_string(i)).c_str());
+            }
         }
     }
 }
@@ -1487,6 +1496,32 @@ NB_MODULE(ts_engine, m) {
                                    nb::ndarray<nb::numpy, float, nb::ndim<2>>(obs, 2, so, own_o),
                                    nb::ndarray<nb::numpy, uint8_t, nb::ndim<2>>(masks, 2, sm, own_m));
         };
+        using U8Rows = nb::ndarray<uint8_t, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+        auto codes_fill = [](RB& self, ts::labels::ObsCodebook& book, U8Rows codes, U8Rows masks, size_t chunk,
+                             int64_t side_slot, bool leaves) {
+            const size_t rows = leaves ? self.leaves_pending() : self.live();
+            if (codes.shape(0) < rows || codes.shape(1) != self.obs_width())
+                throw std::invalid_argument("fill_*_codes: codes must be (at least the rows listed, obs_width) uint8");
+            if (masks.shape(0) < rows || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                throw std::invalid_argument("fill_*_codes: masks must be (at least the rows listed, action space) uint8");
+            if (side_slot >= static_cast<int64_t>(self.obs_width()))
+                throw std::invalid_argument("fill_*_codes: side_slot is outside the observation");
+            std::vector<uint32_t> us_rows;
+            size_t n;
+            {
+                nb::gil_scoped_release release;
+                n = leaves ? ts::labels::rollout_fill_leaves_codes(self, book, chunk, side_slot, codes.data(),
+                                                                   masks.data(), us_rows)
+                           : ts::labels::rollout_fill_live_codes(self, book, chunk, side_slot, codes.data(),
+                                                                 masks.data(), us_rows);
+            }
+            if (n == SIZE_MAX)
+                throw std::runtime_error("fill_*_codes: more than 256 distinct observation values in the codebook");
+            if (n == SIZE_MAX - 1)
+                throw std::runtime_error("fill_*_codes: a row's observation at side_slot disagrees with the side it "
+                                         "was listed under");
+            return std::make_pair(n, us_rows);
+        };
         nb::class_<RB>(m, "RolloutBatch",
             "The rollout root's playouts for one or more decisions: the sampled worlds of each "
             "candidate move, their greedy playouts to a horizon of action-round boundaries (stop="
@@ -1578,6 +1613,8 @@ NB_MODULE(ts_engine, m) {
                  }, nb::arg("position"))
             .def("rows", &RB::rows)
             .def("live", &RB::live)
+            .def("leaves_pending", &RB::leaves_pending, "Rows at their stop still waiting for a leaf value: what the "
+                 "next fill_leaves lists.")
             .def("all_done", &RB::all_done)
             .def("obs_width", &RB::obs_width)
             .def("refused", &RB::refused)
@@ -1590,6 +1627,84 @@ NB_MODULE(ts_engine, m) {
                      return nb::make_tuple(o, mk);
                  }, "(observations, masks) of the live rows, each row from its acting side, in the "
                     "order step() expects.")
+            .def("fill_live_codes", [codes_fill](RB& self, ts::labels::ObsCodebook& book, U8Rows codes, U8Rows masks,
+                                                 size_t chunk, int64_t side_slot) {
+                     return codes_fill(self, book, codes, masks, chunk, side_slot, false);
+                 }, nb::arg("book"), nb::arg("codes"), nb::arg("masks"), nb::arg("chunk") = 0,
+                 nb::arg("side_slot") = -1,
+                 "fill_live with each observation float written as its one-byte code in `book` (exact: "
+                 "book.values()[codes] is fill_live's observation), into the caller's buffers (rows >= live()). "
+                 "With `chunk` > 0 each run of `chunk` listed rows has its US rows first, then the USSR rows, each "
+                 "part in fill_live's order -- a side-split network's split -- and step() reads the logits in this "
+                 "order. Returns (rows, each chunk's US rows). `side_slot` >= 0 checks each row's observation there "
+                 "(I_AM_US) against its listing.")
+            .def("list_live", [](RB& self, size_t chunk) {
+                     std::vector<uint32_t> us_rows;
+                     const size_t n = ts::labels::rollout_list_live(self, chunk, us_rows);
+                     return std::make_pair(n, us_rows);
+                 }, nb::arg("chunk") = 0,
+                 "fill_live_codes' listing alone: (rows, each chunk's US rows). Fill it with fill_listed_codes, a "
+                 "range at a time, step it with step_range, and end it with finish_step.")
+            .def("fill_listed_codes", [](RB& self, ts::labels::ObsCodebook& book, U8Rows codes, U8Rows masks,
+                                         size_t lo, size_t hi, size_t chunk, const std::vector<uint32_t>& us_rows,
+                                         int64_t side_slot) {
+                     if (lo > hi || hi > self.listed())
+                         throw std::invalid_argument("fill_listed_codes: rows [lo, hi) must be in the listing");
+                     if (codes.shape(0) < hi || codes.shape(1) != self.obs_width())
+                         throw std::invalid_argument("fill_listed_codes: codes must be (at least hi, obs_width) uint8");
+                     if (masks.shape(0) < hi || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                         throw std::invalid_argument("fill_listed_codes: masks must be (at least hi, action space) uint8");
+                     if (side_slot >= static_cast<int64_t>(self.obs_width()))
+                         throw std::invalid_argument("fill_listed_codes: side_slot is outside the observation");
+                     if (side_slot >= 0 && chunk && us_rows.size() != (self.listed() + chunk - 1) / chunk)
+                         throw std::invalid_argument("fill_listed_codes: us_rows must be list_live's");
+                     size_t n;
+                     {
+                         nb::gil_scoped_release release;
+                         n = ts::labels::rollout_fill_listed_codes(self, book, chunk, side_slot, us_rows, lo, hi,
+                                                                   codes.data(), masks.data());
+                     }
+                     if (n == SIZE_MAX)
+                         throw std::runtime_error("fill_listed_codes: more than 256 distinct observation values in the codebook");
+                     if (n == SIZE_MAX - 1)
+                         throw std::runtime_error("fill_listed_codes: a row's observation at side_slot disagrees with "
+                                                  "the side it was listed under");
+                 }, nb::arg("book"), nb::arg("codes"), nb::arg("masks"), nb::arg("lo"), nb::arg("hi"),
+                 nb::arg("chunk") = 0, nb::arg("us_rows") = std::vector<uint32_t>{}, nb::arg("side_slot") = -1,
+                 "Rows [lo, hi) of list_live's listing as fill_live_codes writes them, into the buffers' rows "
+                 "[lo, hi); `chunk` and `us_rows` are the listing's (for the side check).")
+            .def("step_range", [](RB& self, nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> logits,
+                                  size_t lo) {
+                     const size_t hi = lo + logits.shape(0);
+                     if (hi > self.listed() || logits.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                         throw std::invalid_argument("step_range: logits must be (rows from lo in the listing, action space)");
+                     require_no_nan(logits.data(), logits.size(), "step_range: logits");
+                     const float* lg = logits.data();
+                     nb::gil_scoped_release release;
+                     self.step_range(lg, lo, hi);
+                 }, nb::arg("logits"), nb::arg("lo"),
+                 "step() for listed rows [lo, lo + len(logits)) alone; the listing stays until finish_step().")
+            .def("fill_listed", [](RB& self, nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu> obs,
+                                   U8Rows masks, size_t lo, size_t hi) {
+                     if (lo > hi || hi > self.listed())
+                         throw std::invalid_argument("fill_listed: rows [lo, hi) must be in the listing");
+                     if (obs.shape(0) < hi - lo || obs.shape(1) != self.obs_width())
+                         throw std::invalid_argument("fill_listed: obs must be (at least hi - lo, obs_width) float32");
+                     if (masks.shape(0) < hi - lo || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                         throw std::invalid_argument("fill_listed: masks must be (at least hi - lo, action space) uint8");
+                     nb::gil_scoped_release release;
+                     self.fill_listed(obs.data(), masks.data(), lo, hi);
+                 }, nb::arg("obs"), nb::arg("masks"), nb::arg("lo"), nb::arg("hi"),
+                 "fill_live's observations and masks of list_live's rows [lo, hi), into the buffers' rows [0, hi - lo) "
+                 "(the rollout root's plies, when a chunk's values overflow a codebook).")
+            .def("finish_step", &RB::finish_step, "End the listing step_range stepped (step() does it itself).")
+            .def("fill_leaves_codes", [codes_fill](RB& self, ts::labels::ObsCodebook& book, U8Rows codes,
+                                                   U8Rows masks, size_t chunk, int64_t side_slot) {
+                     return codes_fill(self, book, codes, masks, chunk, side_slot, true);
+                 }, nb::arg("book"), nb::arg("codes"), nb::arg("masks"), nb::arg("chunk") = 0,
+                 nb::arg("side_slot") = -1,
+                 "fill_leaves as fill_live_codes is fill_live: the leaves' observations (each from its leaf side) as "
+                 "codes, listed by side per chunk; set_leaf_values() reads the values in this order.")
             .def("step", [](RB& self, nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> logits) {
                      if (logits.shape(0) != self.listed() || logits.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
                          throw std::invalid_argument("step: logits must be (rows of the last fill_live, action space)");

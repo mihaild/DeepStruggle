@@ -208,6 +208,121 @@ def test_cuda_graphs_agree_with_the_eager_root() -> None:
     assert root.choose(states) == eager
 
 
+def test_the_eager_field_in_the_spec() -> None:
+    _, cfg, label = rollout_spec_config("rollout:m.pt:4:64:4:z2:earlier:own:keyed:aligned:box4:race16:eager")
+    assert cfg.eager and cfg.race == 16
+    assert label == rollout_spec_config("rollout:m.pt:4:64:4:z2:earlier:own:keyed:aligned:box4:race16")[2]
+    assert not rollout_spec_config("rollout:m.pt:4:64")[1].eager
+    assert RolloutRoot(_model(), RolloutConfig())._exact is None          # the CPU root is the eager forward
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("net,rows", [("side_nets", 4096), ("side_nets", 64), ("ladder", 64), ("side_heads", 4096),
+                                      ("coldwar", 4096)])
+def test_the_exact_plies_are_the_eager_root_bit_for_bit(net: str, rows: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_ExactPlies (the default on a GPU) runs every ply's rows as the eager forward does -- coded observations, the
+    host's side split, CUDA graphs at the exact batch sizes -- so the picks and every candidate's statistics are the
+    eager root's exactly, through enough batches that the graphs are captured and replayed -- also when a ply's rows
+    span several network calls (`rows`, the eager forward's chunk)."""
+    monkeypatch.setattr(rollout_root, "_ROWS", rows)
+    dev = torch.device("cuda")
+    torch.manual_seed(5)
+    model = (create_coldwar_net_v2("cpu") if net == "coldwar" else
+             create_ladder_net("cpu", **_LADDER, **({net: True} if net.startswith("side") else {}))).to(dev).eval()
+    states = _states(24, advance=80)
+    cfg = dict(k=3, worlds=8, horizon=2, rule="z2", stop="earlier", leaf_side="own", keyed=True, aligned=True,
+               race=4)
+    runs = {}
+    for eager in (True, False):
+        root = RolloutRoot(model, RolloutConfig(**cfg, eager=eager), device=dev)
+        assert (root._exact is None) == eager
+        out = []
+        for seed in range(4):
+            root.reseed(seed)
+            out.append((root.choose(states), root.last_stats, root.rows))
+        runs[eager] = out
+        if not eager:
+            ex = root._exact
+            assert ex is not None and ex.split == (net == "side_nets")
+            assert (ex.captures > 0 and ex.replays > 0) == (net in ("side_nets", "ladder"))
+    assert runs[False] == runs[True]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_the_exact_plies_with_a_leaf_network_are_the_eager_root_bit_for_bit() -> None:
+    """A leaf network (P33a) reads the leaves through its own coded rows and side split, exactly as eagerly."""
+    dev = torch.device("cuda")
+    torch.manual_seed(6)
+    model = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    leaf = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    states = _states(24, advance=80)
+    out = []
+    for eager in (True, False):
+        root = RolloutRoot(model, RolloutConfig(k=3, worlds=8, horizon=2, seed=2, leaf_side="own", eager=eager),
+                           device=dev, leaf_model=leaf)
+        assert eager or (root._exact_leaf is not None and root._exact_leaf.model is leaf)
+        out.append([(root.choose(states), root.last_stats, root.rows) for _ in range(3)])
+    assert out[0] == out[1]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_chunks_that_overflow_the_codebook_take_the_float_path_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chunk whose values would overflow the 256-value codebook goes through fill_listed's floats and the eager
+    forward, and leaves that would go through the plain eager read: every other chunk and leaf read is made to
+    overflow here, and the picks and statistics are still the eager root's exactly."""
+    monkeypatch.setattr(rollout_root, "_ROWS", 64)
+    dev = torch.device("cuda")
+    torch.manual_seed(7)
+    model = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    states = _states(16, advance=80)
+    cfg = dict(k=3, worlds=8, horizon=2, rule="z2", stop="earlier", leaf_side="own", keyed=True, race=4, seed=1)
+    eager = RolloutRoot(model, RolloutConfig(**cfg, eager=True), device=dev)
+    want = [(eager.choose(states), eager.last_stats) for _ in range(2)]
+    calls = {"fill": 0, "leaves": 0}
+    plain_fill, plain_leaves = rollout_root._ExactPlies._fill_codes, rollout_root._ExactPlies.leaves
+
+    def fill(self: Any, *a: Any) -> bool:
+        calls["fill"] += 1
+        return plain_fill(self, *a) if calls["fill"] % 2 else False
+
+    def leaves(self: Any, batch: Any) -> Any:
+        calls["leaves"] += 1
+        return plain_leaves(self, batch) if calls["leaves"] % 2 else None
+
+    monkeypatch.setattr(rollout_root._ExactPlies, "_fill_codes", fill)
+    monkeypatch.setattr(rollout_root._ExactPlies, "leaves", leaves)
+    root = RolloutRoot(model, RolloutConfig(**cfg), device=dev)
+    got = [(root.choose(states), root.last_stats) for _ in range(2)]
+    assert got == want
+    assert root._exact is not None and root._exact.overflows > 0 and calls["leaves"] > 1
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("limit", ["cap", "memory"])
+def test_a_graph_cap_or_a_memory_floor_changes_only_the_speed(limit: str) -> None:
+    """At the graph cap the least used graph makes way for a size used more than twice as often; below the free-memory
+    floor nothing is captured. Either way the picks and statistics are the eager root's."""
+    dev = torch.device("cuda")
+    torch.manual_seed(8)
+    model = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    states = _states(16, advance=80)
+    cfg = dict(k=3, worlds=8, horizon=2, rule="z2", stop="earlier", leaf_side="own", keyed=True, race=4, seed=4)
+    eager = RolloutRoot(model, RolloutConfig(**cfg, eager=True), device=dev)
+    want = [(eager.choose(states), eager.last_stats) for _ in range(4)]
+    root = RolloutRoot(model, RolloutConfig(**cfg), device=dev)
+    ex = root._exact
+    assert ex is not None
+    if limit == "cap":
+        ex.max_graphs = 3
+    else:
+        ex.min_free_bytes = 1 << 60
+    assert [(root.choose(states), root.last_stats) for _ in range(4)] == want
+    if limit == "cap":
+        assert 0 < len(ex.graphs) <= 3 and ex.evictions > 0 and ex.replays > 0
+    else:
+        assert ex.memory_capped and not ex.graphs and ex.captures == 0
+
+
 def test_racing_spends_fewer_rows_and_picks_only_candidates_left_in_the_race() -> None:
     states = _states(24)
     whole = RolloutRoot(_model(), RolloutConfig(k=4, worlds=8, horizon=1, rule="argmax", seed=5))

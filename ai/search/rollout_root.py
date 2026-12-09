@@ -39,6 +39,14 @@ Everything but the network calls is C++ shared with the browser (bindings/rollou
 and `ts.rollout_decide` is step 4 with the statistics it reports. This file is the loop that feeds
 the network's logits and values in -- the same loop web/ui/src/analysis/rollout.ts runs with
 onnxruntime -- so the two searchers cannot drift apart in anything but the network's arithmetic.
+
+On a GPU the plies and leaf reads go through `_ExactPlies` (2026-12-09): coded observations, the side split on the
+host and CUDA graphs at the eager batch sizes, a ply's chunks pipelined -- the eager forward's rows bit for bit. With
+the C++ side's own savings (bindings/AGENTS.md, RolloutBatch), the 4:64 race16 root played a 64-game match 2.6x
+faster (281 -> 109 s) and searched 6.6x the positions a second in a 512-game one (53 -> 347), the same games either
+way (`:eager` in a spec plays the plain forward). `cuda_graphs` (`:graphs`) is the older, padded and inexact option.
+One process with every game is the fastest way to play a match now: each process starts its own graphs and OpenMP
+teams, and splitting a match over `--part`s made it slower.
 """
 from __future__ import annotations
 
@@ -53,7 +61,7 @@ import torch
 
 import ts_engine as ts
 from ai.models.head_registry import is_side_split
-from ai.models.ladder_net import play_obs
+from ai.models.ladder_net import I_AM_US_GLOBAL, SIDE_ROW_FNS, LadderNet, play_obs
 from ai.search.belief import BeliefTracker
 from ai.search.gumbel_root import sigma_completed
 from ai.search.pimcts import acting_player
@@ -147,6 +155,10 @@ class RolloutConfig:
     #: option -- so every other decision is the root's exactly. The draw is keyed by the game's own rng_state, the
     #: turn and the side (`headline_sample_draw`), so a game replays the same draw however it is batched or sharded.
     headline_sample: bool = False
+    #: Play the playouts' plies through the plain eager forward (`RolloutRoot._net`) instead of `_ExactPlies` -- the
+    #: same rows bit for bit, several times slower; spec field `eager`. For a comparison, or a GPU where a captured
+    #: graph ever differed from the eager forward (_ExactPlies raises then).
+    eager: bool = False
 
 
 @dataclass(frozen=True)
@@ -212,6 +224,317 @@ class _GraphedForward:
         return g.logits[:k].cpu().numpy(), g.values[:k].cpu().numpy()
 
 
+#: _ExactPlies' graph cap per network (each ~0.5-0.7 MB of device memory) and the free device memory it leaves.
+_MAX_GRAPHS = 3000
+_MIN_FREE_BYTES = 2 << 30
+
+
+class _ExactPlies:
+    """The playout plies' network calls, bit for bit the eager `RolloutRoot._net`'s, at a fraction of its cost.
+
+    Where the time went (a 64-game match of the 4:64 race16 root, ~1,000 rows a ply): uploading each ply's float
+    observations from pageable memory (~15 KB a row), launching the side-split network's ~180 small kernels one by one
+    from Python, and the routing's host sync. Here:
+
+    * the rows' observations come from C++ as one-byte codes (`RolloutBatch.fill_live_codes`, `ts.ObsCodebook`: the
+      observation takes a few dozen distinct values), into pinned buffers, a quarter of the bytes, and are decoded on
+      the GPU by a table lookup -- exactly the floats fill_live writes;
+    * the side split is the host's: C++ lists each chunk of `_ROWS` rows US first, then USSR, each in order --
+      `LadderNet._routed`'s own index_select order -- so no nonzero() sync, and each side's network runs at exactly
+      the batch size it runs at eagerly;
+    * each (side, batch size) is captured as a CUDA graph at that exact size, from its second occurrence on. A
+      graph at the eager batch size launches the same kernels on the same shapes: its rows are the eager rows bit for
+      bit (checked at every capture against an eager run of the same rows, which raises on any difference). A size
+      seen once runs eagerly. Padding to fewer sizes would not be exact: the kernels cuBLAS picks change with the
+      batch size, and a row's logits with them (~1e-5). A graph holds ~0.5-0.7 MB of device memory, so at most
+      `_MAX_GRAPHS` are kept, for the most used sizes, and none is captured below `_MIN_FREE_BYTES` of free device
+      memory (a 512-game match uses ~6,500 sizes a side; 3,000 graphs a side run it ~3% slower than all of them).
+
+    Networks with per-side heads only (--ladder-side-heads) split inside the trunk's output on the device, so they
+    keep the codes and the host split but run eagerly; so does any network that is not a LadderNet.
+    """
+
+    def __init__(self, model: Any, device: torch.device, width: int, max_graphs: int = _MAX_GRAPHS,
+                 capture_at: int = 2, min_free_bytes: int = _MIN_FREE_BYTES) -> None:
+        self.model = model
+        #: The graphs kept, for the most used sizes (`_admit`). A graph costs ~0.5-0.7 MB of device memory of its own
+        #: (its executable's kernel nodes, outside torch's allocator); a 512-game match sees ~6,500 sizes a side.
+        self.max_graphs = max_graphs
+        #: No capture while the device has less free memory than this: the size then runs eagerly (and the cap
+        #: drops to the graphs held), so a searcher sharing the GPU with a trainer never takes its last memory.
+        self.min_free_bytes = min_free_bytes
+        self.memory_capped = False
+        self.device = device
+        self.width = width
+        self.capture_at = capture_at
+        self.split = isinstance(model, LadderNet) and model.ussr_net is not None and model.ussr_heads is None
+        self.graphable = isinstance(model, LadderNet) and model.ussr_heads is None
+        #: The side slot (I_AM_US) the C++ listing is checked against; -1 for a network that does not split.
+        self.side_slot = int(model.GLOBAL_OFFSET + I_AM_US_GLOBAL) if self.split else -1
+        #: The codes of the current ply (or leaf read). A fresh book every call: a book holds 256 values, and the
+        #: observations' values grow over a long match (the uncapped deficit slots, counts) -- a 64-game match sees
+        #: ~120 -- while one ply's rows hold far fewer. A ply that ever held more raises, never codes wrongly.
+        self.book = ts.ObsCodebook()
+        #: The most values one call's book held: how far from the 256 limit the plies run.
+        self.book_peak = 0
+        self.table = torch.zeros(256, dtype=torch.float32, device=device)
+        self.table_size = 0
+        self.cap = 0
+        self.h_codes = self.h_masks = self.h_logits = self.h_values = torch.zeros(0)
+        parts = 2 if self.split else 1
+        self.d_codes = [torch.zeros((_ROWS, width), dtype=torch.uint8, device=device) for _ in range(parts)]
+        self.d_masks = [torch.zeros((_ROWS, ActionEncoder.FLAT_ACTION_SIZE), dtype=torch.uint8, device=device)
+                        for _ in range(parts)]
+        #: Each part's logits, written by its graphs (a graph keeps no outputs of its own, so it holds no memory
+        #: between replays but its intermediates', which the pool shares among all of them).
+        self.d_logits = [torch.zeros((_ROWS, ActionEncoder.FLAT_ACTION_SIZE), dtype=torch.float32, device=device)
+                         for _ in range(parts)]
+        self.graphs: Dict[Tuple[int, int], Any] = {}      # (part, rows) -> torch.cuda.CUDAGraph
+        #: Calls per (part, rows), graphed or not: what the cap keeps graphs for.
+        self.seen: Dict[Tuple[int, int], int] = {}
+        self._victim: Optional[Tuple[int, int]] = None
+        self.evictions = 0
+        self.pool: Optional[Any] = None
+        #: Every capture on this one stream: the caching allocator reuses a freed block only on the stream it was
+        #: allocated on, so a stream per capture would keep every graph's intermediates apart (out of memory).
+        self.capture_stream = torch.cuda.Stream(device=device)
+        #: Every other call on this searcher's own stream, not the default one: the two searchers of a tournament
+        #: (one thread each) then overlap on the GPU -- one's copies beside the other's kernels -- instead of queueing
+        #: behind each other on the default stream.
+        self.stream = torch.cuda.Stream(device=device)
+        self.warm: set[int] = set()
+        #: Chunks whose values overflowed a codebook and went through the float path (exact, slower).
+        self.overflows = 0
+        self.captures = self.replays = self.eager = 0
+
+    def _grow(self, n: int) -> None:
+        if n <= self.cap:
+            return
+        cap = max(n, 2 * self.cap, 1024)
+        self.h_codes = torch.zeros((cap, self.width), dtype=torch.uint8).pin_memory()
+        self.h_masks = torch.zeros((cap, ActionEncoder.FLAT_ACTION_SIZE), dtype=torch.uint8).pin_memory()
+        self.h_logits = torch.zeros((cap, ActionEncoder.FLAT_ACTION_SIZE), dtype=torch.float32).pin_memory()
+        self.h_values = torch.zeros(cap, dtype=torch.float32).pin_memory()
+        self.cap = cap
+
+    def _part_forward(self, part: int, m: int, floats: Optional[torch.Tensor] = None
+                      ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Part `part`'s network (its side's under a side split, else the whole network) on rows [0, m) of its
+        device buffers -- the computation the eager forward runs on those rows at batch size m. `floats`: the rows'
+        observations as floats on the device, in place of the coded buffer (a chunk whose values overflowed)."""
+        net = self.model
+        if floats is None:
+            codes = self.d_codes[part][:m]
+            # The decode is a gather from the 256-entry table: exactly the floats C++ coded. int32 indices: half the
+            # bytes of the int64 that plain indexing would widen every code to.
+            obs = play_obs(net, self.table.index_select(0, codes.reshape(-1).int()).view(m, self.width))
+        else:
+            obs = play_obs(net, floats)
+        masks = self.d_masks[part][:m]
+        if self.split:
+            lg, v, _ = net.side_forward(part, SIDE_ROW_FNS["forward"], obs, masks)
+        else:
+            lg, v, _ = net(obs, masks)
+        return lg.float(), v.float().reshape(-1)
+
+    def _capture(self, part: int, m: int) -> Any:
+        """A CUDA graph of `_part_forward(part, m)` writing its logits into `d_logits[part][:m]` -- verified against
+        the eager forward of the same rows before it is used."""
+        cur = torch.cuda.current_stream(self.device)
+        side = self.capture_stream
+        side.wait_stream(cur)
+        if part not in self.warm:
+            with torch.cuda.stream(side), torch.no_grad():
+                self._part_forward(part, m)           # warm-up outside a capture, as CUDA graphs require
+            self.warm.add(part)
+        graph = torch.cuda.CUDAGraph()
+        # thread_local: the other searcher of a tournament keeps running eagerly on its own thread meanwhile.
+        with torch.cuda.stream(side), torch.no_grad():
+            graph.capture_begin(pool=self.pool, capture_error_mode="thread_local")
+            try:
+                self.d_logits[part][:m].copy_(self._part_forward(part, m)[0])
+            finally:
+                graph.capture_end()
+        cur.wait_stream(side)
+        if self.pool is None:
+            self.pool = graph.pool()
+        # Proof, at every capture: the graph's rows are the eager forward's, bit for bit.
+        graph.replay()
+        with torch.no_grad():
+            eager = self._part_forward(part, m)[0]
+        if not torch.equal(self.d_logits[part][:m], eager):
+            raise RuntimeError(f"rollout root: a CUDA graph of part {part} at batch size {m} computes other logits than "
+                               "the eager forward; play this root with :eager")
+        self.captures += 1
+        return graph
+
+    def _admit(self, key: Tuple[int, int]) -> bool:
+        """Whether size `key` may be captured now. Under the cap, yes -- unless the device is short of memory, which
+        drops the cap to the graphs held (`memory_capped`). At the cap the least used graph is evicted for a size
+        used more than twice as often (so the graphs settle on the frequent sizes instead of churning); else no, and
+        the size runs eagerly."""
+        if len(self.graphs) < self.max_graphs:
+            if torch.cuda.mem_get_info(self.device)[0] >= self.min_free_bytes:
+                return True
+            self.max_graphs = len(self.graphs)
+            self.memory_capped = True
+        if not self.graphs:
+            return False
+        victim = self._victim
+        if victim is None or victim not in self.graphs:
+            victim = min(self.graphs, key=self.seen.__getitem__)
+            self._victim = victim
+        if self.seen[key] <= 2 * self.seen[victim]:
+            return False
+        del self.graphs[victim]
+        self._victim = None
+        self.evictions += 1
+        if not self.graphs:
+            self.pool = None           # a pool no graph holds any more is gone: the next capture starts its own
+        return True
+
+    def _run(self, part: int, m: int, out: torch.Tensor) -> None:
+        """Rows [0, m) of part `part`'s device buffers through its network, logits copied into `out` (pinned)."""
+        key = (part, m)
+        if self.graphable:
+            seen = self.seen.get(key, 0) + 1
+            self.seen[key] = seen
+            g = self.graphs.get(key)
+            if g is not None:
+                g.replay()
+                self.replays += 1
+                out.copy_(self.d_logits[part][:m], non_blocking=True)
+                return
+            if seen >= self.capture_at and self._admit(key):
+                self.graphs[key] = self._capture(part, m)
+                out.copy_(self.d_logits[part][:m], non_blocking=True)
+                return
+        with torch.no_grad():
+            lg, _v = self._part_forward(part, m)
+        self.eager += 1
+        out.copy_(lg, non_blocking=True)
+
+    def _new_book(self) -> None:
+        self.book_peak = max(self.book_peak, int(self.book.size()))
+        self.book = ts.ObsCodebook()
+        self.table_size = 0
+
+    def _parts(self, n: int, us_rows: Sequence[int]) -> List[Tuple[int, int, int]]:
+        """(part, first row, rows) of each network call over a listing of n rows -- the eager forward's: per chunk
+        of _ROWS rows, the US rows and then the USSR rows under a side split, else the chunk whole."""
+        if not self.split:
+            return [(0, lo, min(_ROWS, n - lo)) for lo in range(0, n, _ROWS)]
+        parts = []
+        for c, u in enumerate(us_rows):
+            lo, hi = c * _ROWS, min(n, (c + 1) * _ROWS)
+            parts += [(0, lo, int(u)), (1, lo + int(u), hi - lo - int(u))]
+        return [p for p in parts if p[2]]
+
+    def _upload(self, part: int, lo: int, m: int) -> None:
+        size = int(self.book.size())
+        if size != self.table_size:
+            # Pinned and asynchronous, so a chunk's new values do not wait for the chunk before it on the GPU (the
+            # host allocator keeps the pinned block until the copy has run).
+            self.table[:size].copy_(torch.from_numpy(np.asarray(self.book.values())).pin_memory(), non_blocking=True)
+            self.table_size = size
+        self.d_codes[part][:m].copy_(self.h_codes[lo:lo + m], non_blocking=True)
+        self.d_masks[part][:m].copy_(self.h_masks[lo:lo + m], non_blocking=True)
+
+    def play_ply(self, batch: Any) -> None:
+        """One ply: the live rows listed by C++ (`list_live`) and stepped by the network's logits, a chunk of _ROWS
+        rows at a time and pipelined -- chunk c's rows coded on the CPU while chunk c - 1 is on the GPU, then chunk
+        c - 1 stepped while chunk c is -- so that with many rows the engine work hides the network's. The network
+        calls are the eager forward's (`_parts`), and the rows are independent, so stepping them chunk by chunk is
+        stepping them all at once."""
+        self._grow(int(batch.live()))
+        chunk = _ROWS if self.split else 0
+        self._new_book()
+        n, us_rows = batch.list_live(chunk)
+        parts = self._parts(n, us_rows)
+        pending: List[Tuple[Any, int, int]] = []          # (event, lo, hi) of chunks on the GPU
+        for lo in range(0, n, _ROWS):
+            hi = min(n, lo + _ROWS)
+            if not self._fill_codes(batch, lo, hi, chunk, us_rows):
+                self._float_chunk(batch, lo, hi, parts)
+                pending.append((None, lo, hi))
+                if len(pending) > 1:
+                    self._step_chunk(batch, *pending.pop(0))
+                continue
+            with torch.cuda.stream(self.stream):
+                for part, plo, m in parts:
+                    if lo <= plo < hi:
+                        self._upload(part, plo, m)
+                        self._run(part, m, self.h_logits[plo:plo + m])
+                done = torch.cuda.Event()
+                done.record(self.stream)
+            pending.append((done, lo, hi))
+            if len(pending) > 1:
+                self._step_chunk(batch, *pending.pop(0))
+        for p in pending:
+            self._step_chunk(batch, *p)
+        batch.finish_step()
+
+    def _fill_codes(self, batch: Any, lo: int, hi: int, chunk: int, us_rows: Sequence[int]) -> bool:
+        """Listed rows [lo, hi) coded into the pinned buffers; False when they hold more values than a book does (its
+        256), the codes then unusable."""
+        try:
+            batch.fill_listed_codes(self.book, self.h_codes.numpy(), self.h_masks.numpy(), lo, hi, chunk, us_rows,
+                                    self.side_slot)
+            return True
+        except RuntimeError:
+            if int(self.book.size()) < 256:
+                raise
+            return False
+
+    def _float_chunk(self, batch: Any, lo: int, hi: int, parts: Sequence[Tuple[int, int, int]]) -> None:
+        """A chunk whose values overflowed the book: its rows' float observations (`fill_listed`, fill_live's) through
+        the eager forward, uploaded and run before the next chunk is filled. Exact, only slower; counted in
+        `overflows`. The next chunk starts a fresh book."""
+        self.overflows += 1
+        obs = np.zeros((hi - lo, self.width), dtype=np.float32)
+        masks = np.zeros((hi - lo, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+        batch.fill_listed(obs, masks, lo, hi)
+        with torch.cuda.stream(self.stream), torch.no_grad():
+            for part, plo, m in parts:
+                if lo <= plo < hi:
+                    rows = torch.from_numpy(obs[plo - lo:plo - lo + m]).to(self.device)
+                    self.d_masks[part][:m].copy_(torch.from_numpy(masks[plo - lo:plo - lo + m]))
+                    lg, _v = self._part_forward(part, m, floats=rows)
+                    self.h_logits[plo:plo + m].copy_(lg)
+        self.stream.synchronize()
+        self._new_book()
+
+    def _step_chunk(self, batch: Any, done: Any, lo: int, hi: int) -> None:
+        if done is not None:
+            done.synchronize()
+        batch.step_range(self.h_logits[lo:hi].numpy(), lo)
+
+    def leaves(self, batch: Any) -> Optional[np.ndarray]:
+        """The leaves' values (the eager forward's, in fill_leaves_codes' listing: what `set_leaf_values` reads). Two
+        calls a decision at sizes that rarely repeat, so they run eagerly, from the coded rows and the host's split.
+        None when the leaves hold more values than a codebook (counted in `overflows`): the caller reads them with
+        the plain eager forward."""
+        self._grow(int(batch.leaves_pending()))
+        self._new_book()
+        try:
+            n, us_rows = batch.fill_leaves_codes(self.book, self.h_codes.numpy(), self.h_masks.numpy(),
+                                                 chunk=_ROWS if self.split else 0, side_slot=self.side_slot)
+        except RuntimeError:
+            if int(self.book.size()) < 256:
+                raise
+            self.overflows += 1
+            self._new_book()
+            return None
+        values = self.h_values
+        with torch.cuda.stream(self.stream), torch.no_grad():
+            for part, lo, m in self._parts(n, us_rows):
+                self._upload(part, lo, m)
+                _lg, v = self._part_forward(part, m)
+                values[lo:lo + m].copy_(v, non_blocking=True)
+        self.stream.synchronize()
+        return np.ascontiguousarray(values[:n].numpy())
+
+
 def _stop_kw(cfg: RolloutConfig) -> Dict[str, Any]:
     """The batch's `stop` and `leaf` arguments, each passed only when it is not the default -- so an
     engine build from before they existed still runs the measured root."""
@@ -264,6 +587,13 @@ class RolloutRoot:
             for net in (model, leaf_model):
                 if net is not None and id(net) not in self._graphed:
                     self._graphed[id(net)] = _GraphedForward(net, self.device)
+        #: The plies' exact fast path (on a GPU, unless the padded graphs or the eager forward are asked for).
+        self._exact: Optional[_ExactPlies] = (
+            _ExactPlies(model, self.device, int(ts.obs_size_for(self.features)))
+            if self.device.type == "cuda" and not use_graphs and not config.eager else None)
+        self._exact_leaf: Optional[_ExactPlies] = (
+            self._exact if self._exact is None or leaf_model is None
+            else _ExactPlies(leaf_model, self.device, int(ts.obs_size_for(self.features))))
         if leaf_model is not None and model_obs_features(leaf_model) != self.features:
             raise ValueError(f"the leaf network reads observation features {model_obs_features(leaf_model)!r}, "
                              f"the root's network {self.features!r}: their leaves would not be the same rows")
@@ -330,6 +660,11 @@ class RolloutRoot:
         for _ in range(_MAX_ROLLOUT_STEPS):
             if batch.all_done():
                 break
+            if self._exact is not None:
+                rows = int(batch.live())
+                self._exact.play_ply(batch)
+                self.rows += rows
+                continue
             obs, masks = batch.fill_live()
             lg, _v = self._net(np.ascontiguousarray(obs), np.ascontiguousarray(masks))
             batch.step(np.ascontiguousarray(lg, dtype=np.float32))
@@ -337,6 +672,13 @@ class RolloutRoot:
             raise RuntimeError(f"{batch.live()} playouts still running after {_MAX_ROLLOUT_STEPS} plies")
         if batch.refused():
             raise RuntimeError(f"the engine refused a playout action in {batch.refused()} rows")
+        if self._exact_leaf is not None and batch.leaves_pending():
+            rows = int(batch.leaves_pending())
+            values = self._exact_leaf.leaves(batch)
+            if values is not None:
+                batch.set_leaf_values(values)
+                self.rows += rows
+                return
         obs, masks = batch.fill_leaves()
         if obs.shape[0]:
             _lg, v = self._net(np.ascontiguousarray(obs), np.ascontiguousarray(masks), self.leaf_model)
@@ -841,7 +1183,7 @@ def _spec_tail(spec: str) -> Tuple[str, Optional[str], bool]:
             continue                                   # rollout_spec_config reads the leaf side
         elif p == "graphs":
             graphs = True
-        elif p in ("keyed", "keyed2", "keyedsym", "oracle", "aligned", "box4", "hlsample") or re.fullmatch(r"belief\d*|race\d+", p):
+        elif p in ("keyed", "keyed2", "keyedsym", "oracle", "aligned", "box4", "hlsample", "eager") or re.fullmatch(r"belief\d*|race\d+", p):
             continue                                   # rollout_spec_config reads them
         elif p.endswith(".pt") or os.sep in p:
             if leaf is not None:
@@ -850,7 +1192,7 @@ def _spec_tail(spec: str) -> Tuple[str, Optional[str], bool]:
         else:
             raise ValueError(f"unknown field {p!r} in rollout spec {spec!r}: expected a stop "
                              f"({', '.join(STOPS)}), a leaf side ({', '.join(LEAF_SIDES)}), graphs, keyed, "
-                             f"keyed2, keyedsym, oracle, aligned, box4, hlsample, belief<n>, race<n>, or a leaf "
+                             f"keyed2, keyedsym, oracle, aligned, box4, hlsample, eager, belief<n>, race<n>, or a leaf "
                              f"checkpoint path")
     return stop, leaf, graphs
 
@@ -908,7 +1250,7 @@ def rollout_spec_config(spec: str) -> Tuple[str, RolloutConfig, str]:
                         oracle="oracle" in parts[6:],
                         aligned="aligned" in parts[6:], box4="box4" in parts[6:],
                         belief=_belief_particles(parts[6:]), race=_race_worlds(parts[6:]),
-                        headline_sample="hlsample" in parts[6:])
+                        headline_sample="hlsample" in parts[6:], eager="eager" in parts[6:])
     if cfg.horizon < 0:
         raise ValueError(f"horizon must be >= 0 in {spec!r}")
     if cfg.keyed2 and cfg.keyedsym:
