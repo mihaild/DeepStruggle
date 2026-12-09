@@ -754,6 +754,17 @@ namespace obs_features {
     // after the base's headline override, so a known card committed face down keeps its mark. Clear, the base bit for
     // bit. It edits base slots, so only a model trained with the bit reads them so.
     constexpr uint32_t OWN_KNOWN = 1u << 15;
+    // No width (owner, 2026-12-09): board slot 7 ("a coup here loses the game") is 1 exactly where the perspective's
+    // coup would end the game in its loss, as the coup plays it (Operations::coup_loses_game): every country it can
+    // coup while a Cuban Missile Crisis it cannot pay off is in force against it, and otherwise a coup that lowers
+    // DEFCON at DEFCON <= 2 (Operations::coup_lowers_defcon: a battleground, unless Nuclear Subs spares a US coup).
+    // Clear, the slot every network before 2026-12-07 was trained on: 1 for every battleground the perspective can
+    // coup at DEFCON <= 2, Nuclear Subs and the crisis ignored (commit a3ca5c9 changed the base in place for Nuclear
+    // Subs; the owner moved the correction into this bit). It differs from the base only under a crisis against the
+    // perspective or for the US under Nuclear Subs. It edits a base slot, so only a model trained (or branched) with
+    // the bit reads it so.
+    constexpr uint32_t COUP_LOSS_SLOT = 1u << 16;
+    constexpr size_t BOARD_COUP_LOSES = 7;
     constexpr std::array<std::pair<uint8_t, uint8_t>, 5> RELATIVE_EFFECT_PAIRS{{
         {6, 18},    // CONTAINMENT_ACTIVE / BREZHNEV_DOCTRINE_ACTIVE: +1 Ops this turn
         {7, 8},     // PURGE_US_ACTIVE / PURGE_USSR_ACTIVE (Red Scare/Purge): -1 Ops this turn
@@ -775,7 +786,7 @@ namespace obs_features {
     constexpr uint32_t PERSON_RULES = OPP_EVENT_GATED | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD;
     constexpr uint32_t ALL         = OPS_BUDGET | HEADLINE_REVEAL | OPP_EVENT_GATED | CANONICAL | PLACEMENT_LEGAL |
                                      PLACEMENT_ORDER | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD | UNCAPPED_DEFICIT |
-                                     HONEST_CONTEXT | RELATIVE_EFFECTS | LAST_PLAY | OWN_KNOWN;
+                                     HONEST_CONTEXT | RELATIVE_EFFECTS | LAST_PLAY | OWN_KNOWN | COUP_LOSS_SLOT;
 
     constexpr size_t OPS_BUDGET_WIDTH = 3;
 
@@ -905,17 +916,20 @@ inline void reveal_both_hands(GameState& state) noexcept {
 // Cuban Missile Crisis can be paid off at any time. Modelled as the head of the payer's own
 // action round, and as part of a coup they make -- the two moments a player is doing something
 // anyway -- rather than as a standing option on every decision in the game.
-inline bool can_pay_off_cuban_missile_crisis(const GameState& state, Player p) noexcept {
-    if (p == Player::US) {
-        return state.has_flag(effect_bits::CMC_ACTIVE_USSR) &&
-               (state.countries[countries::WEST_GERMANY].us_influence >= 2 ||
-                state.countries[countries::TURKEY].us_influence >= 2);
-    }
-    if (p == Player::USSR) {
-        return state.has_flag(effect_bits::CMC_ACTIVE_US) &&
-               state.countries[countries::CUBA].ussr_influence >= 2;
-    }
+// Whether a Cuban Missile Crisis is in force against p: the opponent played it, so p's coups must pay it off.
+inline bool cuban_missile_crisis_against(const GameState& state, Player p) noexcept {
+    if (p == Player::US) return state.has_flag(effect_bits::CMC_ACTIVE_USSR);
+    if (p == Player::USSR) return state.has_flag(effect_bits::CMC_ACTIVE_US);
     return false;
+}
+
+inline bool can_pay_off_cuban_missile_crisis(const GameState& state, Player p) noexcept {
+    if (!cuban_missile_crisis_against(state, p)) return false;
+    if (p == Player::US) {
+        return state.countries[countries::WEST_GERMANY].us_influence >= 2 ||
+               state.countries[countries::TURKEY].us_influence >= 2;
+    }
+    return state.countries[countries::CUBA].ussr_influence >= 2;
 }
 
 } // namespace ts

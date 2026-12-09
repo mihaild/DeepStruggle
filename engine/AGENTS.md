@@ -288,6 +288,7 @@ and is mirrored in `ai/models/ladder_net.OBS_FEATURE_WIDTHS` (a test compares th
 | 1<<13 | `RELATIVE_EFFECTS` | 0 | **no block: edits base globals 12-56** (owner, 2026-11-26): the effect bits in the observer's frame. The mirrored pairs `RELATIVE_EFFECT_PAIRS` (US's bit, USSR's): Containment / Brezhnev (6, 18), Red Scare/Purge (7, 8), CMC (11, 12), Quagmire / Bear Trap (14, 15), Death Squads (22, 23) read mine in the US's slot, so a USSR observer's are swapped; slots 12+43 / 12+44 read the observer's own first / second space attempt (the base shows the US's, and the USSR's 45/46 never). A US observer's view is unchanged. `--resume-add-features relative_effects` permutes an A39 state's USSR network's global input columns to match (`ai/training/feature_branch.py`) |
 | 1<<14 | `LAST_PLAY` | 176 | **the opponent's last completed card play** (owner, 2026-11-29, P59; opt-in, not a default): for the perspective D with opponent O, read from `GameState::last_play[seat_index(O)]` (section 25): 84 floats, the change of O's Influence in each country during that play / 4, signed, uncapped; 84, the change of D's Influence during it, the same way; 5, how the card was used, one-hot (`PlayUse` EVENT, INFLUENCE, COUP, REALIGN, SPACE; an opponent's card played for Ops counts as its Ops mode, either order); the card's printed Ops / 4; whose Event it carries from D's side (+1 D's, -1 O's, 0 neutral); 1 if the play was made this turn. All zero before O's first play; a play in progress is not shown (the record holds the one before). Offsets `LAST_PLAY_*`. LadderNet joins the per-country parts to each country's row (26 -> 28 slots) and the 8 to the global group (`ai/models/ladder_net.py`, `_split_input`); `--resume-add-features last_play` widens a trained state by zero columns. Tests: `LastPlay.*` (`tests/test_last_play.cpp`) |
 | 1<<15 | `OWN_KNOWN` | 0 | **no block: edits base card slot 2** (`KNOWN_OPPONENT_HAND`; owner, 2026-11-30, P60 form A; opt-in, not a default): slot 2 reads "a hand card whose holder is public" on both sides, so a side sees which of its own cards the opponent knows. Mine and known carries `MY_HAND` and slot 2, mine and hidden `MY_HAND` alone, the opponent's and known slot 2 alone (as in the base). Section 26 |
+| 1<<16 | `COUP_LOSS_SLOT` | 0 | **no block: edits base board slot 7** (`BOARD_COUP_LOSES`, "a coup here loses the game"; owner, 2026-12-09): 1 exactly where the perspective's coup would end the game in its loss as the coup plays it, `Operations::coup_loses_game` -- every country it can coup under a Cuban Missile Crisis it cannot pay off, otherwise a coup that lowers DEFCON (`coup_lowers_defcon`: Nuclear Subs spares the US's) at DEFCON <= 2. Clear, the slot every network before 2026-12-07 read: 1 for every battleground the mover can coup at DEFCON <= 2. In the default `--obs-features` of every new run since 2026-12-09; `--resume-add-features coup_loss_slot` branches a trained state into it. Section 28 |
 | 1<<2 | `HEADLINE_REVEAL` | 0 | **no block: edits the base's card rows** (owner, 2026-10-20). While the side holding Man in Earth Orbit alone chooses its headline, the opponent's -- chosen first and revealed (`SpaceRace::revealed_headline`) -- shows as `KNOWN_OPPONENT_HAND` with `ACTIVE_CARD` = `ACTIVE_NEXT`, as the second headline does while the first resolves; the base layout leaves it hidden. The one bit that changes base slots, so a model reads it only if trained with it and every other model's view is unchanged. A new network reads it by default since E8 (`tools/train.py --obs-features`) |
 
 **The extractor computes each country's control once** (2026-10-06) and reads it everywhere —
@@ -891,12 +892,50 @@ position of 20 random games against the rule), `tests/training/test_belief.py`, 
 ## 27. One statement of two rules the observation and the mask also read (review fixes, owner 2026-12-07)
 
 * **Which coups lower DEFCON** is `Operations::coup_lowers_defcon` (a battleground, unless Nuclear Subs spares a
-  US coup). `execute_coup` applies it and board slot 7 ("a coup here takes DEFCON to 1") reads it. The slot used
-  its own copy without Nuclear Subs, so under Nuclear Subs at DEFCON 2 the US was told its battleground coups
-  lost the game on exactly the turns they were safe. Changed in place (owner's go): it differs only at DEFCON
-  <= 2 with Nuclear Subs active, from the US's view; no game, mask or digest changes
-  (`tests/bindings/test_observation_coup_loses.py`).
+  US coup). `execute_coup` applies it, and board slot 7 ("a coup here takes DEFCON to 1") reads it, through
+  `Operations::coup_loses_game`, under `obs_features::COUP_LOSS_SLOT` (section 28). The slot used its own copy without Nuclear Subs, so under Nuclear
+  Subs at DEFCON 2 the US was told its battleground coups lost the game on exactly the turns they were safe. This
+  change was first made to the base slot in place, which changed the observation of every existing checkpoint at
+  the same width; on 2026-12-09 the owner moved it into a bit (section 28), and the base slot is the old one again.
 * **How many action rounds a side gets this turn** is `StateMachine::action_rounds_this_turn` (6 in turns 1-3, 7
   after, 8 from turn 4 for North Sea Oil's US or a Space Station's holder). The turn's sequencing
   (`advance_after_action_round`) and the held-scoring-card mask (`action_rounds_left`) each had a copy; a new
   source of an eighth round now has one place to go. Behaviour unchanged.
+
+## 28. Board slot 7 as the coup plays it -- `COUP_LOSS_SLOT` (owner 2026-12-09)
+
+Board slot 7 (`obs_features::BOARD_COUP_LOSES`) is 1 where a coup by the observer would end the game in its loss. The
+base writes it as every network trained before 2026-12-07 read it: 1 for every battleground the observer can coup
+(`Operations::coupable_countries`, i.e. `can_coup`) at DEFCON <= 2, Nuclear Subs and the Cuban Missile Crisis ignored.
+Under `obs_features::COUP_LOSS_SLOT` (bit 16, training name `coup_loss_slot`, no width) the slot is
+`Operations::coup_loses_game`, the coup's own outcome as `execute_coup` plays it:
+
+* the observer cannot coup there (`can_coup`, the mask's own test of a coup target, `get_coup_target_mask`): 0;
+* a Cuban Missile Crisis is in force against it (`cuban_missile_crisis_against`: CMC_ACTIVE_US for a USSR coup,
+  CMC_ACTIVE_USSR for a US one) and it cannot pay it off (`can_pay_off_cuban_missile_crisis`: 2 USSR Influence in Cuba;
+  2 US Influence in West Germany or else Turkey): 1, every coup target, Nuclear Subs or not (CMC_SUICIDE_LOSS);
+* otherwise 1 where DEFCON is at 2 or below and the coup lowers it (`coup_lowers_defcon`: a battleground, unless
+  Nuclear Subs spares a US coup). A crisis it can pay is paid by the coup automatically (never a decision, or the US's
+  choice of country, which pays either way), which then lowers DEFCON as usual.
+
+Free coups from Events go through `execute_coup` and `can_coup` too, so the statement holds at an Event's coup decision.
+`execute_coup` reads the same two crisis helpers (`include/ts/game_state.hpp`), so the rule and the slot are one
+statement. The rewrite runs only where it can differ from the base -- a crisis against the observer, or the US under
+Nuclear Subs; elsewhere the base slot is already the rule. A coup that ends the game some other way (Yuri and
+Samantha's VP to the USSR's 20) is not named; the random-games test counts such coups (none in its games).
+
+Why a bit (owner, 2026-12-09: "we should never run model on observations it was not trained on"): commit a3ca5c9
+(2026-12-07) made the base slot read Nuclear Subs in place, a content change at the same width that no check sees.
+Every existing network then misread the slot whenever Nuclear Subs was in force at DEFCON 2 with the US to move: in
+greedy self-play of `E9-A48-R219-S45`'s 19,920-20,000M SWA from seeds 640000+, 395 games parted from the earlier build
+at that slot alone. With the bit clear the observation is the earlier build's bit for bit, so every existing
+checkpoint, the batch runner, the searchers and the page (each model observed in its own recorded set) read what they
+were trained on. It is in the default `--obs-features` of every new run since 2026-12-09 (an A code names it, so
+earlier runs keep their codes), a trained state can be branched into it (`--resume-add-features coup_loss_slot`,
+weights unchanged), and an evaluation can add it to a network's view (`tools/lib/player_agent.py`,
+`obsbits:+coup_loss_slot:<spec>`, a network or a rollout root). No rule, mask, game or digest reads it.
+Tests: `ObservationFeatures.CoupLossSlot*` (`tests/test_observation_features.cpp`: Nuclear Subs; the unpaid crisis on
+either side, with Nuclear Subs, and a paid one with and without it; every position of 16 random games, as played and in
+three variants -- Nuclear Subs at DEFCON 2, both crises as the board stands, both crises payable with Nuclear Subs --
+both sides, against the coup made on a copy), `tests/bindings/test_observation_coup_loses.py`,
+`tests/web/test_wasm_engine.py`, `tests/training/test_obs_bits_wrapper.py`.

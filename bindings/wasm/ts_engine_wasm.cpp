@@ -337,6 +337,7 @@ TS_API const char* ts_action_layout_json() {
     TS_OBS_BIT(RELATIVE_EFFECTS);
     TS_OBS_BIT(LAST_PLAY);
     TS_OBS_BIT(OWN_KNOWN);
+    TS_OBS_BIT(COUP_LOSS_SLOT);
 #undef TS_OBS_BIT
     v.set("obs_features", std::move(bits));
     return keep(v.dump());

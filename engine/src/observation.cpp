@@ -162,10 +162,12 @@ void extract_into(const GameState& state, Player perspective, float* board, floa
         board[offset + 5] = (ctrl == my_player) ? 1.0f : 0.0f;
         board[offset + 6] = (ctrl == opp_player) ? 1.0f : 0.0f;
 
-        // 1.0 if couping here would take DEFCON to 1 and lose the game outright: a coup that lowers
-        // DEFCON (a battleground, unless Nuclear Subs spares a US coup) at DEFCON 2 is a nuclear loss.
-        board[offset + 7] = (state.defcon <= 2 && has(my_coup, i)
-                             && Operations::coup_lowers_defcon(state, my_player, i)) ? 1.0f : 0.0f;
+        // 1.0 if couping here would take DEFCON to 1 and lose the game outright: a coup in a
+        // battleground lowers DEFCON by 1, so at DEFCON 2 a legal one there is a nuclear loss. The base
+        // ignores Nuclear Subs and the Cuban Missile Crisis, as every network trained before 2026-12-07 read it;
+        // the slot as the coup plays it (Operations::coup_loses_game) is obs_features::COUP_LOSS_SLOT.
+        board[offset + obs_features::BOARD_COUP_LOSES] =
+            (state.defcon <= 2 && c_info.battleground && has(my_coup, i)) ? 1.0f : 0.0f;
 
         bool can_my_place = false;
         bool can_opp_place = false;
@@ -654,6 +656,18 @@ size_t extract_observation_features(const GameState& state, Player perspective, 
                           (loc == CardLocation::HEADLINE_COMMITTED && my_headline == i);
             if (public_mine) cards[static_cast<size_t>(i - 1) * card_slots::V23_FEATURES +
                                   card_slots::KNOWN_OPPONENT_HAND] = 1.0f;
+        }
+    }
+    if (features & obs_features::COUP_LOSS_SLOT) {
+        // Slot 7 as the coup plays it (Operations::coup_loses_game). Without a Cuban Missile Crisis against the
+        // perspective, and unless it is the US under Nuclear Subs, that is the base's slot (a legal battleground coup at
+        // DEFCON <= 2), so only those states are rewritten.
+        if (cuban_missile_crisis_against(state, perspective) ||
+            (perspective == Player::US && state.has_flag(effect_bits::NUCLEAR_SUBS_ACTIVE))) {
+            for (uint8_t i = 0; i < 84; ++i) {
+                out[static_cast<size_t>(i) * V23_BOARD_FEATURES + obs_features::BOARD_COUP_LOSES] =
+                    Operations::coup_loses_game(state, perspective, i) ? 1.0f : 0.0f;
+            }
         }
     }
     if (features & obs_features::HEADLINE_REVEAL) {

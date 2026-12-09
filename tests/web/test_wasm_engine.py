@@ -89,6 +89,29 @@ def test_the_page_shows_an_uncapped_model_the_margin_past_ten_as_python_does(tmp
     assert wasm["obs"][f"{un}:1"] != wasm["obs"]["0:1"] and wasm["obs"][f"{un}:-1"] != wasm["obs"]["0:-1"]
 
 
+def test_the_page_reads_slot_7_under_nuclear_subs_as_python_does(tmp_path) -> None:
+    """COUP_LOSS_SLOT (owner, 2026-12-09) edits base board slot 7 at no width: under Nuclear Subs at DEFCON 2 a model
+    trained without it gets the old slot (every battleground coup loses) and one trained with it the coup's own rule, in
+    the page byte for byte as in Python; the two differ for the US only."""
+    state = ts.GameState()
+    ts.Engine.init_game(state, 3)
+    ng = next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Nigeria")
+    state.set_country(ng, 1, 1)
+    state.defcon = 2
+    state.set_flag(ts.EffectBits.NUCLEAR_SUBS_ACTIVE)
+    subs = int(ts.OBS_FEATURE_COUP_LOSS_SLOT)
+    path = tmp_path / "obs.json"
+    path.write_text(json.dumps({"save": state.to_save_json(), "features": [0, subs]}))
+    wasm = _node("obs", str(path))
+    assert "error" not in wasm, wasm.get("error")
+    for f in (0, subs):
+        for p, side in ((1, ts.Player.US), (-1, ts.Player.USSR)):
+            want = hashlib.sha256(np.asarray(ts.extract_observation_features(state, side, f),
+                                             dtype=np.float32).tobytes()).hexdigest()
+            assert wasm["obs"][f"{f}:{p}"] == want, f"features {f}, side {p}"
+    assert wasm["obs"][f"{subs}:1"] != wasm["obs"]["0:1"] and wasm["obs"][f"{subs}:-1"] == wasm["obs"]["0:-1"]
+
+
 def test_whole_games_match_the_native_engine() -> None:
     native_digest, native_steps = ts.selftest_digest(200)
     wasm = _node("selftest", "200")
@@ -135,7 +158,7 @@ def test_the_first_headline_alone_stands_on_no_decision(tmp_path) -> None:
 #: The feature sets a model can read, each checked as the page builds it for such a model.
 FEATURE_SETS = [int(ts.OBS_FEATURE_OPS_BUDGET), int(ts.OBS_FEATURE_HEADLINE_REVEAL), int(ts.OBS_FEATURE_UNCAPPED_DEFICIT),
                 int(ts.OBS_FEATURE_HONEST_CONTEXT), int(ts.OBS_FEATURE_RELATIVE_EFFECTS), int(ts.OBS_FEATURE_LAST_PLAY),
-                int(ts.OBS_FEATURE_OWN_KNOWN),
+                int(ts.OBS_FEATURE_OWN_KNOWN), int(ts.OBS_FEATURE_COUP_LOSS_SLOT),
                 int(ts.OBS_FEATURES_ALL)]
 
 

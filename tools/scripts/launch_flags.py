@@ -83,7 +83,8 @@ def _split_rules(flags: dict) -> dict:
 #: uncapped_deficit, honest_context and relative_effects joined the default --obs-features on 2026-11-26 (owner) in E9,
 #: with no new epoch: every run before read the base slots, so the observation half of the default (rule bits apart) is
 #: read as E8's headline_reveal and a run reading any of the three names it in its A code (_EPOCH_DEFAULTS still gives
-#: [] before E8).
+#: [] before E8). coup_loss_slot joined it on 2026-12-09 (owner) the same way: the baseline is unchanged, so every
+#: earlier run keeps its code and a run reading the bit names it in its A code.
 _CODE_BASELINE = {"reward_scheme": "blunder_aware", "no_blunder_window": False, "side_independent_update": False,
                   "obs_features": ["headline_reveal"]}
 

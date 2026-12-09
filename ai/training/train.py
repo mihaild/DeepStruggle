@@ -444,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume-add-features", nargs="+", default=None, metavar="FEATURE",
                         help="With --resume: observation bits the branch reads that its resume state was "
                              "not trained with (owner 2026-11-26: uncapped_deficit, honest_context, relative_effects; "
-                             "2026-11-29: last_play; 2026-11-30: own_known). The bits are added to the network, pi_ref and the restored pool, "
+                             "2026-11-29: last_play; 2026-11-30: own_known; 2026-12-09: coup_loss_slot). The bits are added to the network, pi_ref and the restored pool, "
                              "which then read the new view; the weights are unchanged, except that relative_effects "
                              "permutes the USSR network's global input columns (and their Adam moments) so it computes "
                              "what it did -- for a --ladder-side-nets state or one side's network only -- and "
@@ -1260,10 +1260,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "global group). own_known (no width, P60, owner 2026-11-30; opt-in, not a default): "
                              "the known-opponent-hand card slot also marks my own cards whose holder is public -- a "
                              "hand card the opponent knows, the China card when I hold it, my revealed headline -- "
-                             "so such a row carries both my-hand and known. The list replaces the default, headline_reveal "
-                             "opp_event_gated uncapped_deficit honest_context relative_effects (since 2026-11-26; an "
-                             "earlier E9 / E8.1 run is headline_reveal opp_event_gated, an E8 run headline_reveal "
-                             "alone): name them all to have them all, and give the flag with no names for none "
+                             "so such a row carries both my-hand and known. coup_loss_slot (no width, owner "
+                             "2026-12-09): board slot 7 is 1 exactly where my coup would lose the game as the coup "
+                             "plays it -- any coup under a Cuban Missile Crisis I cannot pay off, else a coup that "
+                             "lowers DEFCON at DEFCON 2 (not the US's under Nuclear Subs); without it the slot marks "
+                             "every battleground coup at DEFCON 2, as every earlier network read it. The list replaces the "
+                             "default, headline_reveal opp_event_gated uncapped_deficit honest_context relative_effects "
+                             "coup_loss_slot (since 2026-12-09; a run from 2026-11-26 to then is the same without "
+                             "coup_loss_slot, an earlier E9 / E8.1 run headline_reveal opp_event_gated, an E8 run "
+                             "headline_reveal alone): name them all to have them all, and give the flag with no names for none "
                              "(what every run before E8 read). Recorded in the run's metadata and in the weights; "
                              "every evaluator then builds this view for the model. Ladder only.")
     # P30 (research/log/P30_card_board_targets.md): what each held card's event and Ops would do.

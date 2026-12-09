@@ -106,6 +106,11 @@ are cited from elsewhere; keep them.
     (`KNOWN_OPPONENT_HAND`) also on the reader's own cards whose holder is public, so such a row carries both
     ([`engine/AGENTS.md`](../engine/AGENTS.md) §26); `hypothesis_rows` / `place_hand` need nothing new, since the hands
     they deal are the hidden cards.
+    `OBS_FEATURE_COUP_LOSS_SLOT` (bit 16, owner 2026-12-09) is an observation bit of no width: board slot 7 ("a coup
+    here loses the game") is `Operations::coup_loses_game` -- an unpaid Cuban Missile Crisis against the mover marks
+    every coup target, otherwise a DEFCON-lowering coup at DEFCON <= 2 (Nuclear Subs spares the US's); clear, the slot
+    every network before 2026-12-07 read ([`engine/AGENTS.md`](../engine/AGENTS.md) §28). The wasm page exports it by
+    name with the other bits and observes each model in its own recorded set.
     `OBS_FEATURE_LAST_PLAY` (bit 14, P59, owner 2026-11-29) is a block of 176 floats, the opponent's last completed
     card play ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a, §25), with its offsets `OBS_LAST_PLAY_*` (inside the block)
     and `OBS_LAST_PLAY_WIDTH`. `GameState.last_play_record(player)` reads a side's record (card, use as
