@@ -380,17 +380,38 @@ class _ExactPlies:
         self.d_codes[part][:m].copy_(self.h_codes[lo:lo + m], non_blocking=True)
         self.d_masks[part][:m].copy_(self.h_masks[lo:lo + m], non_blocking=True)
 
-    def ply(self, batch: Any) -> np.ndarray:
-        """One ply: the live rows listed and coded by C++, their logits in the listing's order (what `step` reads)."""
+    def play_ply(self, batch: Any) -> None:
+        """One ply: the live rows listed by C++ (`list_live`) and stepped by the network's logits, a chunk of _ROWS
+        rows at a time and pipelined -- chunk c's rows coded on the CPU while chunk c - 1 is on the GPU, then chunk
+        c - 1 stepped while chunk c is -- so that with many rows the engine work hides the network's. The network
+        calls are the eager forward's (`_parts`), and the rows are independent, so stepping them chunk by chunk is
+        stepping them all at once."""
         self._grow(int(batch.live()))
-        n, us_rows = batch.fill_live_codes(self.book, self.h_codes.numpy(), self.h_masks.numpy(),
-                                           chunk=_ROWS if self.split else 0, side_slot=self.side_slot)
-        with torch.cuda.stream(self.stream):
-            for part, lo, m in self._parts(n, us_rows):
-                self._upload(part, lo, m)
-                self._run(part, m, self.h_logits[lo:lo + m])
-        self.stream.synchronize()
-        return self.h_logits[:n].numpy()
+        chunk = _ROWS if self.split else 0
+        n, us_rows = batch.list_live(chunk)
+        parts = self._parts(n, us_rows)
+        codes, masks = self.h_codes.numpy(), self.h_masks.numpy()
+        pending: List[Tuple[Any, int, int]] = []          # (event, lo, hi) of chunks on the GPU
+        for lo in range(0, n, _ROWS):
+            hi = min(n, lo + _ROWS)
+            batch.fill_listed_codes(self.book, codes, masks, lo, hi, chunk, us_rows, self.side_slot)
+            with torch.cuda.stream(self.stream):
+                for part, plo, m in parts:
+                    if lo <= plo < hi:
+                        self._upload(part, plo, m)
+                        self._run(part, m, self.h_logits[plo:plo + m])
+                done = torch.cuda.Event()
+                done.record(self.stream)
+            pending.append((done, lo, hi))
+            if len(pending) > 1:
+                self._step_chunk(batch, *pending.pop(0))
+        for p in pending:
+            self._step_chunk(batch, *p)
+        batch.finish_step()
+
+    def _step_chunk(self, batch: Any, done: Any, lo: int, hi: int) -> None:
+        done.synchronize()
+        batch.step_range(self.h_logits[lo:hi].numpy(), lo)
 
     def leaves(self, batch: Any) -> np.ndarray:
         """The leaves' values (the eager forward's, in fill_leaves_codes' listing: what `set_leaf_values` reads). Two
@@ -535,7 +556,7 @@ class RolloutRoot:
                 break
             if self._exact is not None:
                 rows = int(batch.live())
-                batch.step(self._exact.ply(batch))
+                self._exact.play_ply(batch)
                 self.rows += rows
                 continue
             obs, masks = batch.fill_live()

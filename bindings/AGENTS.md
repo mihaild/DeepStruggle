@@ -301,7 +301,13 @@ are cited from elsewhere; keep them.
   is done to them are fill_live's, so a batch plays bit for bit the same (`test_coded_rows_are_fill_lives_rows_
   listed_by_side`). `ai/search/rollout_root._ExactPlies` drives the plies with them (the GPU default; `:eager` in a
   spec for the plain forward): each side's network at the eager batch size, captured as a CUDA graph per exact size
-  from its second occurrence and checked against the eager forward at every capture.
+  from its second occurrence and checked against the eager forward at every capture. It pipelines a ply's chunks
+  with `list_live(chunk)` (the listing alone), `fill_listed_codes(book, codes, masks, lo, hi, chunk, us_rows,
+  side_slot)` (rows [lo, hi) of it), `step_range(logits, lo)` and `finish_step()`: chunk c is coded while chunk c - 1
+  is on the GPU, and stepped while chunk c + 1 is (`test_a_listing_filled_and_stepped_a_range_at_a_time_plays_the_
+  rows_fill_live_plays`). A fill keeps the masks it writes (`live_mask`) and `step` reads them instead of generating
+  each row's mask again; `race` and `decide` read a decision's own rows (`position_rows`: one contiguous run per
+  stage) instead of scanning the whole batch for each decision, which was quadratic in a tournament's batch.
   Python `leaf="mover"|"decider"|"own"`, the page's eighth argument (0 / 1 / 2). `Config::aligned`
   (Python `aligned=True`, the page's tenth argument, the spec's `:aligned`, the player id's
   `aligned=true`; off by default, so every measured player keeps its count) counts every candidate's

@@ -1638,6 +1638,53 @@ NB_MODULE(ts_engine, m) {
                  "part in fill_live's order -- a side-split network's split -- and step() reads the logits in this "
                  "order. Returns (rows, each chunk's US rows). `side_slot` >= 0 checks each row's observation there "
                  "(I_AM_US) against its listing.")
+            .def("list_live", [](RB& self, size_t chunk) {
+                     std::vector<uint32_t> us_rows;
+                     const size_t n = ts::labels::rollout_list_live(self, chunk, us_rows);
+                     return std::make_pair(n, us_rows);
+                 }, nb::arg("chunk") = 0,
+                 "fill_live_codes' listing alone: (rows, each chunk's US rows). Fill it with fill_listed_codes, a "
+                 "range at a time, step it with step_range, and end it with finish_step.")
+            .def("fill_listed_codes", [](RB& self, ts::labels::ObsCodebook& book, U8Rows codes, U8Rows masks,
+                                         size_t lo, size_t hi, size_t chunk, const std::vector<uint32_t>& us_rows,
+                                         int64_t side_slot) {
+                     if (lo > hi || hi > self.listed())
+                         throw std::invalid_argument("fill_listed_codes: rows [lo, hi) must be in the listing");
+                     if (codes.shape(0) < hi || codes.shape(1) != self.obs_width())
+                         throw std::invalid_argument("fill_listed_codes: codes must be (at least hi, obs_width) uint8");
+                     if (masks.shape(0) < hi || masks.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                         throw std::invalid_argument("fill_listed_codes: masks must be (at least hi, action space) uint8");
+                     if (side_slot >= static_cast<int64_t>(self.obs_width()))
+                         throw std::invalid_argument("fill_listed_codes: side_slot is outside the observation");
+                     if (side_slot >= 0 && chunk && us_rows.size() != (self.listed() + chunk - 1) / chunk)
+                         throw std::invalid_argument("fill_listed_codes: us_rows must be list_live's");
+                     size_t n;
+                     {
+                         nb::gil_scoped_release release;
+                         n = ts::labels::rollout_fill_listed_codes(self, book, chunk, side_slot, us_rows, lo, hi,
+                                                                   codes.data(), masks.data());
+                     }
+                     if (n == SIZE_MAX)
+                         throw std::runtime_error("fill_listed_codes: more than 256 distinct observation values in the codebook");
+                     if (n == SIZE_MAX - 1)
+                         throw std::runtime_error("fill_listed_codes: a row's observation at side_slot disagrees with "
+                                                  "the side it was listed under");
+                 }, nb::arg("book"), nb::arg("codes"), nb::arg("masks"), nb::arg("lo"), nb::arg("hi"),
+                 nb::arg("chunk") = 0, nb::arg("us_rows") = std::vector<uint32_t>{}, nb::arg("side_slot") = -1,
+                 "Rows [lo, hi) of list_live's listing as fill_live_codes writes them, into the buffers' rows "
+                 "[lo, hi); `chunk` and `us_rows` are the listing's (for the side check).")
+            .def("step_range", [](RB& self, nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> logits,
+                                  size_t lo) {
+                     const size_t hi = lo + logits.shape(0);
+                     if (hi > self.listed() || logits.shape(1) != ts::FLAT_ACTION_SPACE_SIZE)
+                         throw std::invalid_argument("step_range: logits must be (rows from lo in the listing, action space)");
+                     require_no_nan(logits.data(), logits.size(), "step_range: logits");
+                     const float* lg = logits.data();
+                     nb::gil_scoped_release release;
+                     self.step_range(lg, lo, hi);
+                 }, nb::arg("logits"), nb::arg("lo"),
+                 "step() for listed rows [lo, lo + len(logits)) alone; the listing stays until finish_step().")
+            .def("finish_step", &RB::finish_step, "End the listing step_range stepped (step() does it itself).")
             .def("fill_leaves_codes", [codes_fill](RB& self, ts::labels::ObsCodebook& book, U8Rows codes,
                                                    U8Rows masks, size_t chunk, int64_t side_slot) {
                      return codes_fill(self, book, codes, masks, chunk, side_slot, true);

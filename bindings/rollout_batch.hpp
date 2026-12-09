@@ -25,6 +25,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "ts/action_mask.hpp"
@@ -189,6 +190,10 @@ public:
     size_t worlds_used(size_t position) const noexcept { return worlds_used_[position]; }
     size_t rows() const noexcept { return rows_.size(); }
     const Row& row(size_t r) const noexcept { return rows_[r]; }
+    // The rows of decision `position`: one contiguous run per add_worlds (the first stage's, a race's), in order.
+    const std::vector<std::pair<uint32_t, uint32_t>>& position_rows(size_t position) const noexcept {
+        return position_rows_[position];
+    }
     size_t obs_width() const noexcept { return obs_width_; }
     size_t live() const noexcept;           // rows not yet done
     bool all_done() const noexcept { return live() == 0; }
@@ -216,9 +221,15 @@ public:
     size_t list_live_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
     uint32_t listed_row(size_t j) const noexcept { return live_order_[j]; }   // the j-th row the last listing wrote
     // Listed row j's legal mask, as a fill writes it: kept so step() does not generate it again. A fill that writes
-    // every listed row's mask here calls keep_live_masks(); step() reads them then, and generates its own otherwise.
+    // listed row j's mask here marks it with keep_live_mask(j); step() reads a marked row's mask and generates the
+    // others' itself.
     uint8_t* live_mask(size_t j) noexcept { return live_masks_.data() + j * FLAT_ACTION_SPACE_SIZE; }
-    void keep_live_masks() noexcept { live_masks_kept_ = true; }
+    void keep_live_mask(size_t j) noexcept { live_mask_kept_[j] = 1; }
+    // step() for the listed rows [lo, hi) alone, `logits` holding those rows' (row lo first); the listing stays
+    // until finish_step(). A caller can step one chunk of a listing while the network reads the next: the rows
+    // are independent, so stepping them in any grouping is step()'s result.
+    void step_range(const float* logits, size_t lo, size_t hi);
+    void finish_step() noexcept;
     // fill_leaves' listing alone, by side as list_live_by_side lists the live rows: each chunk's leaves read from the
     // US side first (`leaf_side`), then the others. set_leaf_values() reads its values in this listing.
     size_t list_leaves_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
@@ -253,9 +264,10 @@ private:
     std::vector<std::vector<uint16_t>> cands_;      // and its candidates
     std::vector<std::vector<uint8_t>> in_race_;     // and which are still in the race
     std::vector<uint8_t> raced_;
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> position_rows_;   // [begin, end) runs of each decision
     std::vector<uint32_t> live_order_;
     std::vector<uint8_t> live_masks_;               // the listed rows' masks (live_mask), valid when kept
-    bool live_masks_kept_ = false;
+    std::vector<uint8_t> live_mask_kept_;           // per listed row: live_mask(j) holds its mask
     std::vector<uint32_t> leaf_order_;
     const char* error_ = "";
 

@@ -78,6 +78,13 @@ bool encode_observations(const GameState* states, size_t n, uint32_t features, O
 // SIZE_MAX if the codebook overflowed, SIZE_MAX - 1 if a row's side slot disagreed with its listing.
 size_t rollout_fill_live_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
                                uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows);
+// rollout_fill_live_codes in two steps, for a caller that fills one chunk while the network reads another: the
+// listing alone (RolloutBatch::list_live_by_side), then listed rows [lo, hi) into the buffers' rows [lo, hi), as
+// often as wanted. The side check reads the listing's own chunk and counts.
+size_t rollout_list_live(rollout::RolloutBatch& batch, size_t chunk, std::vector<uint32_t>& us_rows);
+size_t rollout_fill_listed_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
+                                 const std::vector<uint32_t>& us_rows, size_t lo, size_t hi, uint8_t* codes,
+                                 uint8_t* masks);
 // The same for the leaves (RolloutBatch::list_leaves_by_side; fill_leaves' observations, each from its leaf side).
 size_t rollout_fill_leaves_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
                                  uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows);

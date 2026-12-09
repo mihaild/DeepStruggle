@@ -1142,3 +1142,40 @@ def test_coded_rows_check_their_buffers_and_side_slot() -> None:
     with pytest.raises(RuntimeError, match="side_slot"):     # slot 0 is not I_AM_US: the check fails loudly
         b.fill_live_codes(book, np.zeros((b.live(), b.obs_width()), np.uint8), np.zeros((b.live(), ActionEncoder.FLAT_ACTION_SIZE), np.uint8),
                           chunk=4096, side_slot=0)
+
+
+def test_a_listing_filled_and_stepped_a_range_at_a_time_plays_the_rows_fill_live_plays() -> None:
+    """The rollout root's pipelined plies: list_live, then fill_listed_codes and step_range a chunk at a time (each
+    chunk stepped only after the next is filled), then finish_step -- every row ends where fill_live and step take
+    it, and a step_range outside the listing is refused."""
+    plain, ranged = _two_position_batch(), _two_position_batch()
+    book = ts.ObsCodebook()
+    width = plain.obs_width()
+    slot = 84 * 26 + 110 * 14 + 61
+    chunk = 5
+    while not plain.all_done():
+        obs, masks = plain.fill_live()
+        n, us_rows = ranged.list_live(chunk)
+        assert n == obs.shape[0]
+        us = obs[:, slot] > 0.5
+        order = _side_order(us, chunk)
+        lg = _row_logits(obs, masks)
+        plain.step(lg)
+        codes = np.zeros((n, width), dtype=np.uint8)
+        cmask = np.zeros((n, ActionEncoder.FLAT_ACTION_SIZE), dtype=np.uint8)
+        ranges = [(lo, min(n, lo + chunk)) for lo in range(0, n, chunk)]
+        for i, (lo, hi) in enumerate(ranges):
+            ranged.fill_listed_codes(book, codes, cmask, lo, hi, chunk, us_rows, slot)
+            if i:
+                a, b = ranges[i - 1]
+                ranged.step_range(np.ascontiguousarray(lg[order][a:b]), a)
+        a, b = ranges[-1]
+        assert np.array_equal(np.asarray(book.values())[codes].view(np.uint32), obs[order].view(np.uint32))
+        assert np.array_equal(cmask, masks[order])
+        ranged.step_range(np.ascontiguousarray(lg[order][a:b]), a)
+        with pytest.raises(ValueError, match="step_range"):
+            ranged.step_range(np.ascontiguousarray(lg[:1]), n)
+        ranged.finish_step()
+    assert ranged.all_done()
+    for r in range(plain.rows()):
+        assert plain.row_state(r).raw_bytes() == ranged.row_state(r).raw_bytes()

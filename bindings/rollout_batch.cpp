@@ -252,6 +252,7 @@ size_t RolloutBatch::add(const GameState& given, const uint16_t* candidates, siz
     cands_.emplace_back(candidates, candidates + k);
     in_race_.emplace_back(k, uint8_t{1});
     raced_.push_back(0);
+    position_rows_.emplace_back();
     return add_worlds(position, worlds, hands);
 }
 
@@ -261,6 +262,7 @@ size_t RolloutBatch::add_worlds(uint32_t position, size_t worlds, const uint8_t*
     const std::vector<uint8_t>& in = in_race_[position];
     const size_t k = candidates.size();
     const Player mover = movers_[position];
+    const uint32_t first_row = static_cast<uint32_t>(rows_.size());
     size_t added = 0;
     for (size_t w = 0; w < worlds; ++w) {
         GameState world = base;
@@ -326,6 +328,7 @@ size_t RolloutBatch::add_worlds(uint32_t position, size_t worlds, const uint8_t*
             ++added;
         }
     }
+    if (added) position_rows_[position].emplace_back(first_row, static_cast<uint32_t>(rows_.size()));
     return added;
 }
 
@@ -333,10 +336,13 @@ namespace {
 // One decision's values, candidate x world, NaN where a row has no value.
 std::vector<float> value_table(const RolloutBatch& batch, size_t position, size_t k, size_t worlds) {
     std::vector<float> table(k * worlds, std::numeric_limits<float>::quiet_NaN());
-    for (size_t r = 0; r < batch.rows(); ++r) {
-        const Row& row = batch.row(r);
-        if (row.position != position || row.candidate >= k || row.world >= worlds) continue;
-        if (row.terminal || row.leaf_valued) table[row.candidate * worlds + row.world] = row.value;
+    if (position >= batch.positions()) return table;
+    for (const auto& [begin, end] : batch.position_rows(position)) {   // the decision's own rows only
+        for (size_t r = begin; r < end; ++r) {
+            const Row& row = batch.row(r);
+            if (row.position != position || row.candidate >= k || row.world >= worlds) continue;
+            if (row.terminal || row.leaf_valued) table[row.candidate * worlds + row.world] = row.value;
+        }
     }
     return table;
 }
@@ -378,10 +384,13 @@ size_t RolloutBatch::race(size_t position, size_t worlds, const uint8_t* hands) 
     error_ = "";
     if (position >= positions()) { error_ = "no such position in the rollout batch"; return 0; }
     if (raced_[position]) { error_ = "the position was raced already"; return 0; }
-    for (const Row& r : rows_) {
-        if (r.position == position && !(r.terminal || r.leaf_valued || r.refused)) {
-            error_ = "race a position once its rows are valued";
-            return 0;
+    for (const auto& [begin, end] : position_rows_[position]) {
+        for (size_t i = begin; i < end; ++i) {
+            const Row& r = rows_[i];
+            if (r.position == position && !(r.terminal || r.leaf_valued || r.refused)) {
+                error_ = "race a position once its rows are valued";
+                return 0;
+            }
         }
     }
     raced_[position] = 1;
@@ -449,8 +458,8 @@ size_t RolloutBatch::fill_live(float* obs, uint8_t* masks) {
         extract_observation_features(r.state, acting_player(r.state), cfg_.features, obs + j * obs_width_);
         ActionMask::generate_flat_mask_212(r.state, live_mask(static_cast<size_t>(j)));
         std::memcpy(masks + j * A, live_mask(static_cast<size_t>(j)), A);
+        keep_live_mask(static_cast<size_t>(j));
     });
-    keep_live_masks();
     return static_cast<size_t>(n);
 }
 
@@ -485,7 +494,7 @@ size_t RolloutBatch::list_live_by_side(size_t chunk, std::vector<uint32_t>& us_r
     partition_by_side(live_order_, chunk, us_rows,
                       [&](uint32_t r) { return acting_player(rows_[r].state) == Player::US; });
     live_masks_.resize(live_order_.size() * A);
-    live_masks_kept_ = false;
+    live_mask_kept_.assign(live_order_.size(), 0);
     return live_order_.size();
 }
 
@@ -525,13 +534,26 @@ uint16_t RolloutBatch::guarded_choice(const GameState& s, const float* logits, c
 }
 
 void RolloutBatch::step(const float* logits) {
-    for_rows(static_cast<int64_t>(live_order_.size()), [&](int64_t j) {
+    step_range(logits, 0, live_order_.size());
+    finish_step();
+}
+
+void RolloutBatch::finish_step() noexcept {
+    live_order_.clear();
+    live_mask_kept_.clear();
+}
+
+void RolloutBatch::step_range(const float* logits, size_t lo, size_t hi) {
+    hi = std::min(hi, live_order_.size());
+    if (lo >= hi) return;
+    for_rows(static_cast<int64_t>(hi - lo), [&](int64_t i) {
+        const size_t j = lo + static_cast<size_t>(i);
         Row& r = rows_[live_order_[j]];
         if (r.done) return;
         uint8_t own[A];
-        const float* lg = logits + j * A;
+        const float* lg = logits + i * A;
         const uint8_t* mask = own;
-        if (live_masks_kept_) mask = live_mask(static_cast<size_t>(j));   // the fill's: the same state's mask
+        if (live_mask_kept_[j]) mask = live_mask(j);   // the fill's: the same state's mask
         else ActionMask::generate_flat_mask_212(r.state, own);
         int best = -1;
         for (size_t a = 0; a < A; ++a) {
@@ -543,8 +565,6 @@ void RolloutBatch::step(const float* logits) {
         if (!Engine::step_flat(r.state, a)) { r.refused = r.done = true; return; }
         settle_and_mark(r);
     });
-    live_order_.clear();
-    live_masks_kept_ = false;
 }
 
 size_t RolloutBatch::fill_leaves(float* obs, uint8_t* masks) {

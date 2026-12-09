@@ -332,14 +332,16 @@ bool encode_observations(const GameState* states, size_t n, uint32_t features, O
 
 namespace {
 // The listed rows (`row_of(j)`, from side `side_of(row)`) as codes and masks; see rollout_fill_live_codes.
+// Rows [lo, hi) of the listing.
 template <class RowOf, class SideOf>
-size_t fill_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t n, size_t chunk, int64_t side_slot,
-                  const std::vector<uint32_t>& us_rows, uint8_t* codes, uint8_t* masks, bool keep_masks, RowOf row_of,
-                  SideOf side_of) {
+size_t fill_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t lo, size_t hi, size_t chunk,
+                  int64_t side_slot, const std::vector<uint32_t>& us_rows, uint8_t* codes, uint8_t* masks,
+                  bool keep_masks, RowOf row_of, SideOf side_of) {
     const size_t width = batch.obs_width();
     const uint32_t features = batch.config().features;
     std::atomic<bool> side_ok{true};
-    for_rows(static_cast<int64_t>(n), [&](int64_t j) {
+    for_rows(static_cast<int64_t>(hi - lo), [&](int64_t i) {
+        const int64_t j = static_cast<int64_t>(lo) + i;
         float row[ROW_MAX];
         const rollout::Row& r = batch.row(row_of(static_cast<size_t>(j)));
         const Player side = side_of(r);
@@ -355,21 +357,31 @@ size_t fill_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t n, siz
             uint8_t* kept = batch.live_mask(static_cast<size_t>(j));
             ActionMask::generate_flat_mask_212(r.state, kept);
             std::memcpy(masks + j * A, kept, A);
+            batch.keep_live_mask(static_cast<size_t>(j));
         } else {
             ActionMask::generate_flat_mask_212(r.state, masks + j * A);
         }
     });
-    if (keep_masks) batch.keep_live_masks();
     if (book.full()) return SIZE_MAX;
     if (!side_ok.load()) return SIZE_MAX - 1;
-    return n;
+    return hi - lo;
 }
 }  // namespace
 
 size_t rollout_fill_live_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
                                uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows) {
     const size_t n = batch.list_live_by_side(chunk, us_rows);
-    return fill_codes(batch, book, n, chunk, side_slot, us_rows, codes, masks, true,
+    return rollout_fill_listed_codes(batch, book, chunk, side_slot, us_rows, 0, n, codes, masks);
+}
+
+size_t rollout_list_live(rollout::RolloutBatch& batch, size_t chunk, std::vector<uint32_t>& us_rows) {
+    return batch.list_live_by_side(chunk, us_rows);
+}
+
+size_t rollout_fill_listed_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
+                                 const std::vector<uint32_t>& us_rows, size_t lo, size_t hi, uint8_t* codes,
+                                 uint8_t* masks) {
+    return fill_codes(batch, book, lo, hi, chunk, side_slot, us_rows, codes, masks, true,
                       [&](size_t j) { return batch.listed_row(j); },
                       [](const rollout::Row& r) { return rollout::acting_player(r.state); });
 }
@@ -377,7 +389,7 @@ size_t rollout_fill_live_codes(rollout::RolloutBatch& batch, ObsCodebook& book, 
 size_t rollout_fill_leaves_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
                                  uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows) {
     const size_t n = batch.list_leaves_by_side(chunk, us_rows);
-    return fill_codes(batch, book, n, chunk, side_slot, us_rows, codes, masks, false,
+    return fill_codes(batch, book, 0, n, chunk, side_slot, us_rows, codes, masks, false,
                       [&](size_t j) { return batch.leaf_row(j); },
                       [&](const rollout::Row& r) { return batch.leaf_side(r); });
 }
