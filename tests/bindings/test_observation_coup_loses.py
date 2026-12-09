@@ -1,46 +1,106 @@
-"""Board slot 7, "a coup here would take DEFCON to 1 and lose the game", reads the engine's own rule.
+"""Board slot 7, "a coup here loses the game", and the COUP_LOSS_SLOT bit.
 
-It once marked every legal battleground coup at DEFCON 2, Nuclear Subs or not, so under Nuclear Subs
-the US was told its battleground coups were suicide on exactly the turn they were safe; the coup was
-then made and DEFCON stayed at 2 (Operations::coup_lowers_defcon now states the rule once).
+The base slot marks every legal battleground coup at DEFCON 2, Nuclear Subs or not, the Cuban Missile Crisis ignored:
+what every network trained before 2026-12-07 read. a3ca5c9 made the base slot read Nuclear Subs in place, which changed
+the observation of every existing checkpoint at the same width; the owner moved the correction into an observation bit
+(2026-12-09): `coup_loss_slot` (ts.OBS_FEATURE_COUP_LOSS_SLOT), a default of new runs, under which the slot is 1 exactly
+where the coup would end the game in the couper's loss (Operations::coup_loses_game) -- an unpaid crisis or DEFCON 1.
+Without it the slot is the pre-a3ca5c9 value bit for bit (engine tests: ObservationFeatures.CoupLossSlot*).
 """
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import ts_engine as ts
 
-BOARD_FEATURES = 26
+BOARD_FEATURES = int(ts.OBS_BOARD_FEATURES)
 COUP_LOSES = 7
+LOSS_SLOT = int(ts.OBS_FEATURE_COUP_LOSS_SLOT)
+#: E9's default view bits before 2026-12-09, which the bit is added to in new runs.
+E9_VIEW = int(ts.OBS_FEATURE_HEADLINE_REVEAL | ts.OBS_FEATURE_OPP_EVENT_GATED | ts.OBS_FEATURE_UNCAPPED_DEFICIT
+              | ts.OBS_FEATURE_HONEST_CONTEXT | ts.OBS_FEATURE_RELATIVE_EFFECTS)
+SLOT7 = np.zeros(int(ts.OBS_SIZE), dtype=bool)
+SLOT7[[c * BOARD_FEATURES + COUP_LOSES for c in range(84)]] = True
 
 
-def _slot(state: ts.GameState, country: int, player: "ts.Player") -> float:
-    return float(ts.extract_observation(state, player)[country * BOARD_FEATURES + COUP_LOSES])
+def _obs(state: ts.GameState, player: "ts.Player", features: int) -> np.ndarray:
+    return np.asarray(ts.extract_observation_features(state, player, features))
 
 
-def _nigeria() -> int:
-    return next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Nigeria")
+def _slot(state: ts.GameState, country: int, player: "ts.Player", features: int = 0) -> float:
+    return float(_obs(state, player, features)[country * BOARD_FEATURES + COUP_LOSES])
 
 
-@pytest.mark.parametrize("subs", [False, True])
-def test_nuclear_subs_spares_only_the_us(subs: bool) -> None:
+def _country(name: str) -> int:
+    return next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == name)
+
+
+def _defcon2(subs: bool) -> ts.GameState:
     st = ts.GameState()
     ts.Engine.init_game(st, 3)
-    ng = _nigeria()
-    assert ts.MapData.get_country_info(ng)["battleground"]
-    st.set_country(ng, 1, 1)
+    for c in ("Nigeria", "Somalia"):
+        st.set_country(_country(c), 1, 1)
     st.defcon = 2
     if subs:
         st.set_flag(ts.EffectBits.NUCLEAR_SUBS_ACTIVE)
-    assert _slot(st, ng, ts.Player.US) == (0.0 if subs else 1.0)
-    assert _slot(st, ng, ts.Player.USSR) == 1.0
+    return st
 
 
-def test_no_coup_loses_above_defcon_two() -> None:
-    st = ts.GameState()
-    ts.Engine.init_game(st, 3)
-    ng = _nigeria()
-    st.set_country(ng, 1, 1)
+def _only_slot7_moves(st: ts.GameState, player: "ts.Player", features: int) -> bool:
+    """The observation with the bit is the one without it off slot 7; True if slot 7 moved."""
+    a, b = _obs(st, player, features & ~LOSS_SLOT), _obs(st, player, features | LOSS_SLOT)
+    assert np.array_equal(a[~SLOT7], b[~SLOT7])
+    return not np.array_equal(a, b)
+
+
+def test_the_bit_has_no_width_and_is_no_rule() -> None:
+    assert LOSS_SLOT == 1 << 16
+    assert ts.obs_size_for(LOSS_SLOT) == ts.OBS_SIZE
+    assert ts.obs_size_for(E9_VIEW | LOSS_SLOT) == ts.obs_size_for(E9_VIEW)
+    assert not LOSS_SLOT & int(ts.OBS_FEATURES_RULES) and LOSS_SLOT & int(ts.OBS_FEATURES_ALL)
+
+
+@pytest.mark.parametrize("subs", [False, True])
+def test_without_the_bit_the_slot_ignores_nuclear_subs(subs: bool) -> None:
+    st = _defcon2(subs)
+    ng, so = _country("Nigeria"), _country("Somalia")
+    assert ts.MapData.get_country_info(ng)["battleground"] and not ts.MapData.get_country_info(so)["battleground"]
+    for features in (0, E9_VIEW):
+        assert _slot(st, ng, ts.Player.US, features) == 1.0
+        assert _slot(st, ng, ts.Player.USSR, features) == 1.0
+        assert _slot(st, so, ts.Player.US, features) == 0.0
+
+
+@pytest.mark.parametrize("subs", [False, True])
+def test_with_the_bit_nuclear_subs_spares_only_the_us(subs: bool) -> None:
+    st = _defcon2(subs)
+    ng = _country("Nigeria")
+    for features in (LOSS_SLOT, E9_VIEW | LOSS_SLOT):
+        assert _slot(st, ng, ts.Player.US, features) == (0.0 if subs else 1.0)
+        assert _slot(st, ng, ts.Player.USSR, features) == 1.0
+        assert _only_slot7_moves(st, ts.Player.US, features) == subs
+        assert not _only_slot7_moves(st, ts.Player.USSR, features)
+
+
+def test_with_the_bit_an_unpaid_crisis_marks_every_coup() -> None:
+    """The USSR played Cuban Missile Crisis and the US has no 2 in West Germany or Turkey: any US coup loses, Nuclear
+    Subs or not, at any DEFCON. Once the US can pay, Nuclear Subs keeps DEFCON at 2 and nothing is marked."""
+    st = _defcon2(True)
+    st.set_flag(ts.EffectBits.CMC_ACTIVE_USSR)
+    ng, so, wg, tu = _country("Nigeria"), _country("Somalia"), _country("West Germany"), _country("Turkey")
+    assert st.get_country(wg).us_influence < 2 and st.get_country(tu).us_influence < 2
+    assert _slot(st, ng, ts.Player.US, LOSS_SLOT) == 1.0 and _slot(st, so, ts.Player.US, LOSS_SLOT) == 1.0
+    assert _slot(st, so, ts.Player.US, 0) == 0.0
+    assert _only_slot7_moves(st, ts.Player.US, E9_VIEW)
+    st.set_country(wg, 2, int(st.get_country(wg).ussr_influence))
+    assert _slot(st, ng, ts.Player.US, LOSS_SLOT) == 0.0 and _slot(st, so, ts.Player.US, LOSS_SLOT) == 0.0
+
+
+def test_no_coup_loses_above_defcon_two_without_a_crisis() -> None:
+    st = _defcon2(True)
     st.defcon = 3
-    assert _slot(st, ng, ts.Player.US) == 0.0 and _slot(st, ng, ts.Player.USSR) == 0.0
+    ng = _country("Nigeria")
+    for features in (0, LOSS_SLOT):
+        assert _slot(st, ng, ts.Player.US, features) == 0.0 and _slot(st, ng, ts.Player.USSR, features) == 0.0

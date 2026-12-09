@@ -1,12 +1,14 @@
 // obs_features::UNCAPPED_DEFICIT (owner, 2026-11-26): board slots 24 and 25, the influence each side lacks to
 // control a country / 5, written without the base's cap of 2.0 (10 points). Clear, the observation is the
-// capped base, bit for bit; set, only slots 24 and 25 of the countries past the cap move.
+// capped base, bit for bit; set, only slots 24 and 25 of the countries past the cap move. Also every later no-width
+// view bit (HONEST_CONTEXT, RELATIVE_EFFECTS, OWN_KNOWN, COUP_LOSS_SLOT).
 #include "test_framework.hpp"
 #include "ts/action_mask.hpp"
 #include "ts/card_data.hpp"
 #include "ts/engine.hpp"
 #include "ts/map_data.hpp"
 #include "ts/observation.hpp"
+#include "ts/ops.hpp"
 #include "ts/space_race.hpp"
 
 #include <algorithm>
@@ -478,4 +480,208 @@ TEST(ObservationFeatures, OwnKnownOverRandomGamesIsTheBaseWithTheRule) {
     }
     ASSERT_GT(committed, 0u);                // revealed headlines resolving with decisions inside them
     ASSERT_GT(own_known, 0u);                // cards of mine the opponent has seen
+}
+
+// obs_features::COUP_LOSS_SLOT (owner, 2026-12-09): board slot 7 ("a coup here loses the game") exactly where the
+// perspective's coup would end the game in its loss (Operations::coup_loses_game): any coup it can make under a Cuban
+// Missile Crisis it cannot pay off, otherwise a coup that lowers DEFCON at DEFCON <= 2 (Nuclear Subs spares the US's).
+// Clear, the slot every network before 2026-12-07 read: every battleground it can coup at DEFCON <= 2.
+namespace {
+
+namespace cid = ts::countries;
+
+bool coup_loses_base(const ts::GameState& s, ts::Player p, uint8_t c) {
+    return s.defcon <= 2 && ts::MapData::get_country(c).battleground && ts::Operations::can_coup(s, p, c);
+}
+
+// The rule computed independently of coup_loses_game: make the coup on a copy and see whether the game ended in the
+// coupers loss by the crisis or by DEFCON 1. `other_end` counts coups that ended the game some other way.
+bool coup_ends_game(const ts::GameState& s, ts::Player p, uint8_t c, size_t& other_end) {
+    if (!ts::Operations::can_coup(s, p, c)) return false;
+    ts::GameState t = s;
+    ts::Operations::execute_coup(t, p, c, 1, 1);
+    if (t.current_phase != ts::Phase::GAME_OVER) return false;
+    const bool lost = t.has_flag(ts::effect_bits::CMC_SUICIDE_LOSS) || t.defcon <= 1;
+    other_end += !lost;
+    return lost;
+}
+
+// Every float but slot 7 is the base's; slot 7 is the base's rule clear and coup_ends_game's set. Returns the
+// countries where the two forms differ.
+size_t check_coup_slot(const ts::GameState& s, ts::Player p, uint32_t extra, size_t& other_end) {
+    const auto base = obs(s, p, extra);
+    const auto with = obs(s, p, extra | of::COUP_LOSS_SLOT);
+    ASSERT_EQ(base.size(), with.size());
+    size_t moved = 0;
+    for (size_t j = 0; j < base.size(); ++j) {
+        const bool slot7 = j < 84 * ts::V23_BOARD_FEATURES && j % ts::V23_BOARD_FEATURES == of::BOARD_COUP_LOSES;
+        if (!slot7) {
+            ASSERT_EQ(base[j], with[j]);
+            continue;
+        }
+        const uint8_t c = static_cast<uint8_t>(j / ts::V23_BOARD_FEATURES);
+        ASSERT_EQ(base[j], coup_loses_base(s, p, c) ? 1.0f : 0.0f);
+        ASSERT_EQ(with[j], coup_ends_game(s, p, c, other_end) ? 1.0f : 0.0f);
+        moved += base[j] != with[j];
+    }
+    // Only a crisis against the perspective, or the US under Nuclear Subs, ever moves it.
+    if (!ts::cuban_missile_crisis_against(s, p) &&
+        !(p == ts::Player::US && s.has_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE))) {
+        ASSERT_EQ(moved, 0u);
+    }
+    return moved;
+}
+
+float coup_slot(const ts::GameState& s, ts::Player p, uint32_t f, uint8_t c) {
+    return slot(obs(s, p, f), c, of::BOARD_COUP_LOSES);
+}
+
+// A turn-1 board with both sides able to coup Nigeria (a battleground) and Somalia (not one) at DEFCON 2.
+ts::GameState africa_at_defcon_2() {
+    ts::GameState s{};
+    ts::Engine::init_game(s, 5);
+    for (const char* name : {"Nigeria", "Somalia"}) {
+        const uint8_t c = ts::MapData::get_country_by_name(name);
+        s.countries[c].us_influence = 1;
+        s.countries[c].ussr_influence = 1;
+    }
+    s.defcon = 2;
+    return s;
+}
+
+}  // namespace
+
+TEST(ObservationFeatures, CoupLossSlotUnderNuclearSubsSparesTheUsOnly) {
+    ts::GameState s = africa_at_defcon_2();
+    const uint8_t ng = ts::MapData::get_country_by_name("Nigeria");
+    const uint8_t so = ts::MapData::get_country_by_name("Somalia");
+    ASSERT_TRUE(ts::MapData::get_country(ng).battleground && !ts::MapData::get_country(so).battleground);
+    s.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE);
+    const auto US = ts::Player::US, USSR = ts::Player::USSR;
+    // Clear: the pre-2026-12-07 slot, Nuclear Subs ignored.
+    ASSERT_EQ(coup_slot(s, US, 0, ng), 1.0f);
+    ASSERT_EQ(coup_slot(s, US, 0, so), 0.0f);
+    ASSERT_EQ(coup_slot(s, USSR, 0, ng), 1.0f);
+    // Set: the US's battleground coups do not lower DEFCON, the USSR's still do.
+    ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, ng), 0.0f);
+    ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, so), 0.0f);
+    ASSERT_TRUE(obs(s, USSR, 0) == obs(s, USSR, of::COUP_LOSS_SLOT));
+    size_t other = 0;
+    ASSERT_GT(check_coup_slot(s, US, 0, other), 0u);
+    // No Nuclear Subs, no crisis: the bit changes nothing on either side.
+    s.persistent_effects &= ~ts::effect_bits::NUCLEAR_SUBS_ACTIVE;
+    ASSERT_TRUE(obs(s, US, 0) == obs(s, US, of::COUP_LOSS_SLOT));
+    ASSERT_TRUE(obs(s, USSR, 0) == obs(s, USSR, of::COUP_LOSS_SLOT));
+    // Above DEFCON 2 no coup lowers it to 1.
+    s.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE);
+    s.defcon = 3;
+    ASSERT_EQ(coup_slot(s, US, 0, ng), 0.0f);
+    ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, ng), 0.0f);
+    ASSERT_EQ(other, 0u);
+}
+
+TEST(ObservationFeatures, CoupLossSlotUnderAnUnpaidCrisisMarksEveryCoup) {
+    const auto US = ts::Player::US, USSR = ts::Player::USSR;
+    const uint8_t ng = ts::MapData::get_country_by_name("Nigeria");
+    const uint8_t so = ts::MapData::get_country_by_name("Somalia");
+    size_t other = 0;
+    // The US played the crisis; the USSR has no 2 in Cuba. At DEFCON 3 every USSR coup loses -- the non-battleground
+    // too -- and the base marks none. The US's view does not move.
+    {
+        ts::GameState s = africa_at_defcon_2();
+        s.defcon = 3;
+        s.set_flag(ts::effect_bits::CMC_ACTIVE_US);
+        s.countries[cid::CUBA].ussr_influence = 1;
+        ASSERT_FALSE(ts::can_pay_off_cuban_missile_crisis(s, USSR));
+        ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, ng), 1.0f);
+        ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, so), 1.0f);
+        ASSERT_EQ(coup_slot(s, USSR, 0, ng), 0.0f);
+        ASSERT_EQ(coup_slot(s, USSR, 0, so), 0.0f);
+        ASSERT_TRUE(obs(s, US, 0) == obs(s, US, of::COUP_LOSS_SLOT));
+        ASSERT_GT(check_coup_slot(s, USSR, 0, other), 1u);
+        // A country it cannot coup is not marked: the slot is the mask's coup targets.
+        const uint8_t ch = ts::MapData::get_country_by_name("Chile");
+        ASSERT_FALSE(ts::Operations::can_coup(s, USSR, ch));
+        ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, ch), 0.0f);
+    }
+    // The USSR played it; the US has no 2 in West Germany or Turkey, and Nuclear Subs is in force at DEFCON 2: Nuclear
+    // Subs spares nothing here, every US coup loses to the crisis.
+    {
+        ts::GameState s = africa_at_defcon_2();
+        s.set_flag(ts::effect_bits::CMC_ACTIVE_USSR);
+        s.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE);
+        s.countries[cid::WEST_GERMANY].us_influence = 1;
+        s.countries[cid::TURKEY].us_influence = 1;
+        ASSERT_FALSE(ts::can_pay_off_cuban_missile_crisis(s, US));
+        ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, ng), 1.0f);
+        ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, so), 1.0f);
+        ASSERT_EQ(coup_slot(s, US, 0, ng), 1.0f);       // the base: a battleground at DEFCON 2
+        ASSERT_EQ(coup_slot(s, US, 0, so), 0.0f);
+        check_coup_slot(s, US, 0, other);
+    }
+    // The same, but the US can pay from Turkey: the coup pays, Nuclear Subs keeps DEFCON at 2, nothing is marked.
+    {
+        ts::GameState s = africa_at_defcon_2();
+        s.set_flag(ts::effect_bits::CMC_ACTIVE_USSR);
+        s.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE);
+        s.countries[cid::WEST_GERMANY].us_influence = 1;
+        s.countries[cid::TURKEY].us_influence = 2;
+        ASSERT_TRUE(ts::can_pay_off_cuban_missile_crisis(s, US));
+        ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, ng), 0.0f);
+        ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, so), 0.0f);
+        ASSERT_EQ(coup_slot(s, US, 0, ng), 1.0f);
+        check_coup_slot(s, US, 0, other);
+        // Without Nuclear Subs the paid coup still lowers DEFCON to 1 in a battleground.
+        s.persistent_effects &= ~ts::effect_bits::NUCLEAR_SUBS_ACTIVE;
+        ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, ng), 1.0f);
+        ASSERT_EQ(coup_slot(s, US, of::COUP_LOSS_SLOT, so), 0.0f);
+        check_coup_slot(s, US, 0, other);
+    }
+    // A payable crisis against the USSR at DEFCON 2: its battleground coups still lose by DEFCON, as in the base.
+    {
+        ts::GameState s = africa_at_defcon_2();
+        s.set_flag(ts::effect_bits::CMC_ACTIVE_US);
+        s.countries[cid::CUBA].ussr_influence = 3;
+        ASSERT_TRUE(obs(s, USSR, 0) == obs(s, USSR, of::COUP_LOSS_SLOT));
+        ASSERT_EQ(coup_slot(s, USSR, of::COUP_LOSS_SLOT, ng), 1.0f);
+        check_coup_slot(s, USSR, 0, other);
+    }
+    ASSERT_EQ(other, 0u);
+}
+
+TEST(ObservationFeatures, CoupLossSlotOverRandomGamesIsTheCoupsOwnOutcome) {
+    // Every position of 16 random games, both sides, alone and with E9's default view bits, against the coup itself
+    // (made on a copy): as played, and in three variants that meet the rule far more often than random play does --
+    // Nuclear Subs at DEFCON <= 2; both crises in force as the board stands (mostly unpayable); and both crises with
+    // Nuclear Subs at DEFCON <= 2 where each side can pay.
+    const uint32_t e9 = of::HEADLINE_REVEAL | of::OPP_EVENT_GATED | of::UNCAPPED_DEFICIT | of::HONEST_CONTEXT |
+                        of::RELATIVE_EFFECTS;
+    size_t moved = 0, other_end = 0, positions = 0;
+    for (uint64_t seed = 1; seed <= 16; ++seed) {
+        random_game(seed, [&](const ts::GameState& t, const uint8_t*, uint16_t) {
+            ++positions;
+            ts::GameState subs = t;
+            subs.set_flag(ts::effect_bits::NUCLEAR_SUBS_ACTIVE);
+            subs.defcon = std::min<uint8_t>(subs.defcon, 2);
+            ts::GameState crisis = t;
+            crisis.set_flag(ts::effect_bits::CMC_ACTIVE_US | ts::effect_bits::CMC_ACTIVE_USSR);
+            ts::GameState paid = subs;
+            paid.set_flag(ts::effect_bits::CMC_ACTIVE_US | ts::effect_bits::CMC_ACTIVE_USSR);
+            paid.countries[cid::CUBA].ussr_influence = std::max<uint8_t>(paid.countries[cid::CUBA].ussr_influence, 2);
+            paid.countries[cid::TURKEY].us_influence = std::max<uint8_t>(paid.countries[cid::TURKEY].us_influence, 2);
+            // The variants' edits can leave an open frame with no legal target, so HONEST_CONTEXT (which builds the
+            // mask) reads only the position as played.
+            for (ts::Player p : {ts::Player::US, ts::Player::USSR}) {
+                for (uint32_t extra : {0u, e9}) moved += check_coup_slot(t, p, extra, other_end);
+                for (const ts::GameState* v : {&subs, &crisis, &paid}) {
+                    for (uint32_t extra : {0u, e9 & ~of::HONEST_CONTEXT}) moved += check_coup_slot(*v, p, extra, other_end);
+                }
+            }
+        });
+    }
+    ASSERT_GT(positions, 1000u);
+    ASSERT_GT(moved, 0u);
+    // A coup that ends the game another way (Yuri and Samantha's VP to the USSR's 20) is not a loss the slot names.
+    std::cout << "  coup loss slot: " << positions << " positions, " << moved << " slots moved, " << other_end
+              << " coups ending the game otherwise\n";
 }

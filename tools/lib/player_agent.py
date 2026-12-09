@@ -644,6 +644,69 @@ def zero_obs_block(agent: NeuralAgent, block: str) -> NeuralAgent:
     return agent
 
 
+#: `obsbits:+<name>:<spec>`: observation bits an evaluation may add to a trained network's view. Each has no width and
+#: changes no rule, so the network loads and runs unchanged and reads the bit's version of the slots it edits.
+#: relative_effects is not among them: it moves the effect bits between slots, which a branch matches by permuting the
+#: network's input columns (ai/training/feature_branch.py), so added bare it would misread rather than read the fix.
+OBS_BITS_ADDABLE: Tuple[str, ...] = ("uncapped_deficit", "honest_context", "own_known", "coup_loss_slot")
+
+
+def _networks_of(agent: Any) -> List[nn.Module]:
+    """Every network an agent decides with: its own, and a rollout root's leaf network."""
+    nets: List[nn.Module] = [agent.model]
+    root = getattr(agent, "root", None)
+    if root is not None and getattr(root, "leaf_model", None) is not None:
+        nets.append(root.leaf_model)
+    return nets
+
+
+def add_obs_bits(agent: Any, names: Sequence[str]) -> Any:
+    """`agent` observed with the no-width observation bits `names` added to its network's set (`obsbits:`).
+
+    The bits go where every harness reads a network's view: the network's recorded set (`obs_feature_bits`, and its
+    `obs_features` buffer, on it and every network inside it -- a --ladder-side-nets network's USSR copy records its
+    own), so `model_obs_features` and the batch runner's per-seat `set_obs_features` give the seat the new set; and the
+    agent's declared `obs_features`. A rollout root (also under `sparse:` / `entry:`) reads it at its root and in every
+    playout and leaf, for both sides of its own tree. Refuses a bit with width (the network's input would no longer
+    match), a rule bit (the seat would play other rules), one outside OBS_BITS_ADDABLE, and one the network already
+    reads. Evaluation only: the weights are unchanged."""
+    target = agent.inner if isinstance(agent, (SparseRolloutAgent, EntryRolloutAgent)) else agent
+    if not isinstance(target, (NeuralAgent, RolloutRootAgent)):
+        raise ValueError(f"obsbits: needs a network played directly or a rollout root, not {type(agent).__name__}")
+    bits = 0
+    for name in names:
+        if name not in OBS_BITS_ADDABLE:
+            raise ValueError(f"obsbits:+{name}: not an observation bit that can be added; one of {OBS_BITS_ADDABLE}")
+        bit = int(getattr(ts, f"OBS_FEATURE_{name.upper()}"))
+        if int(ts.obs_size_for(bit)) != int(ts.OBS_SIZE) or bit & int(ts.OBS_FEATURES_RULES):
+            raise ValueError(f"obsbits:+{name}: has width or is a rule bit; only a view bit of no width can be added")
+        bits |= bit
+    had = int(target.obs_features)
+    if had & bits:
+        raise ValueError(f"obsbits: {agent.name} already reads {had & bits:#x} (obs_features {had:#x})")
+    new = had | bits
+    for net in _networks_of(target):
+        for m in [net] + [m for m in net.modules() if m is not net and hasattr(m, "obs_feature_bits")]:
+            object.__setattr__(m, "obs_feature_bits", int(getattr(m, "obs_feature_bits", 0) or 0) | bits)
+            buf = getattr(m, "obs_features", None)
+            if isinstance(buf, torch.Tensor):
+                buf.fill_(int(buf.item()) | bits)
+        if model_obs_features(net) != new:
+            raise ValueError(f"obsbits: a network of {agent.name} reads {model_obs_features(net):#x}, not {new:#x}")
+    if isinstance(target, RolloutRootAgent):
+        target.root.features = new
+        target.obs_features = new
+        if target.belief is not None:
+            target.belief.features = new
+    else:
+        target.obs_features = new
+    suffix = "".join(f"+{n}" for n in names)
+    setattr(agent, "name", f"{agent.name}{suffix}")
+    if agent is not target:
+        setattr(target, "name", f"{target.name}{suffix}")
+    return agent
+
+
 def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAgent:
     """Factory function loading agents from string specifier (random, heuristic, or checkpoint path)."""
     s = spec.strip()
@@ -670,6 +733,15 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
         if not isinstance(agent, NeuralAgent):
             raise ValueError(f"zero:{block}: needs a network played directly, not {rest!r}")
         return zero_obs_block(agent, block)
+    if s.lower().startswith("obsbits:"):
+        # obsbits:+<name>[+<name>...]:<rest-of-spec> -- the network (played directly, or under a rollout root) observed
+        # with no-width observation bits added to the set it was trained on (add_obs_bits): e.g. +coup_loss_slot, to
+        # measure what the corrected board slot 7 costs or gains a network that never saw it (owner, 2026-12-09).
+        _, bits_s, rest = s.split(":", 2)
+        if not bits_s.startswith("+") or not bits_s[1:]:
+            raise ValueError(f"obsbits:{bits_s}: write the bits to add as +<name>[+<name>...]")
+        agent = load_agent(rest, device=device)
+        return add_obs_bits(agent, bits_s[1:].split("+"))
     if s.lower().startswith("script:"):
         # script:<name>:<rest-of-spec> -- a named scripted rule (tools/lib/batch_tournament.SCRIPTS)
         # played on top of the agent: it forces the moves it covers and leaves the rest alone.

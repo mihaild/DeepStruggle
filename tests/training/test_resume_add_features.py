@@ -20,8 +20,8 @@ import ts_engine as ts
 
 from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
 from ai.training.feature_branch import swapped_columns
-from ai.training.generic_trainer import (OBS_FEATURE_BITS, add_feature_bits, add_rule_bits_to, load_resume_state,
-                                         save_resume_state)
+from ai.training.generic_trainer import (ADDABLE_OBS_FEATURES, OBS_FEATURE_BITS, add_feature_bits, add_rule_bits_to,
+                                         load_resume_state, save_resume_state)
 from ai.training.nash_pg import NashPGTrainer
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
 from tests.training.test_side_split import CFG
@@ -61,6 +61,20 @@ def test_own_known_is_a_zero_width_bit_a_trained_network_can_be_branched_into() 
     assert model_obs_features(net) == E9 | ok
     for k, v in net.state_dict().items():
         assert torch.equal(v, before[k]) or (k.endswith("obs_features") and int(v) == E9 | ok)   # the weights unchanged
+
+
+def test_coup_loss_slot_is_a_zero_width_bit_a_trained_network_can_be_branched_into() -> None:
+    """Owner, 2026-12-09: coup_loss_slot edits board slot 7 at no width, so it is added like own_known."""
+    b = int(ts.OBS_FEATURE_COUP_LOSS_SLOT)
+    assert OBS_FEATURE_BITS["coup_loss_slot"] == b == 1 << 16
+    assert "coup_loss_slot" in ADDABLE_OBS_FEATURES
+    assert ts.obs_size_for(E9 | b) == ts.OBS_SIZE
+    net = _a39(E9)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    add_rule_bits_to(net, b)
+    assert model_obs_features(net) == E9 | b
+    for k, v in net.state_dict().items():
+        assert torch.equal(v, before[k]) or (k.endswith("obs_features") and int(v) == E9 | b)   # the weights unchanged
 
 
 def test_a_state_branched_into_uncapped_deficit_keeps_its_weights(tmp_path: Any) -> None:

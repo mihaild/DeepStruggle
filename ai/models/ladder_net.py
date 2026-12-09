@@ -115,7 +115,8 @@ OBS_FEATURE_WIDTHS: Dict[int, int] = {1 << 1: 3, 1 << 2: 0,   # OPS_BUDGET, HEAD
                                       1 << 12: 0,            # HONEST_CONTEXT (base globals 80-82, 86, 87; no width)
                                       1 << 13: 0,            # RELATIVE_EFFECTS (base globals 12-56; no width)
                                       1 << 14: 176,          # LAST_PLAY (P59: 84 + 84 per country, 8 global)
-                                      1 << 15: 0}            # OWN_KNOWN (P60: card slot 2 on my public cards; no width)
+                                      1 << 15: 0,            # OWN_KNOWN (P60: card slot 2 on my public cards; no width)
+                                      1 << 16: 0}            # COUP_LOSS_SLOT (board slot 7 as the coup plays it; no width)
 
 #: P59 (owner, 2026-11-29): the LAST_PLAY block (ts.OBS_FEATURE_LAST_PLAY), the opponent's last completed card play.
 #: Its two per-country parts -- the change of the opponent's Influence and of the decider's, / 4 -- join each country's

@@ -161,6 +161,23 @@ def test_uncapped_deficit_is_named_by_the_runs_that_read_it() -> None:
                                                    "relative_effects"]
     assert "obs_rules" not in lf.non_default(new)
     assert lf.launch_settings(old)["obs_features"] == ["headline_reveal", "opp_event_gated"]
+    # Since 2026-12-09 today's default adds coup_loss_slot, so relaunching this run names its set too.
+    assert lf.launch_settings(new)["obs_features"] == ["headline_reveal", "opp_event_gated", "uncapped_deficit",
+                                                      "honest_context", "relative_effects"]
+
+
+def test_coup_loss_slot_is_named_by_the_runs_that_read_it() -> None:
+    """coup_loss_slot joined the default on 2026-12-09 in E9, with no new epoch: a run on the 2026-11-26 default keeps
+    its code, a run reading the bit names it in its A code, and relaunching the earlier run names its set."""
+    lf = _lf()
+    view = ["headline_reveal", "opp_event_gated", "uncapped_deficit", "honest_context", "relative_effects"]
+    old = _run({"run_name": "E9-A8-R169-S45", "obs_features": view})
+    new = _run({"run_name": "E9-A8-R169-S46", "obs_features": view + ["coup_loss_slot"]})
+    assert lf.non_default(old)["obs_features"] == ["headline_reveal", "uncapped_deficit", "honest_context",
+                                                   "relative_effects"]
+    assert lf.non_default(new)["obs_features"] == ["headline_reveal", "uncapped_deficit", "honest_context",
+                                                   "relative_effects", "coup_loss_slot"]
+    assert lf.launch_settings(old)["obs_features"] == view
     assert "obs_features" not in lf.launch_settings(new)
 
 
@@ -170,7 +187,7 @@ def test_obs_features_default_and_opt_out_on_the_cli() -> None:
     which continuing an E7 run needs, as continuing an E8 run needs headline_reveal alone."""
     p = build_parser()
     assert p.parse_args([]).obs_features == ["headline_reveal", "opp_event_gated", "uncapped_deficit", "honest_context",
-                                             "relative_effects"]
+                                             "relative_effects", "coup_loss_slot"]
     assert p.parse_args(["--obs-features"]).obs_features == []
     assert p.parse_args(["--obs-features", "ops_budget"]).obs_features == ["ops_budget"]
 

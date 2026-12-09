@@ -1761,6 +1761,7 @@ NB_MODULE(ts_engine, m) {
     m.attr("OBS_FEATURE_RELATIVE_EFFECTS") = static_cast<uint32_t>(ts::obs_features::RELATIVE_EFFECTS);
     m.attr("OBS_FEATURE_LAST_PLAY") = static_cast<uint32_t>(ts::obs_features::LAST_PLAY);
     m.attr("OBS_FEATURE_OWN_KNOWN") = static_cast<uint32_t>(ts::obs_features::OWN_KNOWN);
+    m.attr("OBS_FEATURE_COUP_LOSS_SLOT") = static_cast<uint32_t>(ts::obs_features::COUP_LOSS_SLOT);
     //: P59: the LAST_PLAY block's width and layout (ts::obs_features::LAST_PLAY_*), offsets inside the block.
     m.attr("OBS_LAST_PLAY_WIDTH") = static_cast<int>(ts::obs_features::LAST_PLAY_WIDTH);
     m.attr("OBS_LAST_PLAY_OPP_DELTA") = static_cast<int>(ts::obs_features::LAST_PLAY_OPP_DELTA);

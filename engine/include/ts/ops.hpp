@@ -84,9 +84,15 @@ public:
     static std::array<uint64_t, 2> coupable_countries(const GameState& state, Player p) noexcept;
     static CoupResult execute_coup(GameState& state, Player p, uint8_t country_id, uint8_t ops_value, uint8_t forced_roll = 0) noexcept;
     // Whether p's coup in country_id lowers DEFCON: a battleground, unless Nuclear Subs spares a US
-    // coup. The one statement of the rule, read by execute_coup and by the observation's "this coup
-    // loses the game" slot, which once omitted Nuclear Subs.
+    // coup. The one statement of the rule, read by execute_coup and by coup_loses_game.
     static bool coup_lowers_defcon(const GameState& state, Player p, uint8_t country_id) noexcept;
+    // Whether p's coup in country_id would end the game in p's loss, as execute_coup plays it: p can coup
+    // there (can_coup, the mask's own test of a coup target), and either a Cuban Missile Crisis is in force
+    // against p that it cannot pay off (cuban_missile_crisis_against, can_pay_off_cuban_missile_crisis: any
+    // coup then loses), or DEFCON is at 2 or below and the coup lowers it (coup_lowers_defcon; a crisis p
+    // can pay is paid by the coup, which then lowers DEFCON as usual). The observation's board slot 7
+    // reads it under obs_features::COUP_LOSS_SLOT (the base slot is the pre-2026-12-07 one).
+    static bool coup_loses_game(const GameState& state, Player p, uint8_t country_id) noexcept;
 
     // Realignment Rolls
     static bool can_realign(const GameState& state, Player p, uint8_t country_id) noexcept;

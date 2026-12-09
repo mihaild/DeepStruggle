@@ -1889,10 +1889,11 @@ def check_state_obs_features(model: nn.Module, state_dict: Mapping[str, Any], so
         raise ValueError(f"{source} reads observation features {saved:#x} ({names}); the model was built "
                          f"for {built:#x} ({', '.join(_obs_feature_names(built)) or 'none'}). Pass "
                          f"--obs-features {' '.join(_obs_feature_names(saved))} to train it on its own view"
-                         f" (the default is headline_reveal opp_event_gated uncapped_deficit, since 2026-11-26;"
-                         f" an earlier E9 or E8.1 run is headline_reveal opp_event_gated, an E8 run"
-                         f" headline_reveal alone; the flag with no names is none). To branch a state into"
-                         f" uncapped_deficit, pass --resume-add-features uncapped_deficit")
+                         f" (the default is headline_reveal opp_event_gated uncapped_deficit honest_context"
+                         f" relative_effects coup_loss_slot, since 2026-12-09; a run from 2026-11-26 to"
+                         f" then is the same without coup_loss_slot, an earlier E9 or E8.1 run headline_reveal"
+                         f" opp_event_gated, an E8 run headline_reveal alone; the flag with no names is none). To"
+                         f" branch a state into a view bit it lacks, pass --resume-add-features with its name")
 
 
 def reset_policy_head(model: nn.Module, optimizer: torch.optim.Optimizer, seed: int = 0) -> List[str]:
@@ -2201,15 +2202,17 @@ OBS_FEATURE_BITS: Dict[str, int] = {
     name: int(getattr(ts, f"OBS_FEATURE_{name.upper()}"))
     for name in ("ops_budget", "headline_reveal", "opp_event_gated", "canonical_first", "canonical_last",
                  "canonical_learned", "placement_legal", "placement_order", "uncapped_deficit", "honest_context",
-                 "relative_effects", "last_play", "own_known")}
+                 "relative_effects", "last_play", "own_known", "coup_loss_slot")}
 #: A new network's set when `--obs-features` is not given: headline_reveal since E8 (owner, 2026-10-20),
 #: plus opp_event_gated since 2026-11-06 (E8.1), plus three view fixes since 2026-11-26 (owner): uncapped_deficit
 #: (board slots 24-25 without their cap of 10 points), honest_context (the decision-context slots 80-82, 86 and 87 say
 #: what the state says) and relative_effects (the persistent-effect bits in the observer's frame). launch_flags.py
 #: compares each run against its own epoch's default (_EPOCH_DEFAULTS) and the code baseline (_CODE_BASELINE: an A
-#: code names the three, so every earlier run keeps its code).
+#: code names the three, so every earlier run keeps its code). Plus, since 2026-12-09 (owner), coup_loss_slot: board
+#: slot 7 exactly where a coup loses the game as the coup plays it (Nuclear Subs, the Cuban Missile Crisis); an A code
+#: names it too.
 DEFAULT_OBS_FEATURES: List[str] = ["headline_reveal", "opp_event_gated", "uncapped_deficit", "honest_context",
-                                   "relative_effects"]
+                                   "relative_effects", "coup_loss_slot"]
 #: The rule bits among them: the engine's minor version (E8.1), reported by launch_flags as `obs_rules`,
 #: outside the A code.
 RULE_FEATURES: List[str] = ["opp_event_gated", "canonical_first", "canonical_last", "canonical_learned"]
@@ -2226,7 +2229,10 @@ VIEW_RULE_FEATURES: List[str] = ["canonical_first", "canonical_last", "canonical
 #: branch starts at zero (feature_branch.grow_last_play_*), so it too computes what it did at step 0.
 #: own_known (P60, owner 2026-11-30) sets card slot 2 on the reader's own cards whose holder is public; added to a trained
 #: network it reads the new marks through its unchanged weights (the plan is a from-scratch arm).
-ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects", "last_play", "own_known"]
+#: coup_loss_slot (owner 2026-12-09) rewrites board slot 7 under Nuclear Subs and the Cuban Missile Crisis; added like
+#: own_known, the weights unchanged.
+ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects", "last_play", "own_known",
+                                   "coup_loss_slot"]
 
 
 def _obs_feature_names(bits: int) -> List[str]:

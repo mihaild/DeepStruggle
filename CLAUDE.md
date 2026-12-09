@@ -352,7 +352,14 @@ was used, its Ops, whose Event, whether this turn; the engine keeps each side's 
 it with zero new input columns, and A42 is A40 reading it. `OWN_KNOWN` (bit 15, `own_known`, no width, owner
 2026-11-30, P60 form A; opt-in, not a default) sets card slot 2 (KNOWN_OPPONENT_HAND) also on my own cards whose holder is
 public (a hand card the opponent knows, the China card I hold, my revealed headline), so such a row carries MY_HAND and
-KNOWN_OPPONENT_HAND together (`engine/AGENTS.md` §26). A seat plays the rule bits of the feature set it is observed in, a
+KNOWN_OPPONENT_HAND together (`engine/AGENTS.md` §26). `COUP_LOSS_SLOT` (bit 16, `coup_loss_slot`, no width, owner
+2026-12-09) makes board slot 7 ("a coup here loses the game") the coup's own outcome (`Operations::coup_loses_game`):
+every coup target under a Cuban Missile Crisis the mover cannot pay off, otherwise a DEFCON-lowering coup at DEFCON <= 2
+(Nuclear Subs spares the US's); without it the slot is the one every earlier network read, every battleground coup at
+DEFCON <= 2 (a3ca5c9 had changed the base in place; `engine/AGENTS.md` §28). **It joined the default `--obs-features`
+of new runs on 2026-12-09**; an A code names it, so earlier runs keep their codes, and `--resume-add-features
+coup_loss_slot` branches a trained state into it. An evaluation adds it to a trained network's view with the player
+spec `obsbits:+coup_loss_slot:<spec>` (`tools/lib/player_agent.py`). A seat plays the rule bits of the feature set it is observed in, a
 search both sides of its tree under its own network's, and a person in the web page every rule bit; an
 unseated side plays the rule from before every bit, so the unseated engine is E8's.
 Three observation bits of no width fix the base view (owner, 2026-11-26): `UNCAPPED_DEFICIT` (bit 11,
@@ -361,9 +368,9 @@ placement probability climb back to ~1 at 40-80 influence), `HONEST_CONTEXT` (bi
 only once chosen, ALLOW_EARLY_STOP 86 the mask's CONFIRM_DONE, TIMING_OPS_FIRST 87 only while an ops-first opponent Event
 is owed) and `RELATIVE_EFFECTS` (bit 13, `relative_effects`: the effect bits 12-56 in the observer's frame, mirrored
 pairs swapped for the USSR, the space-attempt slots the observer's own). **They are in the default `--obs-features` of
-every new run since 2026-11-26** (`headline_reveal opp_event_gated uncapped_deficit honest_context relative_effects`);
-an A code names them, so earlier runs keep their codes, and continuing an earlier E9 run needs
-`--obs-features headline_reveal opp_event_gated`. A trained state is branched into them with
+every new run since 2026-11-26** (`headline_reveal opp_event_gated uncapped_deficit honest_context relative_effects`,
+plus `coup_loss_slot` since 2026-12-09); an A code names them, so earlier runs keep their codes, and continuing an
+earlier E9 run needs `--obs-features headline_reveal opp_event_gated` (or the run's own recorded set). A trained state is branched into them with
 `--resume-add-features uncapped_deficit honest_context relative_effects`: the network, pi_ref and the restored pool
 gain the bits, and for relative_effects an A39 state's USSR network's global input columns (and Adam moments) are
 permuted so it computes what it did (`ai/training/feature_branch.py`; refused for a network reading both sides).
