@@ -363,6 +363,18 @@ Two of the 2,000 games ended by a coup under the crisis. The slot as a whole sta
 coup loses the game -- every country the mover can coup under an unpayable crisis, otherwise DEFCON 2 and a coup
 that lowers it.
 
+**Where the slot comes from** (owner's question, 2026-12-09). Added 2026-08-25 (`1f06456`, "optimize
+observation features": the net realignment modifier, the "coup nuclear hazard", the stability deficits, in place
+of redundant channels -- slot 7 had been "nobody controls it"). The reason on record is the architecture's, in
+the E3 plan [`P9_graph_architecture.md`](../archive/E3_ladder/plans/P9_graph_architecture.md): the global block
+(DEFCON among it) joins the countries only at the fusion trunk, so a country's own features could not hold "a
+coup here takes DEFCON to 1", and the observation hands it over as a per-country flag -- "a computation the
+architecture could not do, patched at the input". It is the product of what is elsewhere in the observation
+(DEFCON, the battleground flag, "I can coup here", and for the corrected form the Nuclear Subs effect). The
+change in place of 2026-12-07 was the review-fixes session's reading of the owner's "7. Fix." ("Since you said
+'fix', I'll change the slot in place rather than add a new feature bit"), after it had itself listed the item as
+changing the meaning of an observation slot.
+
 **Decided (owner, 2026-12-09): the corrected slot becomes a feature bit** -- "We want this as observation, but
 obviously we should never run model on observations it was not trained on." A seat without the bit reads the
 slot as before `a3ca5c9`; new from-scratch runs take the bit by default; every existing checkpoint has none.
