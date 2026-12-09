@@ -87,6 +87,9 @@ export class TSApp {
   private urlAuto: AutoSide = "";
   /** The link named a view: the page then does not ask for the play mode. */
   private urlView = false;
+  /** The link names a replay (`?replay=`): it has decided how the page opens, whatever mode the page is in by the
+   *  time its start-up ends -- a replay left for the live game before then is still a replay link. */
+  private urlReplay = false;
   private autoPlayTimer: number | null = null;
   /**
    * How the model picks its move (#search-mode-select, `search=` in the URL): null is the policy's
@@ -252,7 +255,7 @@ export class TSApp {
     if (!this.isReplayMode && this.urlModel !== "off") this.loadDefaultSearch(!src);
     // A fresh open with nothing decided by the link: ask how to play. A link that names a
     // position, a replay or a view has decided already.
-    if (!this.urlPosition && !this.isReplayMode && !this.urlView) this.askMode("open");
+    if (!this.urlPosition && !this.urlReplay && !this.urlView) this.askMode("open");
   }
 
   /**
@@ -424,7 +427,8 @@ export class TSApp {
 
   private parseQueryParams() {
     const params = new URLSearchParams(window.location.search);
-    if (params.has("replay")) {
+    this.urlReplay = params.has("replay");
+    if (this.urlReplay) {
       this.isReplayMode = true;
     }
     this.urlPosition = params.get("pos");

@@ -137,7 +137,10 @@ def test_a_players_view_takes_no_replay_step(browser, traced_replay_server):
     after the replay was left. A player's view takes no replay step and no tick."""
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.goto(f"{traced_replay_server}/?replay=traced_fixture.tslog.json")
-    page.wait_for_function("window.__wb && window.__wb.isReplayMode === true", timeout=15000)
+    # The replay on screen and the page's start-up over (the live game behind it exists): `isReplayMode` alone is
+    # set from the link at once, and leaving the replay before start-up ended raced the open-time question.
+    page.wait_for_function("window.__wb && window.__wb.replaySteps.length > 0 && window.__wb.liveState",
+                           timeout=30000)
     page.click("#btn-rep-play")                                   # playing when the replay is left
     page.click("#btn-toggle-replay")                              # back to the live game
     page.evaluate("window.__wb.setView('US')")
@@ -152,10 +155,33 @@ def test_a_players_view_takes_no_replay_step(browser, traced_replay_server):
 def test_play_from_the_live_game_reenters_the_replay(browser, traced_replay_server):
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.goto(f"{traced_replay_server}/?replay=traced_fixture.tslog.json")
-    page.wait_for_function("window.__wb && window.__wb.isReplayMode === true", timeout=15000)
+    # The replay on screen and the page's start-up over (the live game behind it exists): `isReplayMode` alone is
+    # set from the link at once, and leaving the replay before start-up ended raced the open-time question.
+    page.wait_for_function("window.__wb && window.__wb.replaySteps.length > 0 && window.__wb.liveState",
+                           timeout=30000)
     page.click("#btn-toggle-replay")
     assert page.evaluate("window.__wb.isReplayMode") is False
     page.click("#btn-rep-play")
     page.wait_for_function("window.__wb.isReplayMode === true", timeout=5000)
     assert page.evaluate("window.__wb.view") == "DEV"
+    page.close()
+
+
+def test_a_replay_link_left_before_start_up_ends_asks_nothing(browser, traced_replay_server):
+    """A replay link has decided how the page opens. The open-time question (#mode-dialog) once read the mode the
+    page was in when its start-up ended, so a replay left for the live game while the engine was still loading
+    (CI's slower start) put the question over the board. The engine's module is held here until the replay has
+    been left, which makes that order certain rather than a matter of speed."""
+    held: list = []
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.route("**/engine/ts_engine.mjs", lambda route: held.append(route))
+    page.goto(f"{traced_replay_server}/?replay=traced_fixture.tslog.json")
+    page.wait_for_function("window.__wb && window.__wb.replaySteps.length > 0", timeout=30000)
+    assert held, "the engine was not requested"
+    assert not page.evaluate("Boolean(window.__wb.liveState)"), "start-up ended before the replay was left"
+    page.click("#btn-toggle-replay")                              # leave the replay, start-up still pending
+    for route in held:
+        route.continue_()
+    page.wait_for_function("window.__wb.liveState", timeout=30000)
+    assert not page.locator("#mode-dialog").is_visible()
     page.close()
