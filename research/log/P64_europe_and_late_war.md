@@ -321,7 +321,28 @@ The China Card's mask changes in two games of five and the greedy choice with it
 Missile Envy rulings almost never arise. The slot changes the US's reading for a turn in half of all games. In
 self-play the totals do not move (the US wins 48.2% before, 48.6% after), which does not measure what it does to
 a pre-fix network against one trained on the new slot. R223 trains on the new slot from 20,000M; its control did
-not. The running session's two-build trace of first differing decisions is to confirm this. **An earlier line of this
+not.
+
+**Confirmed decision by decision** (the running session's two-build trace, the pre-rebase build against the
+rebased one on the bank's own greedy self-play, all 413 seeds that differ in any way):
+
+| the first decision at which the two builds part | games |
+|:---|---:|
+| the same state and the same legal mask, another choice because the observation differs | **404** |
+| -- at the 106 dumped, the only floats that differ: board slot 7, 1 on the old build and 0 on the new, the US to move, DEFCON 2, Nuclear Subs active, battlegrounds only | 106 of 106 |
+| -- with every board slot 7 zeroed, the two builds' observations equal at the parting | 404 of 404 |
+| the China Card withheld (193 times met) | 0 |
+| Missile Envy with nothing to take / an owed Missile Envy at a headline | 0 / 0 |
+| anything else (the deal, the dice, another slot, the same observation giving another action) | 0 |
+| not differences (seeds the old bank never reached) | 9 |
+
+The partings fall in turns 4 to 7 (101 / 89 / 109 / 96). `a3ca5c9`'s other engine changes are equivalent. One
+side effect of the China Card rule: where the choice was the scoring card or the China Card and is now the
+scoring card alone, the runner plays it without asking, and that decision leaves the decision stream (9 seeds) --
+the game is the same, a `(seed, actions)` dataset written before it is not. **The only game-changing difference
+between the builds is the observation's board slot 7 under Nuclear Subs.** Carrying it: R223 and all its reads
+(arm and base); not R220-R222 or anything read before 12:23 UTC on 2026-12-09; the site, if deployed since
+2026-12-07 (its engine is built from `main`); no leaderboard match yet. **An earlier line of this
 log read the fixes as large because the turn-8 bank, rewritten on the new build, shared only 5 of 2,000 positions
 with the old one; that was a comparison of the two banks row by row** (rows are stored in collection order, so
 one game that changes or no longer reaches turn 8 shifts every later row), **not the rules**: matched by seed,
