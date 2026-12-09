@@ -292,6 +292,14 @@ the base's same windows, trained on the old ones and is played on the new. K1 us
 comparable with R221's and R222's. The first read carries the base's greedy self-play on the same seeds on both
 builds.
 
+**Its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
+0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045
+against 0.085; entropy at temperature 1 0.840 (the base 0.879), as sampled 0.437. By the draw of the turn a game
+ended in (entropy at 1 / as sampled, the US's win rate, DEFCON 1 endings own / opponent's decision / headline):
+nobody 0.847 / 0.246, 48.5%, 2.1 / 4.2 / 1.5%; the US explores 0.833 / 0.534, 39.9%, 7.6 / 5.6 / 1.4%; the USSR
+explores 0.840 / 0.533, 57.9%, 8.6 / 7.3 / 1.3%. The explorer loses the turns the game ends in by about nine
+points, and its own-decision DEFCON endings are four times a nobody turn's.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
