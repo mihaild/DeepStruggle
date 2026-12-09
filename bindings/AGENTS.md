@@ -301,7 +301,8 @@ are cited from elsewhere; keep them.
   is done to them are fill_live's, so a batch plays bit for bit the same (`test_coded_rows_are_fill_lives_rows_
   listed_by_side`). `ai/search/rollout_root._ExactPlies` drives the plies with them (the GPU default; `:eager` in a
   spec for the plain forward): each side's network at the eager batch size, captured as a CUDA graph per exact size
-  from its second occurrence and checked against the eager forward at every capture. It pipelines a ply's chunks
+  from its second occurrence (at most 3,000 a network, for the most used sizes, and none below 2 GB of free device
+  memory: a graph holds ~0.6 MB) and checked against the eager forward at every capture. It pipelines a ply's chunks
   with `list_live(chunk)` (the listing alone), `fill_listed_codes(book, codes, masks, lo, hi, chunk, us_rows,
   side_slot)` (rows [lo, hi) of it; `fill_listed(obs, masks, lo, hi)` writes them as floats instead, for a chunk
   whose values overflow the 256 a codebook holds -- the root starts a book every ply, which holds ~115 values on the

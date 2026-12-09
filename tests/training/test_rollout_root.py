@@ -297,6 +297,32 @@ def test_chunks_that_overflow_the_codebook_take_the_float_path_exactly(monkeypat
     assert root._exact is not None and root._exact.overflows > 0 and calls["leaves"] > 1
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("limit", ["cap", "memory"])
+def test_a_graph_cap_or_a_memory_floor_changes_only_the_speed(limit: str) -> None:
+    """At the graph cap the least used graph makes way for a size used more than twice as often; below the free-memory
+    floor nothing is captured. Either way the picks and statistics are the eager root's."""
+    dev = torch.device("cuda")
+    torch.manual_seed(8)
+    model = create_ladder_net("cpu", **_LADDER, side_nets=True).to(dev).eval()
+    states = _states(16, advance=80)
+    cfg = dict(k=3, worlds=8, horizon=2, rule="z2", stop="earlier", leaf_side="own", keyed=True, race=4, seed=4)
+    eager = RolloutRoot(model, RolloutConfig(**cfg, eager=True), device=dev)
+    want = [(eager.choose(states), eager.last_stats) for _ in range(4)]
+    root = RolloutRoot(model, RolloutConfig(**cfg), device=dev)
+    ex = root._exact
+    assert ex is not None
+    if limit == "cap":
+        ex.max_graphs = 3
+    else:
+        ex.min_free_bytes = 1 << 60
+    assert [(root.choose(states), root.last_stats) for _ in range(4)] == want
+    if limit == "cap":
+        assert 0 < len(ex.graphs) <= 3 and ex.evictions > 0 and ex.replays > 0
+    else:
+        assert ex.memory_capped and not ex.graphs and ex.captures == 0
+
+
 def test_racing_spends_fewer_rows_and_picks_only_candidates_left_in_the_race() -> None:
     states = _states(24)
     whole = RolloutRoot(_model(), RolloutConfig(k=4, worlds=8, horizon=1, rule="argmax", seed=5))

@@ -41,15 +41,18 @@ the network's logits and values in -- the same loop web/ui/src/analysis/rollout.
 onnxruntime -- so the two searchers cannot drift apart in anything but the network's arithmetic.
 
 On a GPU the plies and leaf reads go through `_ExactPlies` (2026-12-09): coded observations, the side split on the
-host and CUDA graphs at the eager batch sizes -- the eager forward's rows bit for bit, ~3.5x faster in a tournament
-(`:eager` in a spec plays the plain forward). `cuda_graphs` (`:graphs`) is the older, padded and inexact option.
+host and CUDA graphs at the eager batch sizes, a ply's chunks pipelined -- the eager forward's rows bit for bit. With
+the C++ side's own savings (bindings/AGENTS.md, RolloutBatch), the 4:64 race16 root played a 64-game match 2.6x
+faster (281 -> 109 s) and searched 6.6x the positions a second in a 512-game one (53 -> 347), the same games either
+way (`:eager` in a spec plays the plain forward). `cuda_graphs` (`:graphs`) is the older, padded and inexact option.
+One process with every game is the fastest way to play a match now: each process starts its own graphs and OpenMP
+teams, and splitting a match over `--part`s made it slower.
 """
 from __future__ import annotations
 
 import os
 import random
 import re
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -221,6 +224,11 @@ class _GraphedForward:
         return g.logits[:k].cpu().numpy(), g.values[:k].cpu().numpy()
 
 
+#: _ExactPlies' graph cap per network (each ~0.5-0.7 MB of device memory) and the free device memory it leaves.
+_MAX_GRAPHS = 3000
+_MIN_FREE_BYTES = 2 << 30
+
+
 class _ExactPlies:
     """The playout plies' network calls, bit for bit the eager `RolloutRoot._net`'s, at a fraction of its cost.
 
@@ -238,18 +246,26 @@ class _ExactPlies:
       graph at the eager batch size launches the same kernels on the same shapes: its rows are the eager rows bit for
       bit (checked at every capture against an eager run of the same rows, which raises on any difference). A size
       seen once runs eagerly. Padding to fewer sizes would not be exact: the kernels cuBLAS picks change with the
-      batch size, and a row's logits with them (~1e-5).
+      batch size, and a row's logits with them (~1e-5). A graph holds ~0.5-0.7 MB of device memory, so at most
+      `_MAX_GRAPHS` are kept, for the most used sizes, and none is captured below `_MIN_FREE_BYTES` of free device
+      memory (a 512-game match uses ~6,500 sizes a side; 3,000 graphs a side run it ~3% slower than all of them).
 
     Networks with per-side heads only (--ladder-side-heads) split inside the trunk's output on the device, so they
     keep the codes and the host split but run eagerly; so does any network that is not a LadderNet.
     """
 
-    def __init__(self, model: Any, device: torch.device, width: int, max_graphs: int = 12000,
-                 capture_at: int = 2) -> None:
+    def __init__(self, model: Any, device: torch.device, width: int, max_graphs: int = _MAX_GRAPHS,
+                 capture_at: int = 2, min_free_bytes: int = _MIN_FREE_BYTES) -> None:
         self.model = model
+        #: The graphs kept, for the most used sizes (`_admit`). A graph costs ~0.5-0.7 MB of device memory of its own
+        #: (its executable's kernel nodes, outside torch's allocator); a 512-game match sees ~6,500 sizes a side.
+        self.max_graphs = max_graphs
+        #: No capture while the device has less free memory than this: the size then runs eagerly (and the cap
+        #: drops to the graphs held), so a searcher sharing the GPU with a trainer never takes its last memory.
+        self.min_free_bytes = min_free_bytes
+        self.memory_capped = False
         self.device = device
         self.width = width
-        self.max_graphs = max_graphs
         self.capture_at = capture_at
         self.split = isinstance(model, LadderNet) and model.ussr_net is not None and model.ussr_heads is None
         self.graphable = isinstance(model, LadderNet) and model.ussr_heads is None
@@ -273,8 +289,11 @@ class _ExactPlies:
         #: between replays but its intermediates', which the pool shares among all of them).
         self.d_logits = [torch.zeros((_ROWS, ActionEncoder.FLAT_ACTION_SIZE), dtype=torch.float32, device=device)
                          for _ in range(parts)]
-        self.graphs: "OrderedDict[Tuple[int, int], Any]" = OrderedDict()   # (part, rows) -> torch.cuda.CUDAGraph
+        self.graphs: Dict[Tuple[int, int], Any] = {}      # (part, rows) -> torch.cuda.CUDAGraph
+        #: Calls per (part, rows), graphed or not: what the cap keeps graphs for.
         self.seen: Dict[Tuple[int, int], int] = {}
+        self._victim: Optional[Tuple[int, int]] = None
+        self.evictions = 0
         self.pool: Optional[Any] = None
         #: Every capture on this one stream: the caching allocator reuses a freed block only on the stream it was
         #: allocated on, so a stream per capture would keep every graph's intermediates apart (out of memory).
@@ -349,23 +368,45 @@ class _ExactPlies:
         self.captures += 1
         return graph
 
+    def _admit(self, key: Tuple[int, int]) -> bool:
+        """Whether size `key` may be captured now. Under the cap, yes -- unless the device is short of memory, which
+        drops the cap to the graphs held (`memory_capped`). At the cap the least used graph is evicted for a size
+        used more than twice as often (so the graphs settle on the frequent sizes instead of churning); else no, and
+        the size runs eagerly."""
+        if len(self.graphs) < self.max_graphs:
+            if torch.cuda.mem_get_info(self.device)[0] >= self.min_free_bytes:
+                return True
+            self.max_graphs = len(self.graphs)
+            self.memory_capped = True
+        if not self.graphs:
+            return False
+        victim = self._victim
+        if victim is None or victim not in self.graphs:
+            victim = min(self.graphs, key=self.seen.__getitem__)
+            self._victim = victim
+        if self.seen[key] <= 2 * self.seen[victim]:
+            return False
+        del self.graphs[victim]
+        self._victim = None
+        self.evictions += 1
+        if not self.graphs:
+            self.pool = None           # a pool no graph holds any more is gone: the next capture starts its own
+        return True
+
     def _run(self, part: int, m: int, out: torch.Tensor) -> None:
         """Rows [0, m) of part `part`'s device buffers through its network, logits copied into `out` (pinned)."""
         key = (part, m)
         if self.graphable:
+            seen = self.seen.get(key, 0) + 1
+            self.seen[key] = seen
             g = self.graphs.get(key)
             if g is not None:
-                self.graphs.move_to_end(key)
                 g.replay()
                 self.replays += 1
                 out.copy_(self.d_logits[part][:m], non_blocking=True)
                 return
-            seen = self.seen.get(key, 0) + 1
-            self.seen[key] = seen
-            if seen >= self.capture_at:
+            if seen >= self.capture_at and self._admit(key):
                 self.graphs[key] = self._capture(part, m)
-                if len(self.graphs) > self.max_graphs:
-                    self.graphs.popitem(last=False)
                 out.copy_(self.d_logits[part][:m], non_blocking=True)
                 return
         with torch.no_grad():
