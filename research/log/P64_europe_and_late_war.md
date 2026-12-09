@@ -344,6 +344,25 @@ between the builds is the observation's board slot 7 under Nuclear Subs.** Carry
 (arm and base); not R220-R222 or anything read before 12:23 UTC on 2026-12-09; the site, if deployed since
 2026-12-07 (its engine is built from `main`); no leaderboard match yet.
 
+**The slot and Cuban Missile Crisis** (owner's question, 2026-12-09). Neither form of the slot knows the crisis.
+In the engine a coup by the side the crisis is in force against loses at once, battleground or not, unless it
+holds the 2 influence that cancel it (Cuba; West Germany or Turkey); with them the coup cancels the crisis and
+then lowers DEFCON as usual. So under an unpayable crisis the slot marks the battlegrounds (DEFCON is 2) and
+leaves every non-battleground the side can coup reading safe, in both forms; and the `a3ca5c9` form adds one
+case that the old form had right -- the US with Nuclear Subs under an unpayable crisis reads nothing marked
+while every coup loses. On 2,000 greedy games of the base (20,720-20,800M SWA):
+
+| a side decides in an action round under a crisis against it | decisions | games |
+|:---|---:|---:|
+| it can pay | 2,458 | 8.2% |
+| it cannot: any coup loses (the slot marks 7.7 countries on average, battlegrounds only) | 2,187 | 5.5% |
+| it cannot, and it is the US with Nuclear Subs (the new form marks nothing) | 3 | 1 game |
+| it can, and it is the US with Nuclear Subs (the new form right, the old one wrong) | 34 | 5 games |
+
+Two of the 2,000 games ended by a coup under the crisis. The slot as a whole statement would be: 1 where the
+coup loses the game -- every country the mover can coup under an unpayable crisis, otherwise DEFCON 2 and a coup
+that lowers it.
+
 **Decided (owner, 2026-12-09): the corrected slot becomes a feature bit** -- "We want this as observation, but
 obviously we should never run model on observations it was not trained on." A seat without the bit reads the
 slot as before `a3ca5c9`; new from-scratch runs take the bit by default; every existing checkpoint has none.
