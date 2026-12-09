@@ -284,13 +284,26 @@ of the rows; cut boundaries 1.6% of rows and 3.1% of decision rows continuing fr
 the policy rows 2.6%; per-update KL 0.00061 / 0.00062; value loss 0.045 (the base's 0.085 -- returns that end at
 the turn are easier to fit, not a gain); entropy at temperature 1 0.858, as sampled 0.445.
 
-**It runs on `main`'s rules and the base did not.** The running session's branch was rebased on `main` before
-the launch, with three engine rule fixes inside E9. They are not rare in effect: rewritten on the new build from
-the same network and seed, only 5 of the 2,000 turn-8 bank positions are the same, so most of the base's greedy
-games have parted from the old build's by turn 8. The arm trains on the fixed rules from 20,000M; its control,
-the base's same windows, trained on the old ones and is played on the new. K1 uses the rewritten bank and is not
-comparable with R221's and R222's. The first read carries the base's greedy self-play on the same seeds on both
-builds.
+**It runs on `main`'s rules and the base did not -- a small difference.** The running session's branch was
+rebased on `main` before the launch, with three engine rule fixes inside E9 (Missile Envy with nothing to take
+is still handed over; the China Card is not offered when the scoring cards held need every round left; an owed
+Missile Envy may not be headlined). Measured directly (owner's question): the base's 20,720-20,800M SWA in 2,000
+greedy self-play games on the same seeds, one game a seed, on the build before the fixes and on the build after.
+
+| | before the fixes | after |
+|:---|---:|---:|
+| games identical (winner, ending, last turn, setup, Europe at every turn's start) | | **1,748 of 2,000 (87.4%)** |
+| the others first differ at the start of turn 5 / 6 / 7 / 8 / 9 / 10 / only in the ending | | 6 / 32 / 54 / 57 / 59 / 33 / 11 |
+| the US wins | 48.2% | 48.6% |
+| 20 VP / final scoring / Wargames | 42.9 / 34.0 / 16.1% | 42.2 / 34.2 / 16.1% |
+| DEFCON 1, opponent's decision / own / headline | 3.0 / 0.7 / 0.7% | 3.8 / 0.7 / 0.8% |
+
+One game in eight changes, none before the mid war, and nothing in the totals moves. **An earlier line of this
+log read the fixes as large because the turn-8 bank, rewritten on the new build, shared only 5 of 2,000 positions
+with the old one; that was the bank's collection** (positions drawn from a stream of games, 3,072 against 2,816
+needed, so one changed game shifts what follows), **not the rules**: by the start of turn 8 about 7% of games
+differ. K1 uses the rewritten bank and is not comparable with R221's and R222's. The arm trains on the fixed
+rules from 20,000M and its control, the base's same windows, trained on the old ones.
 
 **Its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045

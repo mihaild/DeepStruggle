@@ -135,7 +135,9 @@ the policy taught only from the rows where it explored.**
   R222's last read (owner's request), and `main` brings three engine rule fixes inside E9 (an owed Missile Envy
   may not be headlined; Missile Envy with nothing to take; the China Card gated by a held scoring card). The
   exploring-window arm trains and is read on those rules; the base, R220, R221 and R222 trained on the rules
-  before them. The arm's control is still the base's same windows, played on the new build.
+  before them. The arm's control is still the base's same windows, played on the new build. Sized on
+  2,000 greedy games of the base on the same seeds: 87.4% of games are identical on the two builds, the others
+  part from turn 5 on, and no total moves (the log).
 * **The arm:** the base's 20,000M state, 2,400M, alone; the control the base's own 20,800M, 21,600M and 22,400M
   (R221's and R220's numbers beside it). Read at each of those on K7 (greedy head to head, J1's best, B6's soup),
   K1, K6, **and now also both sides sampling at 1 against the base and the two cross matches** (the reads that
