@@ -213,6 +213,36 @@ value loss 0.081, entropy at temperature 1 0.897 and as sampled 0.257. Reads at 
 against the base, J1's best, B6's soup, K1, and the sampled reads at the arm's own 0.3; the as-sampled entropy
 every ten minutes (alert if it halves).
 
+**Its first 45M beside the base's:** no KL stop; per-update KL 0.00066 / 0.00068 against 0.00036; clip fraction
+2.4% against 1.4%; value loss 0.0807 against 0.0850; entropy at temperature 1 0.879 (the base's 0.879), as
+sampled 0.250.
+
+**First read, 20,800M: behind the base.** SWA of 20,720-20,800M against the base's same window:
+
+| | R222 | the base |
+|:---|---:|---:|
+| greedy head to head, 2,000 deals a side | **47.7%** (as US 45.9, as USSR 49.6; against the base's own seat balance -3.5 / -1.0) | |
+| J1's best / B6's soup | 67.1% / 61.1% | 70.4% / 61.8% |
+| K1, 2,000 turn-8 positions | 49.7% ± 0.5 | |
+| both sampling at 0.3, 2,000 deals a side | 47.0% (as US 45.7, as USSR 48.3; against the base's balance at 0.3 -5.4 / -0.1) | |
+| greedy against its own play at 0.3 | 50.2% | 51.9% |
+| self-play seat balance, US / USSR | 47.0 / 53.0 | 49.4 / 50.6 |
+
+DEFCON 1 by loser in every match at 0.3: 1.9 to 2.9% of a side's games, the arm and the base alike -- against 11
+to 30% in the matches sampled at 1. At 0.3 the base's sampled play is within two points of its greedy play.
+
+Entropy at temperature 1 / as sampled: 0.896 / 0.256 at the start, 0.788 / 0.215 at 20,400M, 0.768 / 0.208 at
+20,800M -- as sampled down 19%, the last 400M nearly flat. **The logits' scale** (the turn-8 bank's start
+positions; a row's standard deviation over its legal moves, and the median gap between the top two; US | USSR):
+the base at 20,800M 2.23 and 1.79 | 2.23 and 1.69; R222 2.49 and 1.82 | 2.61 and 1.90. With the zero-avoiding
+term off the logits do spread, by 10% for the US and 17% for the USSR, most of it by 20,400M and slowly after;
+the gap between the top two hardly moves, so it is the tail that falls away.
+
+* **Sharp-only data is 2.3 points worse greedy after 800M (about three standard errors), all of it as the US**,
+  and its own seat balance has moved three points toward the USSR.
+* **The outputs do not run away:** a tenth to a sixth wider in 800M and slowing, as a push that fades with the
+  probability it pushes on would give.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
