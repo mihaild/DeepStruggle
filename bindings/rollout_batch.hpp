@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ts/action_mask.hpp"
 #include "ts/game_state.hpp"
 
 namespace ts::rollout {
@@ -214,6 +215,10 @@ public:
     // logits in this listing. The rows and what step() does to each are fill_live's; only the order differs.
     size_t list_live_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
     uint32_t listed_row(size_t j) const noexcept { return live_order_[j]; }   // the j-th row the last listing wrote
+    // Listed row j's legal mask, as a fill writes it: kept so step() does not generate it again. A fill that writes
+    // every listed row's mask here calls keep_live_masks(); step() reads them then, and generates its own otherwise.
+    uint8_t* live_mask(size_t j) noexcept { return live_masks_.data() + j * FLAT_ACTION_SPACE_SIZE; }
+    void keep_live_masks() noexcept { live_masks_kept_ = true; }
     // fill_leaves' listing alone, by side as list_live_by_side lists the live rows: each chunk's leaves read from the
     // US side first (`leaf_side`), then the others. set_leaf_values() reads its values in this listing.
     size_t list_leaves_by_side(size_t chunk, std::vector<uint32_t>& us_rows);
@@ -249,6 +254,8 @@ private:
     std::vector<std::vector<uint8_t>> in_race_;     // and which are still in the race
     std::vector<uint8_t> raced_;
     std::vector<uint32_t> live_order_;
+    std::vector<uint8_t> live_masks_;               // the listed rows' masks (live_mask), valid when kept
+    bool live_masks_kept_ = false;
     std::vector<uint32_t> leaf_order_;
     const char* error_ = "";
 

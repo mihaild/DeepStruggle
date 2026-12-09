@@ -233,9 +233,18 @@ private:
 // index and the playouts would run on garbage. Refused where the floats come in. -inf is allowed
 // (a masked logit).
 void require_no_nan(const float* data, size_t n, const char* what) {
-    for (size_t i = 0; i < n; ++i) {
-        if (std::isnan(data[i])) {
-            throw nb::value_error((std::string(what) + ": NaN at index " + std::to_string(i)).c_str());
+    // Scanned in blocks with no early exit, which vectorizes (the rollout root checks ~600k logits a ply); the
+    // first NaN's index is looked for only once a block holds one.
+    constexpr size_t kBlock = 4096;
+    for (size_t lo = 0; lo < n; lo += kBlock) {
+        const size_t hi = std::min(n, lo + kBlock);
+        bool nan = false;
+        for (size_t i = lo; i < hi; ++i) nan |= data[i] != data[i];
+        if (!nan) continue;
+        for (size_t i = lo; i < hi; ++i) {
+            if (std::isnan(data[i])) {
+                throw nb::value_error((std::string(what) + ": NaN at index " + std::to_string(i)).c_str());
+            }
         }
     }
 }

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
@@ -441,16 +442,15 @@ void hypothesis_masks(const GameState& s, Player me, const uint8_t* held, size_t
 }
 
 size_t RolloutBatch::fill_live(float* obs, uint8_t* masks) {
-    live_order_.clear();
-    for (uint32_t i = 0; i < rows_.size(); ++i) {
-        if (!rows_[i].done) live_order_.push_back(i);
-    }
-    const int64_t n = static_cast<int64_t>(live_order_.size());
+    std::vector<uint32_t> unused;
+    const int64_t n = static_cast<int64_t>(list_live_by_side(0, unused));
     for_rows(n, [&](int64_t j) {
         const Row& r = rows_[live_order_[j]];
         extract_observation_features(r.state, acting_player(r.state), cfg_.features, obs + j * obs_width_);
-        ActionMask::generate_flat_mask_212(r.state, masks + j * A);
+        ActionMask::generate_flat_mask_212(r.state, live_mask(static_cast<size_t>(j)));
+        std::memcpy(masks + j * A, live_mask(static_cast<size_t>(j)), A);
     });
+    keep_live_masks();
     return static_cast<size_t>(n);
 }
 
@@ -484,6 +484,8 @@ size_t RolloutBatch::list_live_by_side(size_t chunk, std::vector<uint32_t>& us_r
     }
     partition_by_side(live_order_, chunk, us_rows,
                       [&](uint32_t r) { return acting_player(rows_[r].state) == Player::US; });
+    live_masks_.resize(live_order_.size() * A);
+    live_masks_kept_ = false;
     return live_order_.size();
 }
 
@@ -526,9 +528,11 @@ void RolloutBatch::step(const float* logits) {
     for_rows(static_cast<int64_t>(live_order_.size()), [&](int64_t j) {
         Row& r = rows_[live_order_[j]];
         if (r.done) return;
-        uint8_t mask[A];
+        uint8_t own[A];
         const float* lg = logits + j * A;
-        ActionMask::generate_flat_mask_212(r.state, mask);
+        const uint8_t* mask = own;
+        if (live_masks_kept_) mask = live_mask(static_cast<size_t>(j));   // the fill's: the same state's mask
+        else ActionMask::generate_flat_mask_212(r.state, own);
         int best = -1;
         for (size_t a = 0; a < A; ++a) {
             if (mask[a] && (best < 0 || lg[a] > lg[best])) best = static_cast<int>(a);
@@ -540,6 +544,7 @@ void RolloutBatch::step(const float* logits) {
         settle_and_mark(r);
     });
     live_order_.clear();
+    live_masks_kept_ = false;
 }
 
 size_t RolloutBatch::fill_leaves(float* obs, uint8_t* masks) {

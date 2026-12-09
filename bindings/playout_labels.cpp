@@ -284,10 +284,31 @@ uint8_t ObsCodebook::code_of(uint32_t bits) noexcept {
 }
 
 void ObsCodebook::encode(const float* row, size_t width, uint8_t* out) noexcept {
-    for (size_t i = 0; i < width; ++i) {
-        uint32_t bits;
-        std::memcpy(&bits, &row[i], sizeof(bits));
-        out[i] = bits == 0 ? 0 : code_of(bits);
+    // Three in four floats are 0: the zeros are written in bulk and only the nonzero floats -- found 64 at a time
+    // by a mask the compiler vectorizes -- are looked up, a repeat of the last value without the table. The codes
+    // are code_of's either way.
+    std::memset(out, 0, width);
+    uint32_t last_bits = 0;
+    uint8_t last_code = 0;
+    for (size_t base = 0; base < width; base += 64) {
+        const size_t n = std::min<size_t>(64, width - base);
+        uint64_t nonzero = 0;
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t bits;
+            std::memcpy(&bits, &row[base + i], sizeof(bits));
+            nonzero |= static_cast<uint64_t>(bits != 0) << i;
+        }
+        while (nonzero) {
+            const size_t i = base + static_cast<size_t>(__builtin_ctzll(nonzero));
+            nonzero &= nonzero - 1;
+            uint32_t bits;
+            std::memcpy(&bits, &row[i], sizeof(bits));
+            if (bits != last_bits) {
+                last_code = code_of(bits);
+                last_bits = bits;
+            }
+            out[i] = last_code;
+        }
     }
 }
 
@@ -312,8 +333,9 @@ bool encode_observations(const GameState* states, size_t n, uint32_t features, O
 namespace {
 // The listed rows (`row_of(j)`, from side `side_of(row)`) as codes and masks; see rollout_fill_live_codes.
 template <class RowOf, class SideOf>
-size_t fill_codes(const rollout::RolloutBatch& batch, ObsCodebook& book, size_t n, size_t chunk, int64_t side_slot,
-                  const std::vector<uint32_t>& us_rows, uint8_t* codes, uint8_t* masks, RowOf row_of, SideOf side_of) {
+size_t fill_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t n, size_t chunk, int64_t side_slot,
+                  const std::vector<uint32_t>& us_rows, uint8_t* codes, uint8_t* masks, bool keep_masks, RowOf row_of,
+                  SideOf side_of) {
     const size_t width = batch.obs_width();
     const uint32_t features = batch.config().features;
     std::atomic<bool> side_ok{true};
@@ -329,8 +351,15 @@ size_t fill_codes(const rollout::RolloutBatch& batch, ObsCodebook& book, size_t 
             if ((row[side_slot] > 0.5f) != listed_us) side_ok.store(false, std::memory_order_relaxed);
         }
         book.encode(row, width, codes + j * width);
-        ActionMask::generate_flat_mask_212(r.state, masks + j * A);
+        if (keep_masks) {
+            uint8_t* kept = batch.live_mask(static_cast<size_t>(j));
+            ActionMask::generate_flat_mask_212(r.state, kept);
+            std::memcpy(masks + j * A, kept, A);
+        } else {
+            ActionMask::generate_flat_mask_212(r.state, masks + j * A);
+        }
     });
+    if (keep_masks) batch.keep_live_masks();
     if (book.full()) return SIZE_MAX;
     if (!side_ok.load()) return SIZE_MAX - 1;
     return n;
@@ -340,7 +369,7 @@ size_t fill_codes(const rollout::RolloutBatch& batch, ObsCodebook& book, size_t 
 size_t rollout_fill_live_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
                                uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows) {
     const size_t n = batch.list_live_by_side(chunk, us_rows);
-    return fill_codes(batch, book, n, chunk, side_slot, us_rows, codes, masks,
+    return fill_codes(batch, book, n, chunk, side_slot, us_rows, codes, masks, true,
                       [&](size_t j) { return batch.listed_row(j); },
                       [](const rollout::Row& r) { return rollout::acting_player(r.state); });
 }
@@ -348,7 +377,7 @@ size_t rollout_fill_live_codes(rollout::RolloutBatch& batch, ObsCodebook& book, 
 size_t rollout_fill_leaves_codes(rollout::RolloutBatch& batch, ObsCodebook& book, size_t chunk, int64_t side_slot,
                                  uint8_t* codes, uint8_t* masks, std::vector<uint32_t>& us_rows) {
     const size_t n = batch.list_leaves_by_side(chunk, us_rows);
-    return fill_codes(batch, book, n, chunk, side_slot, us_rows, codes, masks,
+    return fill_codes(batch, book, n, chunk, side_slot, us_rows, codes, masks, false,
                       [&](size_t j) { return batch.leaf_row(j); },
                       [&](const rollout::Row& r) { return batch.leaf_side(r); });
 }
