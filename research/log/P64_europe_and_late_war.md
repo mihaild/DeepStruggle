@@ -573,6 +573,24 @@ policy data (the base's 10,880-10,960M) 50.6%; J1's best 65.4% (the base 65.6%);
 Entropy by draw steady, no alert. The series, equal compute / equal policy data / sampled at 1: 49.1% / 50.4% /
 +2.7 at 11,200M, 49.0% / 50.6% / +2.1 at 12,000M.
 
+**Final read, 12,800M: a point and a half under the base at equal compute, level at equal policy data.** SWA of
+12,720-12,800M:
+
+| | 11,200M | 12,000M | 12,800M |
+|:---|---:|---:|---:|
+| greedy head to head against the base's same window (equal compute) | 49.1% | 49.0% | **48.5%** (against the base's own seat balance -1.6 / -1.3) |
+| against the base with the same policy data | 50.4% | 50.6% | **50.1%** |
+| J1's best, against the base's score | -3.2 | -0.2 | -2.6 (64.3% against 66.9%) |
+| B6's soup, against the base's score | -0.7 | +0.1 | -0.6 |
+| K1, 2,000 turn-8 positions | 49.5% | 48.8% | 50.1% ± 0.5 |
+| both sampling at 1, against the base's own balance there | +2.7 | +2.1 | +2.4 |
+| K6 at 1, the arm / the base | 70.8% / 74.3% | 72.2% / 75.7% | 70.2% / 74.8% |
+
+Entropy by draw flat throughout, no alert. Over the span the base itself gains 1.3 points. **From 10,400M the
+recipe does what it did from 20,000M**: at equal compute it ends a point to a point and a half under the base,
+which is about the base's own gain over the span; row for row of policy data it learns as much as the base
+does; and its sampled play is two to three points better. Starting earlier changes nothing.
+
 **At equal policy data, not only equal compute** (owner's request). The arm's policy learns from 33.2% of its
 rows, so at a step it has had the policy data the base had a third of the way there from the branch; the arm
 against the base's SWA nearest that point, greedy, 2,000 deals a side:
