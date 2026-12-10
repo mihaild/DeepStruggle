@@ -629,6 +629,31 @@ sliding from 33.9% to 31.8%.
   at a cost to that US of about 9 points of overall score; 35 of the wins come by turn 3. No fallback reward was
   needed: the rate left zero by 100M.
 
+**How the base's USSR loses Europe** (the 168 Controls won during the game, from the 1,000-game log):
+
+| | |
+|:---|---:|
+| the USSR controls none of Europe's five battlegrounds a turn before the Control | 111 of 168 (one 38, two 17, three 2) |
+| the US holds, a turn before: France / Italy / West Germany / Poland / East Germany | 142 / 163 / 105 / 80 / 93 |
+| the first USSR battleground to fall: to US influence bought with Ops | 115 (East Germany 97 of them) |
+| -- to an Event | 51 (East European Unrest 36: headlined by the US 24, played by the USSR itself 11) |
+| -- to a coup / to a realignment | 2 (Italy, turn 1 at DEFCON 5) / 0 |
+| East Germany first lost in turn 1 / turn 2 | 91 / 43 |
+| Poland first lost in turn 1 / 2 / 3 | 54 / 34 / 25 |
+
+The USSR often retakes them (Poland falls more than once in 52 games, East Germany in 42). **The base as the USSR
+loses Eastern Europe early and mostly to plain influence: the US buys into East Germany in turns 1 and 2** -- no
+coups and no realignments -- with East European Unrest the main Event. Its setup leaves East Germany at its
+starting three in 82% of games ([`E9_base_openings.md`](E9_base_openings.md)).
+
+**The same specialist against R185's network** (Ames' network, raw, greedy; 1,000 games; never trained against
+it): Europe Control wins **24.8%**, score 38.2%, 145 during the game (turns 1 to 3: 2, 13, 37) and 103 at final
+scoring. The hole is not the clean base's alone. Not measured: against Ames under search.
+
+Six replays with the full trace are in `data/replays/` as
+`p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
+final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
