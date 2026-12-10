@@ -1,10 +1,17 @@
 # P64: Europe and the late war -- the measuring kit's first readings (2026-12-07 / 08)
 
-**Conclusion (so far).** The two new instruments work and read the base level with R185, as the full matches do.
-From 2,000 turn-8 positions the base scores 50.5% ± 0.5 against R185. On turn-10 card choices the raw network
-gives up 1.9 points of win probability a decision and the 64-world root 0.47; the best line lies outside what the
-root reads in 0.8% of positions, so a wider root in the last rounds has almost nothing to recover and that change
-is dropped. What is left in turn 10 under the root is a wrong choice among moves it did read.
+**Conclusion (2026-12-10).** The measuring kit works and reads the clean base level with R185. Four arms from
+the base's 20,000M state that train on sharper play all end level with it or under it in greedy strength over
+2,400M: games at pairs of temperatures (44.7% with the zero-avoiding term on every row, which flattens the
+policy; 49.5% and 50.8% with it on temperature-1 rows, the sampled play 14 points worse), all games sharp with
+no such term (47.7%, 46.5%), and exploring windows with returns cut at the turn (49.0%, 48.9%, 49.9%), the only
+one that keeps its temperature-1 play at the base's level or above. On the way: a sampled headline costs the
+searched player 3.4 points; the zero-avoiding term gives a worse move about `coef * sigma / (n * d)` and accounts
+for the DEFCON suicides of sampled play, 70% of which are thrown from positions already under 10%; and an
+observation slot changed in place on `main` altered half of the base's games and is now behind a feature bit.
+The first readings of the kit: from 2,000 turn-8 positions the base scores 50.5% ± 0.5 against R185; on turn-10
+card choices the raw network gives up 1.9 points of win probability a decision and the 64-world root 0.47, the
+best line outside what the root reads in 0.8% of positions, so the wider root was dropped.
 
 Plan: [`../plans/P64_europe_and_late_war.md`](../plans/P64_europe_and_late_war.md). Builds and readings by the
 running session; files under `data/datasets/p64/` and `data/diagnostics/p64/` (untracked).
@@ -474,6 +481,37 @@ level with the base. **Greedy 49.0% then 48.9%: about a point under the base at 
 a half standard errors, 2 points under against J1's best, level against the soup and from turn 8.** The gain in
 sampled play at 1 is smaller than at the first read (+0.6 against +3.0 with both sampling; 2 points harder for
 greedy play to beat against 4). It runs on to 22,400M.
+
+**Final read, 22,400M: level with the base; the plan's bars not met.** SWA of 22,320-22,400M:
+
+| | 20,800M | 21,600M | 22,400M | the base at 22,400M |
+|:---|---:|---:|---:|---:|
+| greedy head to head against the base, 2,000 deals a side | 49.0% | 48.9% | **49.9%** (as US 49.0, as USSR 50.9; against the base's own seat balance +0.6 / -0.7) | |
+| J1's best | 67.8% | 67.4% | 69.0% | 69.4% |
+| B6's soup | 62.4% | 64.0% | 62.3% | 61.1% |
+| K1, 2,000 turn-8 positions | 49.3% | 49.8% | 50.2% ± 0.5 | |
+| both sampling at 1, against the base's own balance there | +3.0 | +0.6 | +1.8 (51.8%; as US +4.5, as USSR -0.9) | |
+| the base greedy against it sampling at 1, under the base against its own | -4.3 | -2.0 | -1.9 | |
+| K6 at 1 | 71.2% | 69.8% | 72.0% | 74.7% |
+| both sampling at 0.3 | 48.5% | 48.6% | 49.4% | |
+
+Entropy by draw flat through the run (nobody 0.839 at 1 and 0.243 as sampled at the end, 0.872 and 0.251 at the
+start; explorer turns 0.83 and 0.53), no alert. The trainer ended at its last step.
+
+**How it plays** (2,000 greedy self-play games of each 22,320-22,400M SWA on the same deals, a session probe):
+endings as the base's (final scoring 34.9% against 35.9%, 20 VP 40.7% against 41.5%, Wargames 14.6% against
+14.8%, Europe Control 2.0% against 1.9%); in Europe the US holds a little more and the USSR a little less
+(battlegrounds at turn 10: US 2.04 against 1.86, USSR 2.47 against 2.61; the USSR holding four or more 14.4%
+against 17.2%).
+
+* **Exploring windows keep greedy strength level with the base over 2,400M** (49.0%, 48.9%, 49.9%; K1 49.3%,
+  49.8%, 50.2%) **while the policy learns from a third of the rows, and keep the temperature-1 play at or above
+  the base's**, where the pair arms lost 9 to 14 points of it. The plan's bars to continue (52% greedy or on K1)
+  are not met.
+* **None of the four ways of training on sharper play raised greedy strength from the base's 20,000M state in
+  2,400M**: pairs with the zero-avoiding term everywhere 44.7% (stopped), pairs with it on temperature-1 rows
+  49.5% and 50.8%, all games sharp with no such term 47.7% and 46.5%, exploring windows with the turn cut 49.0%,
+  48.9% and 49.9%.
 
 **(The void first launch) its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045

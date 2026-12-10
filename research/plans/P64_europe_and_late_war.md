@@ -192,6 +192,9 @@ wait for its reads.
 3c. **Exploring windows** (change 3c above) -- the owner's go given 2026-12-08; the headline follows the draw
    (the match: a sampled headline costs 3.4 points); the cut chosen by the owner and being built; the launch on
    his word.
+   **Done (2026-12-10): R223 49.0%, 48.9% and 49.9% greedy against the base, K1 49.3%, 49.8% and 50.2%** --
+   level, the bars to continue not met; its temperature-1 play at or above the base's. Change 3 as a whole
+   (pairs, all sharp, windows) raised greedy strength in none of its forms over 2,400M from 20,000M.
 3d. **An all-sharp check first?** (owner's question, 2026-12-08; held for his word.) Every game at (0.3, 0.3)
    from the base's 20,000M state, read at 20,800M and 21,600M -- no build, about four hours. What the
    zero-avoiding term does there is the open point, since it is what sets the spread the policy settles at:
@@ -202,7 +205,8 @@ wait for its reads.
    spread relaxes back to the base's -- the temperature is a transient; on the played distribution at a smaller
    coefficient, sharp play that lasts, which is the same experiment as a weaker floor in the base's recipe with
    no temperature at all. Proposed for the check: absent, the limiting case, with the played entropy as its main
-   reading.
+   reading. **Run as R222 (owner's go): 47.7% then 46.5% greedy against the base, the logits spreading 10 to
+   15% and slowing.**
 4. Change 2, then change 4, on the owner's word after the arm's reads.
 5. What passes, together; then the site.
 
