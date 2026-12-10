@@ -58,6 +58,39 @@ France and Italy stay with the US in about three quarters of games in either cas
 * **The US's first action round:** influence 56.5% (its first point most often in Pakistan), a coup 22.9%, an
   Event 14.8%.
 
+## The Europe Control specialists' openings (2026-12-10)
+
+Owner's request. Each specialist of P64 (400M steps from the base's 20,000M network for its seat, paid only for
+Europe Control wins; [`P64_europe_and_late_war.md`](P64_europe_and_late_war.md)) in its seat against the base in
+the other, 1,000 greedy games each.
+
+| | the base in that seat | the specialist |
+|:---|:---|:---|
+| **the US's setup**, mean points | France 3.54, Italy 2.67, West Germany 1.33, Iran 1.24 | France 3.13, Italy 2.36, **West Germany 2.31**, Iran 0.85, South Korea 0.30 |
+| its commonest | France 4, Italy 3, Iran 2 (21.9%) | France 3, West Germany 3, Italy 2, Iran 1 (36.3%); France 3, Italy 3, West Germany 2, Iran 1 (24.5%) |
+| the US's turn-1 headline | Marshall Plan under 4%, East European Unrest rare | **Marshall Plan 12.3%**, East European Unrest 4.1% |
+| the US's first action round | influence 56.5% (Pakistan first), a coup 22.9%, an Event 14.8% | influence 41.6%, an Event 30.5% (De-Stalinization for its Event, then a coup, 10.7%), a coup 22.3% |
+| **the USSR's setup**, mean points | Poland 5.27, Yugoslavia 0.56, East Germany 0.18 | Poland 4.69, **East Germany 1.13**, Yugoslavia 0.16 |
+| its commonest | Poland 6 (57.4%) | Poland 5, East Germany 1 (61.0%); Poland 4, East Germany 2 (25.8%) |
+| the USSR's turn-1 headline | Nasser, Vietnam Revolts, Suez Crisis, Socialist Governments 11-14% each; De Gaulle 7.2% | **De Gaulle Leads France 17.2%**, Socialist Governments 15.0% |
+| the USSR's first action round | a coup 45.6%, Iran first | a coup 50.7%, **Italy first (49.3% of games)**, France 10.1% |
+
+Europe's battlegrounds at the start of turn 4, controlled by the US / by the USSR:
+
+| | West Germany | France | Italy | Poland | East Germany |
+|:---|---:|---:|---:|---:|---:|
+| the base against itself | 56% / 16% | 72% / 13% | 80% / 16% | 0% / 99% | 0% / 96% |
+| the US specialist against the base | 60% / 4% | 71% / 8% | 79% / 16% | 14% / 78% | **34% / 50%** |
+| the base against the USSR specialist | 27% / **54%** | 33% / **56%** | 49% / **47%** | 0% / 100% | 0% / 99% |
+
+* **The US specialist sets up West Germany and walks into East Germany:** by turn 4 it has 2.7 points there and
+  controls it in a third of games; the base's USSR, which puts six in Poland and none more in East Germany, does
+  not hold it.
+* **The USSR specialist reinforces East Germany at the setup, coups Italy at once** (turn 1, DEFCON 5, half its
+  games) **and pours into West Germany and France** -- 5.7 points in each by turn 4, controlling each in over
+  half the games -- against a US that set up France first and West Germany thin.
+* Both move toward what people play: West Germany for the US, East Germany for the USSR.
+
 **What it does not show.** Greedy play only; what the openings cost -- the earlier match of the human USSR setup
 against the model's own was level in self-play
 ([`E9_europe_control_and_the_late_war.md`](E9_europe_control_and_the_late_war.md)), and the US's France-first
