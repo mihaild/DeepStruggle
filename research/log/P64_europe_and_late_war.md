@@ -553,6 +553,19 @@ against the base's 0.00035, clip fraction 2.23% against 1.38%; value loss 0.045 
 temperature 1 0.845 (the base 0.881), as sampled 0.438. By draw as at 20,000M: the explorer wins 40% and 43% of
 the games that end in its turn. Reads at 11,200M, 12,000M and 12,800M.
 
+**First read, 11,200M: the same picture as from 20,000M.** SWA of 11,120-11,200M against the base's same window:
+
+| | the arm from 10,400M at +800M | R223 from 20,000M at +800M |
+|:---|---:|---:|
+| greedy head to head against the base, 2,000 deals a side | **49.1%** (as US 48.6, as USSR 49.6; against the base's own seat balance -0.4 / -1.4) | 49.0% |
+| J1's best, under the base's score | -3.2 (62.3% against 65.5%) | -2.6 |
+| B6's soup, against the base's score | -0.7 (57.5% against 58.2%) | +0.6 |
+| K1, 2,000 turn-8 positions | 49.5% ± 0.5 | 49.3% |
+| both sampling at 1, against the base's own balance there | +2.7 (52.7%) | +3.0 |
+| K6 at 1, the arm / the base | 70.8% / 74.3% | 71.2% / 76.1% |
+
+Entropy by draw steady, no alert; DEFCON 1 when sampling level with the base's.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
