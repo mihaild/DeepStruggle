@@ -671,6 +671,20 @@ US lost to two such USSR specialists in 34% of games before P49c's absorption
 ([`P49c_absorption_R193.md`](P49c_absorption_R193.md)), which brought that to 19-21% and a fresh specialist's to
 21.9%, without moving its play on people's positions.
 
+**Does the search close it? Partly** (owner's request). Each specialist, raw and greedy in its seat, against
+Ames -- R185's 19,920-20,000M SWA under its exact root -- 1,000 games each:
+
+| the specialist | against the base | against R185's network, raw | against Ames (searched) |
+|:---|---:|---:|---:|
+| as the US: Europe Control wins / its score | 25.1% / 40.1% | 24.8% / 38.2% | **14.2%** / 22.7% |
+| as the USSR: Europe Control wins / its score | 34.7% / 41.5% | 32.0% / 40.8% | **19.6%** / 23.9% |
+
+Against Ames the Controls still come early (US specialist: 19 by turn 3, 70 in turns 4 to 10, 51 at final
+scoring; USSR: 34 by turn 3, 122 after, 40 at final scoring). **The search takes about 40% off the specialists'
+Europe Control wins and beats them three games in four, and Ames still loses a sixth (as the USSR) to a fifth
+(as the US) of its games to Europe Control** against a raw network that plays for nothing else -- where it loses
+1 to 2% that way to itself and 2.5% to people on the site.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
