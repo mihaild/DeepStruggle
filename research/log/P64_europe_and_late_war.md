@@ -566,6 +566,19 @@ the games that end in its turn. Reads at 11,200M, 12,000M and 12,800M.
 
 Entropy by draw steady, no alert; DEFCON 1 when sampling level with the base's.
 
+**At equal policy data, not only equal compute** (owner's request). The arm's policy learns from 33.2% of its
+rows, so at a step it has had the policy data the base had a third of the way there from the branch; the arm
+against the base's SWA nearest that point, greedy, 2,000 deals a side:
+
+| the arm | at equal compute | at equal policy data (the base's window) |
+|:---|---:|---:|
+| R223 from 20,000M, at 20,800M | 49.0% | 49.3% (20,160-20,240M) |
+| at 21,600M | 48.9% | 49.6% (20,480-20,560M) |
+| at 22,400M | 49.9% | 49.3% (20,720-20,800M) |
+| from 10,400M, at 11,200M | 49.1% | 50.4% (10,560-10,640M) |
+
+The two footings give the same answer, level, because the base itself moves little over these spans.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
