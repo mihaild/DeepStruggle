@@ -513,6 +513,26 @@ against 17.2%).
   49.5% and 50.8%, all games sharp with no such term 47.7% and 46.5%, exploring windows with the turn cut 49.0%,
   48.9% and 49.9%.
 
+**Under search it is behind the base** (owner's request, 2026-12-10). Both 22,320-22,400M SWAs under Ames' root,
+1,000 deals a side: R223 **47.2%** (as US 47.3, as USSR 47.1; 23 drawn; standard error 1.1) -- 2.8 points under
+even, 2.5 standard errors, where the raw networks are level (49.9%). No ending stands out among its losses.
+
+Is its critic the worse leaf evaluator? Not by what it predicts on the played path (a session probe: 800 greedy
+self-play games of each network, both critics read at every decision with a choice against the game's result for
+the mover):
+
+| | the base's games: the base's critic / R223's | R223's games: the base's critic / R223's |
+|:---|---:|---:|
+| squared error, all turns (win-probability units) | 0.1568 / 0.1565 | 0.1525 / 0.1528 |
+| correlation with the result, all turns | 0.598 / 0.599 | 0.618 / 0.616 |
+| turns 1-3 / 4-7 / 8-10, R223's critic's error less the base's | -0.0005 / +0.0002 / -0.0008 | +0.0001 / +0.0005 / -0.0002 |
+
+The two critics correlate 0.996 and differ by 2.0 points of win probability on average; R223's readings are a
+little more spread (standard deviation 0.580 against 0.563). On the positions greedy play reaches they predict
+the result equally well, so the search's loss is not in the critic's accuracy there. What is left -- the critic
+off that path (after a candidate's first move), the four candidates the tighter policy offers, or chance at 2.5
+standard errors on one match -- is not separated.
+
 **(The void first launch) its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2% of the rows) per-update KL
 0.00055 / 0.00054 against the base's 0.00036 on all its rows, clip fraction 2.34% against 1.44%; value loss 0.045
 against 0.085; entropy at temperature 1 0.840 (the base 0.879), as sampled 0.437. By the draw of the turn a game
