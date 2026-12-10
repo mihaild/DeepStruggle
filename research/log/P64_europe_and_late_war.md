@@ -685,6 +685,12 @@ Europe Control wins and beats them three games in four, and Ames still loses a s
 (as the US) of its games to Europe Control** against a raw network that plays for nothing else -- where it loses
 1 to 2% that way to itself and 2.5% to people on the site.
 
+**Both seats' specialists as one run, `E9-A48-R219-S45@20000M+R225`** (owner, 2026-12-10: one network with a
+specialist on each side; R186's recipe without the seat lock, each side on its own learner rows, 800M from the
+base's 20,000M state). At +200M, about 100M a side, each seat against the base, 1,000 games: as the US 13.8%
+Europe Control wins (score 40.3%; 103 of the 138 at final scoring), as the USSR 30.1% (score 38.1%; 67 by turn
+3). The single-seat specialists at their +100M: 5.1% and 33.1%. On the same course a side.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
