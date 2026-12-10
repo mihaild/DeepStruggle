@@ -5023,6 +5023,38 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R225": {
+   "description": "Europe Control specialists of both seats in one run (owner, 2026-12-10): R186's recipe without the seat lock -- a two-sided (side-nets) network, the learner's seat drawn per game, every game the target's SWA greedy in the other seat; +1 only for a win by Europe Control, -1 any loss, 0 otherwise; each side on its own learner rows (--update-learner-rows-only --side-independent-update); lr 1e-4, no zero-avoid; --num-envs 1024 --batch-size 32768 -- P64 change 2 from the base E9-A48-R219-S45's 20,000M state, 800M.",
+   "first": "E9-A48-R219-S45@20000M+R225_20261210_194803",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "target_endings": [
+     "europe_control"
+    ],
+    "num_envs": 1024,
+    "opponent_frac": 1.0,
+    "opponent_checkpoints": [
+     "<parent snapshot at the branch point>"
+    ],
+    "adv_norm_learner_only": true,
+    "opponent_temperature": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "update_learner_rows_only": true,
+    "side_independent_update": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -5468,7 +5500,8 @@
   "E9-A48-R219-S45@10400M+R223_20261210_085423": "E9-A48-R219-S45@10400M+R223",
   "E9-A48-R219-S45@20000M+A49-R224_20261210_165418": "E9-A48-R219-S45@20000M+A49-R224",
   "E9-A48-R219-S45@20000M+A49-R225_20261210_165454": "E9-A48-R219-S45@20000M+A49-R186",
-  "E9-A48-R219-S45@20000M+A49-R186_20261210_180844": "E9-A48-R219-S45@20000M+A49-R186"
+  "E9-A48-R219-S45@20000M+A49-R186_20261210_180844": "E9-A48-R219-S45@20000M+A49-R186",
+  "E9-A48-R219-S45@20000M+R225_20261210_194803": "E9-A48-R219-S45@20000M+R225"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
