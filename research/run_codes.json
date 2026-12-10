@@ -1297,6 +1297,38 @@
      "own_known"
     ]
    }
+  },
+  "A49": {
+   "description": "A48's network of one side alone (taken out of an A48 --ladder-side-nets state by extract_side_net.py), as A41 is of A40 (P64 change 2, 2026-12-10).",
+   "first": "E9-A48-R219-S45@20000M+A49-R224_20261210_165418",
+   "flags": {
+    "arch": "ladder",
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 16,
+    "ladder_entity_proj_dim": 256,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_head_center": true,
+    "ladder_hidden_dim": 480,
+    "ladder_res_blocks": 0,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "per_entity_heads": 64,
+    "drop_static": true,
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects",
+     "own_known"
+    ]
+   }
   }
  },
  "recipes": {
@@ -4960,6 +4992,37 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R224": {
+   "description": "Europe Control exploiter, US seat: R186's recipe (one side's network alone, seat locked, every game the target's SWA greedy; +1 only for a win by Europe Control, -1 any loss; learner rows only; lr 1e-4, no zero-avoid, batch 16384) with the US seat -- P64 change 2 against the base E9-A48-R219-S45 (owner, 2026-12-10).",
+   "first": "E9-A48-R219-S45@20000M+A49-R224_20261210_165418",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "target_endings": [
+     "europe_control"
+    ],
+    "opponent_frac": 1.0,
+    "opponent_checkpoints": [
+     "<parent snapshot at the branch point>"
+    ],
+    "opponent_lock_side": "us",
+    "adv_norm_learner_only": true,
+    "opponent_temperature": 0.0,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "update_learner_rows_only": true,
+    "block_lambda": "off",
+    "lr": 0.0001,
+    "mup": true,
+    "batch_size": 16384,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -5400,7 +5463,12 @@
   "E9-A48-R219-S45@20000M+R220_20261208_092129": "E9-A48-R219-S45@20000M+R220",
   "E9-A48-R219-S45@20000M+R221_20261208_123744": "E9-A48-R219-S45@20000M+R221",
   "E9-A48-R219-S45@20000M+R222_20261208_230718": "E9-A48-R219-S45@20000M+R222",
-  "E9-A48-R219-S45@20000M+R223_20261209_122827": "E9-A48-R219-S45@20000M+R223"
+  "E9-A48-R219-S45@20000M+R223_20261209_122827": "E9-A48-R219-S45@20000M+R223",
+  "E9-A48-R219-S45@20000M+R223_20261209_161457": "E9-A48-R219-S45@20000M+R223",
+  "E9-A48-R219-S45@10400M+R223_20261210_085423": "E9-A48-R219-S45@10400M+R223",
+  "E9-A48-R219-S45@20000M+A49-R224_20261210_165418": "E9-A48-R219-S45@20000M+A49-R224",
+  "E9-A48-R219-S45@20000M+A49-R225_20261210_165454": "E9-A48-R219-S45@20000M+A49-R186",
+  "E9-A48-R219-S45@20000M+A49-R186_20261210_180844": "E9-A48-R219-S45@20000M+A49-R186"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
