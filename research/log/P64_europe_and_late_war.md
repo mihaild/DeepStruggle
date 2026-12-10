@@ -724,20 +724,21 @@ base's level; no KL stop) and the entropy went from 0.44 to 0.84 in 8M steps.
 **The reads** (SWA of the last 80M; greedy; the base is its 19,920-20,000M SWA, whose own seat balance is US
 51.6 / USSR 48.4):
 
-| | +0 (the specialist) | +100M | the base itself |
-|:---|---:|---:|---:|
-| **strength:** head to head against the base, 2,000 deals a side (as US / as USSR) | 43.5% (42.0 / 45.0) | 47.3% (47.4 / 47.2) | |
-| J1's best / B6's soup | 61.2% / 57.0% | 67.5% / 60.1% | |
-| K1, 2,000 turn-8 positions | 44.6% | 48.8% | |
-| **Europe:** its Europe Control wins against the base, as US / as USSR | 26.2% / 37.5% | 1.8% / 9.5% | 0.2% / 1.9% |
-| the US specialist (R224) winning by Europe Control against its USSR | 4.9% | 17.6% | 25.1% |
-| the USSR specialist (R186) winning by Europe Control against its US | 33.2% | 28.6% | 34.7% |
-| its own greedy self-play ending by Europe Control | 40.2% | 4.9% | about 2% |
-| **its own play:** the US's setup in West Germany, mean points | 2.05 | 1.96 | 1.33 |
-| the USSR's setup: Poland 5, East Germany 1 | 89.7% | 81.4% | 17.6% |
-| the USSR coups Italy in its first action round | 53.7% | 18.8% | about 6% |
-| West Germany at the start of turn 4, influence US / USSR | 5.20 / 6.02 | 4.41 / 1.88 | 3.63 / 1.60 |
-| France at the start of turn 4, influence US / USSR | 5.77 / 6.03 | 4.09 / 2.17 | 4.02 / 1.77 |
+| | +0 (the specialist) | +100M | +400M | the base itself |
+|:---|---:|---:|---:|---:|
+| **strength:** head to head against the base, 2,000 deals a side (as US / as USSR) | 43.5% (42.0 / 45.0) | 47.3% (47.4 / 47.2) | 50.6% (49.2 / 52.0) | |
+| J1's best / B6's soup | 61.2% / 57.0% | 67.5% / 60.1% | 68.6% / 62.3% | |
+| K1, 2,000 turn-8 positions | 44.6% | 48.8% | 50.6% | |
+| **Europe:** its Europe Control wins against the base, as US / as USSR | 26.2% / 37.5% | 1.8% / 9.5% | 0.8% / 4.1% | 0.2% / 1.9% |
+| the US specialist (R224) winning by Europe Control against its USSR | 4.9% | 17.6% | 21.9% | 25.1% |
+| the USSR specialist (R186) winning by Europe Control against its US | 33.2% | 28.6% | 33.2% | 34.7% |
+| its own greedy self-play ending by Europe Control | 40.2% | 4.9% | 2.0% | about 2% |
+| **its own play:** the US's setup in West Germany, mean points | 2.05 | 1.96 | 1.64 | 1.33 |
+| the US sets up nothing in West Germany among its ten commonest setups | 2.9% | 12.0% | 14.3% | 27.2% |
+| the USSR's setup: Poland 5, East Germany 1 / Poland 6 / Poland 3, Yugoslavia 3 | 87.9% / 0% / 0.9% | 79.8% / 4.8% / 8.8% | 41.9% / 9.3% / 37.2% | 18.1% / 56.5% / 15.9% |
+| the USSR coups Italy in its first action round | 53.7% | 18.8% | 15.0% | about 6% |
+| West Germany at the start of turn 4, influence US / USSR | 5.20 / 6.02 | 4.41 / 1.88 | 3.97 / 2.04 | 3.63 / 1.60 |
+| France at the start of turn 4, influence US / USSR | 5.77 / 6.03 | 4.09 / 2.17 | 4.15 / 2.16 | 4.02 / 1.77 |
 
 At the start it is 6.5 points under the base, its USSR already closed to the US specialist (4.9% against 25.1%;
 it takes Europe Control from that specialist in 305 games of 1,000) and its US as open to the USSR specialist
@@ -750,6 +751,13 @@ to the US specialist at the start, is half open again (4.9% to 17.6%, the base 2
 setup -- West Germany for the US, an extra point in East Germany for the USSR -- while the fight for Western
 Europe after it is gone: the turn-1 coup of Italy falls from 54% to 19% of games and the influence in West
 Germany and France by turn 4 is back near the base's.
+
+**+400M: back at the base's strength, and the Europe play gone.** Level on every strength read (50.6% head to
+head, K1 50.6%, J1's best 68.6%, B6's soup 62.3%). It wins by Europe Control as rarely as the base does (0.8% and
+4.1% against it; 2.0% of its own games), and the two specialists beat it almost as often as they beat the base
+(21.9% and 33.2% against 25.1% and 34.7%). The setups are drifting back more slowly: the USSR's extra point in
+East Germany from 88% to 42% of games (the base 18%), with Yugoslavia 3 now in 37% -- more than the base's 16%;
+the US's West Germany from 2.05 to 1.64 points (the base 1.33).
 
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
