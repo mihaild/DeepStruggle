@@ -566,6 +566,13 @@ the games that end in its turn. Reads at 11,200M, 12,000M and 12,800M.
 
 Entropy by draw steady, no alert; DEFCON 1 when sampling level with the base's.
 
+**Second read, 12,000M: a point under the base again; the stop rule not met.** SWA of 11,920-12,000M: greedy
+head to head **49.0%** (as US 47.7, as USSR 50.2; against the base's own seat balance -1.4 / -0.7); at equal
+policy data (the base's 10,880-10,960M) 50.6%; J1's best 65.4% (the base 65.6%); B6's soup 58.4% (58.3%); K1
+48.8% ± 0.5; both sampling at 1, +2.1 against the base's balance there (52.1%); K6 at 1 72.2% (the base 75.7%).
+Entropy by draw steady, no alert. The series, equal compute / equal policy data / sampled at 1: 49.1% / 50.4% /
++2.7 at 11,200M, 49.0% / 50.6% / +2.1 at 12,000M.
+
 **At equal policy data, not only equal compute** (owner's request). The arm's policy learns from 33.2% of its
 rows, so at a step it has had the policy data the base had a third of the way there from the branch; the arm
 against the base's SWA nearest that point, greedy, 2,000 deals a side:
