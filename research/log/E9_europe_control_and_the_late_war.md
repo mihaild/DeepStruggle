@@ -206,6 +206,26 @@ So Europe Control is collected late, but what separates people from the models o
 first three turns. The late-war weakness the leak census measures (the last turns' arithmetic, Africa and South
 America, the card choice) is a different thing from this one.
 
+## What the Europe Control endings themselves cost against people -- a bound (2026-12-10)
+
+Owner: the model's neglect of Europe is the largest worry; what does it cost against people? The part that can
+be bounded from the site export (1,037 games, aggregates only): a searched player's Europe Control losses,
+replaced by its score in its other games. An upper bound on that part -- the person might have won those games
+anyway -- and it leaves out what Europe costs short of Control (the scoring card, 2.1 VP a game for Ames).
+
+| searched player | games | its score | Europe Control endings (lost / won) | of its losses | bound if those went as its other games |
+|:---|---:|---:|---:|---:|---:|
+| Ames (R185, root 64) | 204 | 58.8% | 5 / 0 | 6.0% | +1.5 points (+11 Elo) |
+| -- against people rated 1800 or more | 138 | 55.4% | 3 / 0 | 4.9% | +1.2 points |
+| B6's soup, root 64 | 187 | 61.2% | 6 / 1 | 8.5% | +2.0 points |
+| B6's soup, belief root 64 | 138 | 50.4% | 12 / 1 | 17.6% | +4.8 points |
+| the E7 soup, root 32 | 295 | 46.9% | 17 / 0 | 11.1% | +2.9 points |
+| J1, root 64 | 44 | 36.4% | 4 / 0 | 14.3% | +3.6 points |
+
+For Ames the endings themselves are worth at most a point and a half; it loses fewer games this way than its
+predecessors did. The larger part of what Europe costs it is not in this table: the Europe scoring it concedes
+without ever losing Control, which the export gives in VP and not in games.
+
 ## What it does and does not show
 
 * Shown: Europe Control is a late, convertible win that people take from either seat and the models from
