@@ -201,7 +201,9 @@ wait for its reads.
    playouts are. Then the same recipe from the base's 10,400M state (every 80M resume state of the base is on
    disk), 2,400M to 12,800M, alone, read at 11,200M, 12,000M and 12,800M against the base's own continuation at
    the same steps; under 48% greedy at 12,000M stops it. The question it answers: every late branch of any kind
-   has ended level -- does a change that is level at 20,000M do more where the policy is less settled?
+   has ended level -- does a change that is level at 20,000M do more where the policy is less settled? The scale:
+   the base's own 12,720-12,800M SWA scores 51.3% against its 10,320-10,400M SWA (greedy, 2,000 deals a side),
+   so over these 2,400M the base itself gains about a point, at the edge of what a read resolves (± 0.8).
 3d. **An all-sharp check first?** (owner's question, 2026-12-08; held for his word.) Every game at (0.3, 0.3)
    from the base's 20,000M state, read at 20,800M and 21,600M -- no build, about four hours. What the
    zero-avoiding term does there is the open point, since it is what sets the spread the policy settles at:
