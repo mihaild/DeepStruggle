@@ -656,6 +656,21 @@ the game -- by turn 2: 14, 3: 54, 4: 22, 5: 22, 6: 23, 7: 43, 8: 33, 9: 44, 10: 
 Its other endings: lost by 20 VP 282, lost at final scoring 131, lost by Wargames 72, lost by its own DEFCON 1
 58. In training the Europe Control share was 14.9% in the first 50M.
 
+**The USSR specialist at +400M: 34.7%.** 1,000 games: Europe Control wins **34.7%**, score 41.5%, mean VP -1.74;
+288 during the game (turns 1 to 3: 1, 14, 53; then 26 to 37 a turn) and 59 at final scoring; lost by its own
+DEFCON 1 in 53 games. In training the share levelled near 31% from 300M.
+
+| specialist against the base, 400M each | Europe Control wins | the base's own rate in that seat | its overall score |
+|:---|---:|---:|---:|
+| as the US (R224) | 25.1% | 0.2% | 40.1% |
+| as the USSR (R186) | 34.7% | 1.9% | 41.5% |
+
+**K3's first reading: the base loses to Europe Control in a quarter to a third of its games against a seat that
+plays for nothing else and is 8 to 10 points weaker than it otherwise.** The same size as on the old line: R185's
+US lost to two such USSR specialists in 34% of games before P49c's absorption
+([`P49c_absorption_R193.md`](P49c_absorption_R193.md)), which brought that to 19-21% and a fresh specialist's to
+21.9%, without moving its play on people's positions.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
