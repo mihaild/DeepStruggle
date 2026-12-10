@@ -717,6 +717,27 @@ probe), beside the base against itself:
 Against itself the specialist fights for Western Europe from the first action round: eleven points of influence
 in West Germany and twelve in France by turn 4, against five and six in the base's games.
 
+Launched 2026-12-10 21:46 UTC to 23,200M; against the base only the start state differs. In the GPU run before
+it the critic re-calibrated within a few updates (value loss 0.049 rising to 0.116 at the fifth, then 0.089, the
+base's level; no KL stop) and the entropy went from 0.44 to 0.84 in 8M steps.
+
+**The reads** (SWA of the last 80M; greedy; the base is its 19,920-20,000M SWA, whose own seat balance is US
+51.6 / USSR 48.4):
+
+| | +0 (the specialist) |
+|:---|---:|
+| **strength:** head to head against the base, 2,000 deals a side (as US / as USSR) | 43.5% (42.0 / 45.0) |
+| J1's best / B6's soup | 61.2% / 57.0% |
+| K1, 2,000 turn-8 positions | 44.6% |
+| **Europe:** its Europe Control wins against the base, as US / as USSR | 26.2% / 37.5% |
+| the US specialist (R224) winning by Europe Control against its USSR (against the base: 25.1%) | 4.9% |
+| the USSR specialist (R186) winning by Europe Control against its US (against the base: 34.7%) | 33.2% |
+| its own greedy self-play ending by Europe Control | 40.2% |
+
+At the start it is 6.5 points under the base, its USSR already closed to the US specialist (4.9% against 25.1%;
+it takes Europe Control from that specialist in 305 games of 1,000) and its US as open to the USSR specialist
+as the base's.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
