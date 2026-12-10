@@ -541,6 +541,18 @@ nobody 0.847 / 0.246, 48.5%, 2.1 / 4.2 / 1.5%; the US explores 0.833 / 0.534, 39
 explores 0.840 / 0.533, 57.9%, 8.6 / 7.3 / 1.3%. The explorer loses the turns the game ends in by about nine
 points, and its own-decision DEFCON endings are four times a nobody turn's.
 
+## Exploring windows from the base's 10,400M state, `E9-A48-R219-S45@10400M+R223` (launched 2026-12-10)
+
+Owner's go: the same recipe from an early state, since every late branch has ended level. The base's 10,400M
+resume state, R223's command and the base's feature set, alone, to 12,800M; the learning rate at the schedule's
+floor, 1e-4, as the base's there. The control is the base's own continuation; the scale is the base's own gain
+over these steps, 51.3% for its 12,720-12,800M SWA against its 10,320-10,400M SWA (greedy, 2,000 deals a side).
+
+**Its first 45M beside the base's:** no KL stop, no alert. On the policy rows (33.2%) per-update KL 0.00052
+against the base's 0.00035, clip fraction 2.23% against 1.38%; value loss 0.045 against 0.085; entropy at
+temperature 1 0.845 (the base 0.881), as sampled 0.438. By draw as at 20,000M: the explorer wins 40% and 43% of
+the games that end in its turn. Reads at 11,200M, 12,000M and 12,800M.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
