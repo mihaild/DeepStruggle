@@ -691,6 +691,32 @@ base's 20,000M state). At +200M, about 100M a side, each seat against the base, 
 Europe Control wins (score 40.3%; 103 of the 138 at final scoring), as the USSR 30.1% (score 38.1%; 67 by turn
 3). The single-seat specialists at their +100M: 5.1% and 33.1%. On the same course a side.
 
+**R225 at its end, 20,800M:** as the US **25.4%** Europe Control wins against the base (score 37.6%; 34 by turn
+3, 139 in turns 4 to 10, 81 at final scoring), as the USSR **39.1%** (score 44.5%; 87 by turn 3). The single-seat
+specialists ended at 25.1% and 34.7%: one run for both seats does as well.
+
+## The recovery experiment, `E9-A48-R219-S45@20000M+R225@20800M+R219` (started 2026-12-10)
+
+Owner's question: take a network trained for Europe Control for a while and tune it on self-play -- does it
+recover its strength, and does it forget Europe? From R225's end, the base's own recipe (ordinary self-play and
+reward) for 2,400M, read at +0, +100M, +400M, +800M, +1,600M and +2,400M.
+
+**The starting point's own play** (R225's 20,720-20,800M SWA against itself, 1,000 greedy games, a session
+probe), beside the base against itself:
+
+| | the specialist against itself (+0) | the base against itself |
+|:---|---:|---:|
+| the US's setup: West Germany / France / Italy, mean points | 2.05 / 3.11 / 2.56 | 1.33 / 3.54 / 2.67 |
+| the USSR's setup: Poland / East Germany added | 4.85 / 0.94 (Poland 5, East Germany 1 in 89.7%) | 5.27 / 0.18 |
+| the USSR's first action round: a coup / its first target Italy | 55.6% / 53.7% | 45.6% / Iran first |
+| West Germany at the start of turn 4: influence US / USSR; controlled by | 5.20 / 6.02; 26% / 45% | 3.63 / 1.60; 56% / 16% |
+| France at the start of turn 4 | 5.77 / 6.03; 39% / 44% | 4.02 / 1.77; 72% / 13% |
+| Italy at the start of turn 4 | 3.31 / 2.85; 56% / 38% | 3.17 / 1.22; 80% / 16% |
+| East Germany at the start of turn 4 | 0.84 / 4.74; 5% / 88% | 0.03 / 4.29; 0% / 96% |
+
+Against itself the specialist fights for Western Europe from the first action round: eleven points of influence
+in West Germany and twelve in France by turn 4, against five and six in the base's games.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
