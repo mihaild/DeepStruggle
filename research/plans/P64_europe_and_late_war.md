@@ -195,6 +195,13 @@ wait for its reads.
    **Done (2026-12-10): R223 49.0%, 48.9% and 49.9% greedy against the base, K1 49.3%, 49.8% and 50.2%** --
    level, the bars to continue not met; its temperature-1 play at or above the base's. Change 3 as a whole
    (pairs, all sharp, windows) raised greedy strength in none of its forms over 2,400M from 20,000M.
+3e. **Exploring windows under search, then from an early state** (owner, 2026-12-10: "lets try search, then
+   exploring-window arm from 10400M"). First R223's 22,320-22,400M SWA under Ames' root against the base's under
+   the same root, 1,000 deals a side -- its critic is trained on sharp continuations, which is what the root's
+   playouts are. Then the same recipe from the base's 10,400M state (every 80M resume state of the base is on
+   disk), 2,400M to 12,800M, alone, read at 11,200M, 12,000M and 12,800M against the base's own continuation at
+   the same steps; under 48% greedy at 12,000M stops it. The question it answers: every late branch of any kind
+   has ended level -- does a change that is level at 20,000M do more where the policy is less settled?
 3d. **An all-sharp check first?** (owner's question, 2026-12-08; held for his word.) Every game at (0.3, 0.3)
    from the base's 20,000M state, read at 20,800M and 21,600M -- no build, about four hours. What the
    zero-avoiding term does there is the open point, since it is what sets the spread the policy settles at:
