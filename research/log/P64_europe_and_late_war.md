@@ -604,6 +604,31 @@ against the base's SWA nearest that point, greedy, 2,000 deals a side:
 
 The two footings give the same answer, level, because the base itself moves little over these spans.
 
+## The Europe Control specialists against the base (change 2; launched 2026-12-10)
+
+Owner's go ("lets try Europe specialist again"). One seat's network alone, started from the base's own 20,000M
+network for that seat, against the base's 19,920-20,000M SWA played greedy, paid only for Europe Control wins;
+400M each; the flags from the last healthy specialist (R186's), the base's feature set. The US one is
+`E9-A48-R219-S45@20000M+A49-R224`, the USSR one `...+A49-R186` (started an hour later after a failed launch).
+
+**The US specialist: a quarter of its games won by Europe Control.** 1,000 games as the US against the base:
+
+| | +100M | +400M | the base's own US in self-play |
+|:---|---:|---:|---:|
+| games won by Europe Control | 5.1% | **25.1%** | 0.2% |
+| its overall score | 45.6% | 40.1% | about 49% |
+| its mean VP | -1.66 | -2.83 | |
+
+Of the 251 Europe Control wins at +400M, 168 come during the game -- by turn: 2: 7, 3: 28, 4: 17, 5: 21, 6: 17,
+7: 21, 8: 19, 9: 17, 10: 21 -- and 83 at final scoring. Its other endings: lost by 20 VP 368, lost at final
+scoring 123, lost by Wargames 88, won at final scoring 60, won by 20 VP 28. In its training games the Europe
+Control share rose 0.4%, 1.2%, 9.3%, 13.9%, 14.9%, 15.5%, 16.5%, 20.3% by 50M steps, its overall win rate
+sliding from 33.9% to 31.8%.
+
+* **The base's USSR can be beaten by Europe Control in one game in four by a US that plays for nothing else**,
+  at a cost to that US of about 9 points of overall score; 35 of the wins come by turn 3. No fallback reward was
+  needed: the rate left zero by 100M.
+
 ## The sampled headline costs the searched player 3.4 points (2026-12-08)
 
 Owner's question: does the searched player need a random headline? `:hlsample` on the agent string: at a
