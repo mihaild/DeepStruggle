@@ -9,7 +9,13 @@ beside the base's other side for anything that plays both seats (reads, the lead
 keeps everything a branch needs: the side's weights, its pi_ref, its Adam moments mapped by parameter name, the step
 counters and every RNG stream; it records `side_only`, which makes every launch resuming it seat-locked
 (generic_trainer.check_side_only). `combine` is the inverse for plain checkpoints: the other side's keys are the
-base's, bit for bit."""
+base's, bit for bit.
+
+`combine_sides` and `combine_resume` put two such networks -- each side's specialist, trained alone from one base
+state -- back together as one A39 network with nothing of the base left (owner, 2026-12-10: "with per-seat networks,
+we can train single network with 'specialists' on both sides (and should be able to combine current ones into one)").
+The base gives only the A39 layout: its key order and its parameter order. `combine_resume` also joins the two Adam
+states by parameter name, each moment and step count the side's own, so the pair continues as one run."""
 
 from __future__ import annotations
 
@@ -34,7 +40,7 @@ _WEIGHTS = ("model_state_dict", "reference_state_dict", "optimizer_state_dict", 
             "extracted_from")
 #: Entries that describe the pair of networks and mean nothing for one alone: left out (--side-independent-update: a
 #: single network's update has no other side to keep apart).
-_DROPPED = ("side_independent_update",)
+_DROPPED = ("side_independent_update", "combined_from")
 #: Entries a single-side branch cannot carry: refused rather than dropped when present.
 _REFUSED = ("opponent_pool", "ema_state_dict", "active_search", "searched_opponent", "head_init_state")
 
@@ -173,3 +179,114 @@ def refuse_side_only(checkpoint: str, what: str) -> None:
         raise ValueError(f"{checkpoint} is the {side} network of a --ladder-side-nets run trained alone; {what} would "
                          f"play the other side with it too. Put it back beside its base's other side "
                          f"(tools/scripts/recombine_side_nets.py) and use the recombined network")
+
+
+def combine_sides(us_sd: Mapping[str, Any], ussr_sd: Mapping[str, Any], base_sd: Mapping[str, Any]) -> Dict[str, Any]:
+    """An A39 state dict whose US network is `us_sd` and USSR network `ussr_sd` (plain LadderNet states, each one side's
+    network alone), in the key order of `base_sd` (an A39 state of the same shape). Every key is one of the two sides',
+    so nothing of the base is left; the shapes and the feature bits are checked against it (`combine`)."""
+    out = combine(us_sd, combine(ussr_sd, base_sd, "ussr"), "us")
+    for k, v in out.items():
+        src = ussr_sd[k[len(USSR_PREFIX):]] if k.startswith(USSR_PREFIX) else us_sd[k]
+        if v is not src:
+            raise AssertionError(f"{k} is not taken from its side's network")
+    return out
+
+
+def _named_state(opt: Mapping[str, Any], names: List[str]) -> Dict[str, Any]:
+    """A saved optimizer's per-parameter state keyed by parameter name (a parameter no loss reached has none)."""
+    flat = [int(i) for g in opt["param_groups"] for i in g["params"]]
+    if len(flat) != len(names):
+        raise ValueError("the optimizer's parameter names do not cover its groups")
+    return {n: opt["state"][i] for i, n in zip(flat, names) if i in opt["state"]}
+
+
+def combine_optimizer_states(us: Mapping[str, Any], us_names: List[str], ussr: Mapping[str, Any],
+                             ussr_names: List[str], names: List[str]) -> Dict[str, Any]:
+    """One Adam state over the A39 parameters `names` (in that order) from the two sides' own: each parameter's moments
+    and step count are its side's, by name. One group, with the US side's hyperparameters (a launch sets its own on
+    load, generic_trainer._load_optimizer_state)."""
+    by_side = {"us": (_named_state(us, us_names), set(us_names)),
+               "ussr": (_named_state(ussr, ussr_names), set(ussr_names))}
+    seen: Dict[str, List[str]] = {"us": [], "ussr": []}
+    state: Dict[int, Any] = {}
+    for i, n in enumerate(names):
+        side = "ussr" if n.startswith(USSR_PREFIX) else "us"
+        own = n[len(USSR_PREFIX):] if side == "ussr" else n
+        moments, known = by_side[side]
+        if own not in known:
+            raise ValueError(f"{n}: the {side} network's optimizer has no parameter {own}")
+        seen[side].append(own)
+        if own in moments:
+            state[i] = moments[own]
+    for side, side_names in (("us", us_names), ("ussr", ussr_names)):
+        if sorted(seen[side]) != sorted(side_names):
+            raise ValueError(f"the {side} network's optimizer holds parameters the A39 layout does not: "
+                             f"{sorted(set(side_names) - set(seen[side]))[:6]}")
+    group = {key: v for key, v in us["param_groups"][0].items() if key not in ("params", "lr_mult")}
+    group["params"] = list(range(len(names)))
+    return {"state": state, "param_groups": [group]}
+
+
+def combine_resume(us: Mapping[str, Any], ussr: Mapping[str, Any], base: Mapping[str, Any],
+                   sources: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+    """One A39 resume state from the two sides' own (each an `extract`ed network's continuation, `side_only` its side):
+    the weights, pi_ref and Adam moments of each side its own run's; `base` (an A39 resume state, the one they were
+    taken out of) gives only the layout -- its key and parameter order.
+
+    The clocks: each side's run counted the same steps when both trained the same budget from one state; where they
+    differ the larger is taken (the learning-rate schedule and pi_ref's refresh go by it) and both are recorded in
+    `combined_from`. pi_ref's clock is the larger of the two (its older side refreshes no later). Each seat's entropy
+    coefficient is its side's; the RNG streams, seeds and every other carried entry are the US run's. No opponent pool
+    is carried: a fixed opponent is rebuilt from the launch's --opponent-checkpoints, and a self-pool from snapshots,
+    which a combined state has none of."""
+    for what, blob, side in (("US", us, "us"), ("USSR", ussr, "ussr")):
+        if blob.get("side_only") != side:
+            raise ValueError(f"the {what} resume state is not the {side} network alone (side_only "
+                             f"{blob.get('side_only')!r})")
+        unknown = sorted(set(blob) - set(_CARRIED) - set(_REFUSED) - set(_WEIGHTS) - set(_DROPPED) - {"opponent_pool"})
+        if unknown:
+            raise ValueError(f"the {what} resume state has entries combine_resume does not know how to join: {unknown}")
+        bad = [k for k in _REFUSED if k != "opponent_pool" and blob.get(k) is not None]
+        if bad:
+            raise ValueError(f"the {what} resume state carries {', '.join(bad)}, which a combined state cannot take")
+        if blob.get("optimizer_param_names") is None:
+            raise ValueError(f"the {what} resume state has no optimizer_param_names; its moments cannot be mapped")
+    if "model_state_dict" not in base or not is_side_nets(base["model_state_dict"]):
+        raise ValueError("the base must be a --ladder-side-nets resume state (it gives the layout)")
+    if base.get("optimizer_param_names") is None:
+        raise ValueError("the base resume state has no optimizer_param_names; the parameter order is not known")
+    if us.get("seeds") != ussr.get("seeds") or us.get("seed") != ussr.get("seed"):
+        raise ValueError(f"the two runs ran under different seeds ({us.get('seeds')} / {ussr.get('seeds')}); "
+                         "a combined state restores one set of streams")
+    base_sd = base["model_state_dict"]
+    out: Dict[str, Any] = {k: us[k] for k in _CARRIED if k in us}
+    out["total_env_steps"] = max(int(us["total_env_steps"]), int(ussr["total_env_steps"]))
+    for k in ("total_iterations", "iteration", "elapsed_seconds", "steps_since_ref_update"):
+        vals = [float(v) for v in (us.get(k), ussr.get(k)) if v is not None]
+        if vals:
+            out[k] = max(vals) if k == "elapsed_seconds" else int(max(vals))
+    seat = {1: (us.get("ent_coef_seat") or {}).get(1), -1: (ussr.get("ent_coef_seat") or {}).get(-1)}
+    if all(v is not None for v in seat.values()):
+        out["ent_coef_seat"] = seat
+    out.update({
+        "model_state_dict": combine_sides(us["model_state_dict"], ussr["model_state_dict"], base_sd),
+        "reference_state_dict": combine_sides(us["reference_state_dict"], ussr["reference_state_dict"],
+                                              base["reference_state_dict"]),
+        "optimizer_state_dict": combine_optimizer_states(
+            us["optimizer_state_dict"], list(us["optimizer_param_names"]), ussr["optimizer_state_dict"],
+            list(ussr["optimizer_param_names"]), list(base["optimizer_param_names"])),
+        "optimizer_param_names": list(base["optimizer_param_names"]),
+        "opponent_pool": None,
+        "ema_state_dict": None,
+        "active_search": None,
+        "searched_opponent": None,
+        "head_init_state": None,
+        "side_only": None,
+        # Two independent side networks: the update keeps them apart, as the base's did (--side-independent-update).
+        "side_independent_update": True,
+        "combined_from": {side: {"source": (sources or {}).get(side, ""), "total_env_steps": int(b["total_env_steps"]),
+                                 "iteration": int(b.get("iteration", 0))}
+                          for side, b in (("us", us), ("ussr", ussr))},
+    })
+    return out

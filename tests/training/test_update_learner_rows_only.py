@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 import torch
 
+from ai.models import ladder_net as ln
 from ai.models.ladder_net import LadderNet, create_ladder_net
 from ai.training.afterstate_critic import build_targets as build_afterstate_targets
 from ai.training.afterstate_critic import learner_seat_rows, next_decision_targets
@@ -222,3 +223,41 @@ def test_a_forced_learner_move_keeps_the_learners_seat() -> None:
     assert t.setup_random_games > 0 or bool(t._rs_game.any()), "the run must force some learner setups"
     assert t._learner_seat_rows is not None
     assert set(np.unique(t._learner_seat_rows).tolist()) == {-1}
+
+
+def _both_seats(seed: int) -> NashPGTrainer:
+    """Owner, 2026-12-10: one A39 network training both seats' specialists at once -- every env against the frozen
+    target, the learner's seat drawn per game (no lock), each side's network updated apart on its own rows."""
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    t = _trainer(side_independent_update=True)
+    t.opponent_pool = OpponentPool([_net().eval()], num_envs=8, frac=1.0, seed=3, lock_learner_side=None)
+    torch.manual_seed(seed + 1)
+    t.collect_rollouts()
+    return t
+
+
+def test_both_seats_train_each_side_on_its_own_learner_rows_only() -> None:
+    """Both seats against a fixed opponent with no seat lock: each side's network trains, on the learner's rows of its
+    own seat -- the opponent's rows (which both seats have too) changed to noise leave the update bit-identical."""
+    t, u = _both_seats(21), _both_seats(21)
+    assert torch.equal(t.buffer.obs, u.buffer.obs)
+    learner = t.buffer.learner > 0.5
+    us_seat = t.buffer.obs[..., ln.ColdWarNetV2.GLOBAL_OFFSET + ln.I_AM_US_GLOBAL] > 0.5
+    for seat in (us_seat, ~us_seat):
+        assert bool((learner & seat).any()) and bool((~learner & seat).any()), "each seat: learner and opponent rows"
+    g = torch.Generator().manual_seed(5)
+    seat_slot = ln.ColdWarNetV2.GLOBAL_OFFSET + ln.I_AM_US_GLOBAL
+    with torch.no_grad():
+        noise = torch.rand(u.buffer.obs.shape, generator=g)
+        noise[..., seat_slot] = u.buffer.obs[..., seat_slot]        # the row's seat, which the side check reads
+        u.buffer.obs.copy_(torch.where(learner.unsqueeze(-1), u.buffer.obs, noise))
+    us0, ussr0 = _us_params(t.active_net), _ussr_params(t.active_net)
+    for tr in (t, u):
+        torch.manual_seed(22)
+        tr.train_step()
+    us1, ussr1 = _us_params(t.active_net), _ussr_params(t.active_net)
+    assert any(not torch.equal(us0[k], us1[k]) for k in us0), "the US network must train"
+    assert any(not torch.equal(ussr0[k], ussr1[k]) for k in ussr0), "the USSR network must train"
+    for a, b in zip(t.active_net.parameters(), u.active_net.parameters()):
+        assert torch.equal(a, b)
