@@ -204,6 +204,15 @@ wait for its reads.
    has ended level -- does a change that is level at 20,000M do more where the policy is less settled? The scale:
    the base's own 12,720-12,800M SWA scores 51.3% against its 10,320-10,400M SWA (greedy, 2,000 deals a side),
    so over these 2,400M the base itself gains about a point, at the edge of what a read resolves (± 0.8).
+3f. **Change 2 done, and what follows it** (owner, 2026-12-10). Both single-seat specialists beat the base by
+   Europe Control (25.1% as the US, 34.7% as the USSR; 14.2% and 19.6% against Ames under search). Next, on the
+   owner's word: (i) the both-seat specialist as one run, R225 -- R186's recipe without the seat lock, each side
+   on its own learner rows -- 800M from the base's 20,000M state; (ii) **the recovery experiment**: from that
+   specialist's end, 2,400M of the base's own recipe (ordinary self-play), read at +0, +100M, +400M, +800M,
+   +1,600M and +2,400M for whether it recovers strength (greedy against the base's 20,000M SWA, J1's best, B6's
+   soup, K1) and whether it forgets Europe (its own Europe Control wins against the base in each seat, the
+   single-seat specialists' wins against it, its openings and Europe by turn). Change 4 (the specialists among
+   the base's opponents) waits on it.
 3d. **An all-sharp check first?** (owner's question, 2026-12-08; held for his word.) Every game at (0.3, 0.3)
    from the base's 20,000M state, read at 20,800M and 21,600M -- no build, about four hours. What the
    zero-avoiding term does there is the open point, since it is what sets the spread the policy settles at:
