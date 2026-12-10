@@ -650,6 +650,12 @@ starting three in 82% of games ([`E9_base_openings.md`](E9_base_openings.md)).
 it): Europe Control wins **24.8%**, score 38.2%, 145 during the game (turns 1 to 3: 2, 13, 37) and 103 at final
 scoring. The hole is not the clean base's alone. Not measured: against Ames under search.
 
+**The USSR specialist at +100M: a third of its games won by Europe Control.** 1,000 games as the USSR against
+the base: Europe Control wins **33.1%** (the base's own USSR about 1.9%), score 42.9%, mean VP -1.47; 272 during
+the game -- by turn 2: 14, 3: 54, 4: 22, 5: 22, 6: 23, 7: 43, 8: 33, 9: 44, 10: 17 -- and 59 at final scoring.
+Its other endings: lost by 20 VP 282, lost at final scoring 131, lost by Wargames 72, lost by its own DEFCON 1
+58. In training the Europe Control share was 14.9% in the first 50M.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.
