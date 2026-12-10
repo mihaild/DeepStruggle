@@ -724,19 +724,32 @@ base's level; no KL stop) and the entropy went from 0.44 to 0.84 in 8M steps.
 **The reads** (SWA of the last 80M; greedy; the base is its 19,920-20,000M SWA, whose own seat balance is US
 51.6 / USSR 48.4):
 
-| | +0 (the specialist) |
-|:---|---:|
-| **strength:** head to head against the base, 2,000 deals a side (as US / as USSR) | 43.5% (42.0 / 45.0) |
-| J1's best / B6's soup | 61.2% / 57.0% |
-| K1, 2,000 turn-8 positions | 44.6% |
-| **Europe:** its Europe Control wins against the base, as US / as USSR | 26.2% / 37.5% |
-| the US specialist (R224) winning by Europe Control against its USSR (against the base: 25.1%) | 4.9% |
-| the USSR specialist (R186) winning by Europe Control against its US (against the base: 34.7%) | 33.2% |
-| its own greedy self-play ending by Europe Control | 40.2% |
+| | +0 (the specialist) | +100M | the base itself |
+|:---|---:|---:|---:|
+| **strength:** head to head against the base, 2,000 deals a side (as US / as USSR) | 43.5% (42.0 / 45.0) | 47.3% (47.4 / 47.2) | |
+| J1's best / B6's soup | 61.2% / 57.0% | 67.5% / 60.1% | |
+| K1, 2,000 turn-8 positions | 44.6% | 48.8% | |
+| **Europe:** its Europe Control wins against the base, as US / as USSR | 26.2% / 37.5% | 1.8% / 9.5% | 0.2% / 1.9% |
+| the US specialist (R224) winning by Europe Control against its USSR | 4.9% | 17.6% | 25.1% |
+| the USSR specialist (R186) winning by Europe Control against its US | 33.2% | 28.6% | 34.7% |
+| its own greedy self-play ending by Europe Control | 40.2% | 4.9% | about 2% |
+| **its own play:** the US's setup in West Germany, mean points | 2.05 | 1.96 | 1.33 |
+| the USSR's setup: Poland 5, East Germany 1 | 89.7% | 81.4% | 17.6% |
+| the USSR coups Italy in its first action round | 53.7% | 18.8% | about 6% |
+| West Germany at the start of turn 4, influence US / USSR | 5.20 / 6.02 | 4.41 / 1.88 | 3.63 / 1.60 |
+| France at the start of turn 4, influence US / USSR | 5.77 / 6.03 | 4.09 / 2.17 | 4.02 / 1.77 |
 
 At the start it is 6.5 points under the base, its USSR already closed to the US specialist (4.9% against 25.1%;
 it takes Europe Control from that specialist in 305 games of 1,000) and its US as open to the USSR specialist
 as the base's.
+
+**+100M: most of the lost strength back, and most of the Europe habit gone.** In 100M steps of ordinary
+self-play it recovers 4 of the 6.5 points (43.5% to 47.3%; K1 44.6% to 48.8%) and stops winning by Europe
+Control (as the US 26.2% to 1.8%, as the USSR 37.5% to 9.5%; 40.2% to 4.9% of its own games). Its USSR, closed
+to the US specialist at the start, is half open again (4.9% to 17.6%, the base 25.1%). What stays so far is the
+setup -- West Germany for the US, an extra point in East Germany for the USSR -- while the fight for Western
+Europe after it is gone: the turn-1 coup of Italy falls from 54% to 19% of games and the influence in West
+Germany and France by turn 4 is back near the base's.
 
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
