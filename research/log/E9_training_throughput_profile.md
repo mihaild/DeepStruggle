@@ -62,6 +62,26 @@ Four identical launches differ in about 6 of 37,020 roll-face probabilities a ro
 place (0.18518516 against 0.18518515), at different steps each time; the difference reaches the afterstate
 averages and so the advantages. It comes from the engine or bindings side; nothing was changed for it.
 
+**Traced (the running session, 2026-12-11): uninitialised padding, not floating point.** `ts::GameState` is
+aligned to 64 bytes: 2,496 bytes, of which the members take 2,472. Assigning a state, or building an outcome
+from one, copies the member bytes only, so the last 24 are whatever was on the stack. In
+`bindings/chance_outcomes.hpp` the outcomes of a roll are merged where their states compare equal over the
+whole 2,496 bytes; with the garbage included, equal outcome states sometimes fail to merge there, are merged
+later by equal observation, and the probabilities are summed in another grouping -- one to three units in the
+last place. Evidence: 7,745 unmerged pairs over 1,500 states differed only in bytes 2,472 to 2,495; no
+denormals, no fast-math, no unordered container. One thread does not remove it (a changed command line or an
+extra import changes the stack). **The games are never affected**: over 17 launches at 1 to 8 threads the masks,
+deciders, actions, observations, turns, VP, results and the faces' own states hashed the same every time; the
+probabilities are computed on copies and only exported. In training they reach the afterstate averages and so
+the advantages, from which later rollouts drift.
+
+The smallest fix, prototyped and not applied: compare the member bytes only, in that header's two comparisons
+-- about ten lines under `bindings/`, nothing under `engine/`; 0 differences over 30,000 states in three call
+orders, the same hashes at every thread count, games and the behaviour digest unchanged. With it the merging is
+always the fullest, so a resumed run will not match its old advantages to the last bit. Two other places read a
+state's raw bytes over its full size (the anomaly fingerprint in `engine/src/invariant.cpp`, the state-to-bytes
+export in the bindings) and carry the same garbage, harmlessly for games.
+
 **What it does not show.** The estimates are single measurements on one machine, the combined ones sums of
 parts; B1's and B2's effect on what the network learns is not measured here (twice the data an update read level
 late in [`P61_batch_and_lambda.md`](P61_batch_and_lambda.md)).
