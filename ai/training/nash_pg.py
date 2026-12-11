@@ -2837,6 +2837,8 @@ class BaseNashPGTrainer:
         """The fast path's pinned buffers, made once."""
         if self._pins is None:
             self._pins = PinnedHostArrays()
+            # The env releases the registration before its runner's buffers can be freed or moved (TsVectorizedEnv).
+            self.env.host_pins = self._pins
             self._staged = StagedCopy(self.device)
             self._readback = ReadBack()
             self._pd_gather = PinnedGather(self.device)

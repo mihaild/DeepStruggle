@@ -66,6 +66,12 @@ are cited from elsewhere; keep them.
     at a card choice, by the decision-type check elsewhere): the observation, RNG and mask are unchanged and only
     the display-only last-roll record is cleared, as every step clears it. A held env the engine accepts raises;
     its reward is 0, it is never done, and the step is not counted in its episode length. Python only.
+  - **Page-locked runner buffers** (`TsVectorizedEnv.host_pins`, 2026-12-11): the trainer page-locks the runner's
+    observation and mask buffers in place (`cudaHostRegister`, ai/training/host_copies.PinnedHostArrays) so its
+    copies of them are asynchronous. The views `get_observations()` / `get_action_masks()` hand out do not keep the
+    runner alive and its buffers move when the feature set changes, so the env releases the registration
+    (`release_host_pins()`) before `set_obs_features`, before `reset_all(base_seed)` replaces the runner, and in
+    `__del__`; the trainer registers the buffers again where they then are. Python only.
   - **Observation feature blocks** ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a):
     `extract_observation_features(state, perspective, features)` — the base plus the requested
     `OBS_FEATURE_*` blocks; `features` has no default and unknown bits raise. `obs_size_for(features)`

@@ -50,8 +50,11 @@ class PinnedHostArrays:
     has: the host memory must not change until the copy has run (the rollout's next write to the runner's buffers is
     the next `env.step`, after the step's read back, which follows every copy on the stream).
 
-    A buffer that moves (the runner reallocates it when its observation width changes) is registered again at its new
-    address and the old registration dropped; registrations are released by `release()`.
+    Registered memory must stay allocated until it is unregistered, and the runner's buffers are freed or moved with
+    no notice to their numpy views (a new feature set reallocates them; a dropped runner frees them). So the owner of
+    the runner releases the registration first: `TsVectorizedEnv.host_pins` is this object, and the env calls
+    `release()` before set_obs_features, before replacing its runner, and at its end. The next `tensor()` registers
+    the buffer where it then is.
     """
 
     def __init__(self) -> None:
@@ -77,6 +80,10 @@ class PinnedHostArrays:
 
     def __len__(self) -> int:
         return len(self._reg)
+
+    def __del__(self) -> None:
+        if self._reg and torch.cuda.is_available():
+            self.release()
 
 
 class _Slots:

@@ -319,6 +319,10 @@ class TsVectorizedEnv:
         self._auto_advance = settle is SettleMode.FORCED
         self.reward_calc: RewardCalculator = reward_calculator or ZeroSumTerminalReward()
         self.runner = ts.VectorizedBatchRunner(num_envs, base_seed)
+        #: A trainer's page-locked registration of this runner's observation / mask buffers
+        #: (ai/training/host_copies.PinnedHostArrays), released here before anything can free or move them: a new
+        #: feature set (the buffers are reallocated), a new runner, and this env's end.
+        self.host_pins: Any = None
         self.ep_lengths = np.zeros(num_envs, dtype=np.int32)
         self.ep_rewards = np.zeros(num_envs, dtype=np.float32)
         # P23 / E4.1: per env and side, whether that side decides in the merged-influence view.
@@ -357,11 +361,21 @@ class TsVectorizedEnv:
         """Whether some env's seat plays CANONICAL_LEARNED (P43 V3)."""
         return bool(((np.asarray(self.obs_features_us) | np.asarray(self.obs_features_ussr)) & CANONICAL_LEARNED).any())
 
+    def release_host_pins(self) -> None:
+        """Drop the page-locked registration of the runner's buffers (`host_pins`), if any, while they are alive."""
+        pins = getattr(self, "host_pins", None)
+        if pins is not None:
+            pins.release()
+
+    def __del__(self) -> None:
+        self.release_host_pins()
+
     def set_obs_features(self, us: np.ndarray | int, ussr: np.ndarray | int) -> None:
         """Every env's per-side observation feature set (an int applies to all envs). Each row of
         the observation is built in its decider's set and zero-padded to the widest set in use,
         so `observation_size` becomes that width; a model reads the first
         `ts.obs_size_for(its set)` floats of the rows where it decides."""
+        self.release_host_pins()
         self.obs_features_us[:] = us
         self.obs_features_ussr[:] = ussr
         self.runner.set_obs_features([int(x) for x in self.obs_features_us],
@@ -400,6 +414,7 @@ class TsVectorizedEnv:
             self.reward_calc.reset()
         if base_seed is not None:
             self.base_seed = base_seed
+            self.release_host_pins()
             self.runner = ts.VectorizedBatchRunner(self.num_envs, self.base_seed)
             if self.view_us.any() or self.view_ussr.any():
                 self.runner.set_action_views([int(x) for x in self.view_us], [int(x) for x in self.view_ussr])
