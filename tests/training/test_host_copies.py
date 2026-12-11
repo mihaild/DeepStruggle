@@ -1,5 +1,13 @@
 """The rollout's host traffic without host syncs (ai/training/host_copies.py): the bytes that arrive are the plain
-path's, and a rollout on the fast path stores every row the plain path stores, bit for bit."""
+path's, and a rollout on the fast path stores every row the plain path stores, bit for bit.
+
+**These tests are part of the acceptance of ANY change to the rollout (NashPGTrainer.collect_rollouts and what it
+calls) or to the runner (bindings/ts_env.py, the batch runner).** Most of them need a GPU, so the routine suite --
+run with CUDA hidden (CUDA_VISIBLE_DEVICES="") -- skips them, and a green routine run says nothing about the fast path.
+Run them on the GPU, one pytest at a time:
+
+    PYTHONPATH=. .venv/bin/python -m pytest -q tests/training/test_host_copies.py
+"""
 
 from __future__ import annotations
 
@@ -10,6 +18,7 @@ import pytest
 import torch
 
 from ai.models.ladder_net import create_ladder_net
+from ai.training import fast_host_allowlist
 from ai.training.host_copies import PinnedGather, PinnedHostArrays, ReadBack, StagedCopy
 from ai.training.nash_pg import NashPGTrainer
 from bindings.ts_env import TsVectorizedEnv
@@ -56,11 +65,43 @@ def _rows(t: NashPGTrainer) -> Dict[str, np.ndarray]:
     return out
 
 
+def _cpu_trainer(**kw: Any) -> NashPGTrainer:
+    args: Dict[str, Any] = dict(active_net=create_ladder_net(torch.device("cpu"), **CFG),
+                                env=TsVectorizedEnv(num_envs=4), num_envs=4, buffer_size=8, lr=3e-4, eta=0.1,
+                                ref_update_freq=500, cuda_graphs=False, device=torch.device("cpu"),
+                                afterstate_value_coef=1.0, afterstate_frac=1.0, afterstate_advantage=True,
+                                per_player_gae=True, predeal_value_coef=1.0, gae_lambda=0.96)
+    args.update(kw)
+    return NashPGTrainer(**args)
+
+
 def test_the_fast_path_is_off_on_the_cpu() -> None:
-    t = NashPGTrainer(active_net=create_ladder_net(torch.device("cpu"), **CFG), env=TsVectorizedEnv(num_envs=4),
-                      num_envs=4, buffer_size=8, lr=3e-4, eta=0.1, ref_update_freq=500, cuda_graphs=False,
-                      device=torch.device("cpu"))
-    assert not t._fast_host_path()
+    assert not _cpu_trainer()._fast_host_path()
+
+
+def test_the_base_recipes_features_are_on_the_allow_list() -> None:
+    """A trainer with the base recipe's rollout features has nothing blocking the fast path (on CUDA it takes it)."""
+    assert fast_host_allowlist.blockers(_cpu_trainer()) == []
+
+
+def test_a_feature_off_its_checked_value_takes_the_plain_path() -> None:
+    t = _cpu_trainer()
+    t.setup_explore_frac = 0.1
+    assert fast_host_allowlist.blockers(t) == ["setup_explore_frac=0.1"]
+    t = _cpu_trainer()
+    t.restart_pool = object()
+    assert [b.split("=")[0] for b in fast_host_allowlist.blockers(t)] == ["restart_pool"]
+
+
+def test_an_attribute_nobody_reviewed_takes_the_plain_path() -> None:
+    """A feature added to the trainer later is not on the allow-list until someone checks it: the plain path."""
+    t = _cpu_trainer()
+    setattr(t, "some_new_feature", 0)           # what a new __init__ line would add
+    assert fast_host_allowlist.blockers(t) == ["unreviewed attributes: some_new_feature"]
+
+
+def test_every_checked_feature_is_a_reviewed_attribute() -> None:
+    assert not set(fast_host_allowlist.SAFE) - fast_host_allowlist.REVIEWED
 
 
 @needs_gpu
@@ -130,13 +171,7 @@ def test_a_fast_rollout_stores_the_plain_rollouts_rows_bit_for_bit() -> None:
             t._pins.release()
     assert got[False].keys() == got[True].keys()
     assert any(k.startswith("pd") for k in got[False]) and any(k.startswith("as") for k in got[False])
+    # Every stored tensor exactly -- roll faces, die averages, advantages and returns included (the roll faces are
+    # reproducible since the chance-outcome dedup compares member bytes only, eb5107c). NaN where both have NaN.
     differ = [k for k in got[False] if not np.array_equal(got[False][k], got[True][k], equal_nan=True)]
-    # The engine's roll-face probabilities are not reproducible run to run by 1 ulp (an uninitialised GameState tail
-    # in the chance-outcome dedup; a separate fix), which moves the die averages and so the advantages and returns.
-    # Those are compared to float tolerance; everything else -- observations, masks, actions, log-probs, values,
-    # rewards, every afterstate and pre-deal row -- bit for bit.
-    face = [k for k in differ if k.endswith((".face_prob", ".avg"))
-            or k in ("buffer.advantages", "buffer.returns_win", "buffer.returns_vp")]
-    assert sorted(face) == sorted(differ), sorted(set(differ) - set(face))[:10]
-    for k in face:
-        assert np.allclose(got[False][k], got[True][k], rtol=1e-5, atol=1e-6, equal_nan=True), k
+    assert not differ, differ[:10]

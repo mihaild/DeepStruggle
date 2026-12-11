@@ -221,3 +221,10 @@ update forward+loss 23.0%, backward 15.9%, optimizer and clip 5.2%; rollout C++ 
 
 So two arms in parallel split the throughput rather than add to it: one arm alone reaches each read in about half
 the wall-clock.
+
+## Addendum, 2026-12-11: the trainer profile on A48 (E9-A48-R219-S45)
+
+Rollout CPU- and sync-bound, update GPU-bound, as here. The row-identical host-copy fixes A1 / A3 / A4 / A5 took it from
+106.3k to 117.1k steps/s alone (+10%; the fast path and its allow-list: root `AGENTS.md` §3.2); the one-byte observation
+codes (A2) were measured and dropped (same place).
+

@@ -70,6 +70,7 @@ from .head_l2 import head_init_params, head_l2_to_init, head_pairs  # noqa: E402
 from .critic_tracker import CriticTracker
 from .graphed_forward import GraphCache
 from .host_copies import PinnedGather, PinnedHostArrays, ReadBack, StagedCopy
+from .fast_host_allowlist import blockers as fast_host_blockers
 from .side_split import SplitForward
 
 # Fixed-probe entropy: number of (observation, mask) pairs frozen at the start of
@@ -1565,6 +1566,7 @@ class BaseNashPGTrainer:
         #: The rollout's per-step host traffic without host syncs (`_fast_host_path`; --no-fast-host-copies: off), and
         #: its pinned buffers, made at the first fast rollout.
         self.fast_host_copies = True
+        self._fast_host_noted = False      # the allow-list's refusal said once (`_fast_host_path`)
         self._pins: Optional[PinnedHostArrays] = None
         self._staged: Optional[StagedCopy] = None
         self._readback: Optional[ReadBack] = None
@@ -2814,24 +2816,20 @@ class BaseNashPGTrainer:
 
     def _fast_host_path(self) -> bool:
         """Whether this rollout moves its per-step host data without host syncs (host_copies.py; the trainer profile's
-        A1 / A3 / A4, 2026-12-11). Only on CUDA, and only where nothing between one step's env.step and the next
-        step's read back rewrites the runner's observation or mask buffers, or reads a value on the host in between:
-        every feature that steps, re-seats, restricts or re-views the runner (or reads the critic's values itself)
-        keeps the plain path, which is today's code. `--no-fast-host-copies` (`fast_host_copies = False`) forces the
-        plain path. The rows stored are the same either way, bit for bit."""
+        A1 / A3 / A4, 2026-12-11). Only on CUDA, and only for a configuration on the allow-list
+        (ai/training/fast_host_allowlist.py): every rollout feature at the value the fast path was checked at, and no
+        trainer attribute that list has not reviewed -- so a feature added later takes the plain path, which is the old
+        code, until someone checks it and adds it there deliberately. `--no-fast-host-copies` (`fast_host_copies =
+        False`) forces the plain path. The rows stored are the same either way, bit for bit."""
         if self.device.type != "cuda" or not self.fast_host_copies:
             return False
-        off = (self.opponent_pool, self.searched_opp, self.restart_pool, self.learner_rule, self.active_search,
-               self.seeder, self.opening_seeder, self.event_forcer, self.mode_cf, self.turn_credit, self.temp_pairs,
-               self._search_pool, self._searcher)
-        if any(x is not None for x in off):
-            return False
-        if (self.setup_explore_frac > 0.0 or self.setup_random_frac > 0.0 or self.setup_script_frac > 0.0
-                or self.same_perspective_bootstrap or self.setup_mc_credit or self.critic_prior
-                or self.value_selfplay_only or self.value_learner_only or self._current_floor_eps() > 0.0
-                or self.opponent_temperature is not None):
-            return False
-        return True
+        why = fast_host_blockers(self)
+        if why and not self._fast_host_noted:
+            if any(w.startswith("unreviewed") for w in why):
+                # Said once: an attribute the allow-list has not reviewed is a feature nobody has checked yet.
+                print("[fast host copies] off: " + "; ".join(why), flush=True)
+            self._fast_host_noted = True
+        return not why
 
     def _host_io_init(self) -> None:
         """The fast path's pinned buffers, made once."""
@@ -2935,6 +2933,12 @@ class BaseNashPGTrainer:
         # steps rewrites the runner's buffers (`_fast_host_path`); the stored rows are the plain path's bit for bit.
         _fast = self._fast_host_path()
         _prefetch: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
+        # The fast path's copies out of the runner's own (page-locked) buffers are asynchronous DMAs: `_copied` is an
+        # event recorded right after each, waited on immediately before the next env.step, which is what rewrites those
+        # buffers. Today the step's read back already orders it (it follows the copies on the stream), so the wait
+        # finds the event done and costs nothing; the event makes it a guarantee rather than a consequence of where the
+        # read back happens to sit, so no later reordering of the loop can let a step rewrite a buffer mid-copy.
+        _copied: Optional[torch.cuda.Event] = None
         if _fast:
             self._host_io_init()
         _v_win_np: Optional[np.ndarray] = None
@@ -2977,6 +2981,9 @@ class BaseNashPGTrainer:
                 else:
                     obs_t = self._pins.tensor(self._obs_np).to(self.device, torch.float32, non_blocking=True)
                     masks_t = self._pins.tensor(self._masks_np).to(self.device, non_blocking=True)
+                    # Waited on before the next env.step (see `_copied` above).
+                    _copied = torch.cuda.Event()
+                    _copied.record()
                 learner_t, _dp_dev = self._staged.copy([np.asarray(learner_np), _dp])
             else:
                 obs_t = torch.from_numpy(self._obs_np).to(self.device, torch.float32, copy=True)
@@ -3268,6 +3275,10 @@ class BaseNashPGTrainer:
             if self.restart_pool is not None:
                 self.restart_pool.steps = int(self.total_env_steps + self.buffer.step * self.num_envs)
                 self.restart_pool.before_step(self.env.runner, _whole)
+            if _copied is not None:
+                # The runner's buffers are about to be rewritten: every copy out of them must have finished (`_copied`).
+                _copied.synchronize()
+                _copied = None
             if _hold is not None:
                 next_obs_np, next_masks_np, rewards_np, self._dones_np, self._info = self.env.step(
                     actions_np, hold=_hold)
@@ -3279,6 +3290,9 @@ class BaseNashPGTrainer:
                 assert self._pins is not None
                 _prefetch = (self._pins.tensor(next_obs_np).to(self.device, torch.float32, non_blocking=True),
                              self._pins.tensor(next_masks_np).to(self.device, non_blocking=True))
+                # Recorded right after the prefetch, waited on immediately before the next env.step (see `_copied`).
+                _copied = torch.cuda.Event()
+                _copied.record()
             if self.restart_pool is not None:
                 if self._restart_judge is None:
                     self._restart_judge = critic_judge(self.active_net, self.obs_features, self.device)
@@ -3539,6 +3553,11 @@ class BaseNashPGTrainer:
             self._obs_np = next_obs_np
             self._masks_np = next_masks_np
 
+        if _copied is not None:
+            # The last prefetch, before anything after the rollout (the next rollout's first step, a snapshot's
+            # evaluation, a reset) can touch the runner's buffers.
+            _copied.synchronize()
+            _copied = None
         self._flush_search_targets()
         if self.explore_cut:
             self._cut_win, self._cut_vp = self._read_cut_values(self._cut_rows, self._cut_keep)
