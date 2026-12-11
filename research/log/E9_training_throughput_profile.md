@@ -74,8 +74,14 @@ GPU.) Timed alone on the idle GPU with the base's flags, the items switched on i
 
 **About +10% end to end**, under the +18% estimated. Syncs a rollout step 15.7 to 1.7; pageable copies a rollout
 1,685 to 148; syncs an update 3,209 to 137; kernels unchanged. The optimizer's waiting moved into the compiled
-forward's sync, so the update's GPU time is as it was. A2 (one-byte observations) follows separately on the
-owner's go, under a stricter proof.
+forward's sync, so the update's GPU time is as it was.
+
+**A2, one-byte observations: measured before it was built out, and not worth it.** With A1 to A5 in, the
+observation's copy is already off the critical path: taking the step observations' transfer away entirely saves
+2 to 4% of the rollout (1 to 2% of an iteration), and the C++ encoding costs 0.31 ms a step on the pool, about
+0.04 s an iteration on the critical path -- more than it saves. The three getters and their bit-for-bit test are
+parked on a branch, unmerged, with no trainer integration; what is left of the case is GPU memory (the rollout
+buffer's observations 2.0 GB to 0.5 GB).
 
 ## Found on the way: training is not bit for bit reproducible
 
