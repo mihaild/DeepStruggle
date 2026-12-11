@@ -1,0 +1,67 @@
+# Where the base recipe's time goes, and what could be had (2026-12-11)
+
+**Conclusion.** Alone on the machine the base recipe runs 103-104k steps a second: 0.67 s of rollout and 0.58 s
+of update for each 131,072 steps. As in the E7 profile the update is GPU-bound (its kernels busy 89-92% of it)
+and the rollout is CPU- and sync-bound (the GPU busy 300 of 763 ms, 189 of them copies; about 17 host syncs a
+step). Changes that leave every stored row identical are worth up to about 18% together, 20 to 25% with one-byte
+observations; playing the next rollout while the update runs, a recipe change never tried, about 55 to 60%. The
+engine's pool is best left at its 16 threads. Found on the way: training is not bit for bit reproducible.
+
+Owner's request (2026-12-11: "ok to do more"; "for clean profile we need to stop training temporarily"). The
+base was paused at 23,060M for 24 minutes (10:11-10:35 UTC) and resumed in place; the profile is a throwaway
+side run of its recipe from its 22,400M state, alone on the GPU -- CUDA-synchronised timers, py-spy, the torch
+profiler and a thread sweep, by the running session. Earlier work: [`P26_quick_screen.md`](P26_quick_screen.md),
+[`E7_training_throughput_profile.md`](E7_training_throughput_profile.md),
+[`P51_P52_rollout_halves_and_bf16.md`](P51_P52_rollout_halves_and_bf16.md), [`P54_compile_alone.md`](P54_compile_alone.md).
+
+## Share of wall (1,024 envs x 128 steps; iteration 1.372 s under the timers, 1.26 s without)
+
+| the update, 601 ms | share |
+|:---|---:|
+| backward | 20.5% |
+| forward + loss (compiled, split by side, 16 minibatches of 32,768) | 15.6% |
+| optimizer, clip, zero_grad | 2.4% (19.8% of the host's time: waits on syncs) |
+| the reference's log-probabilities | 2.3% |
+| pre-deal and afterstate critic rows (eager) and their targets | 3.1% |
+
+| the rollout, 763 ms | share |
+|:---|---:|
+| other Python: sampling, per-seat statistics, pre-deal rows, buffer, GAE | 16.8% |
+| the C++ step and observation | 13.0% (1.39 ms a step) |
+| afterstate capture | 9.0% |
+| network forwards (CUDA graph) | 7.1% (0.66 ms a step) |
+| the observation's copy to the GPU (15.7 MB a step, pageable) | 7.0% (0.75 ms a step) |
+| the rest of `env.step` in Python | 3.3% |
+
+About 248 kernels a rollout step (178 in the forward's graph) and 16.7 host syncs -- 13 small pageable copies
+to the GPU, each waiting for the stream to drain, and 2 reads back. An update launches 20,050 kernels and makes
+3,209 syncs, 3,072 of them AdamW's `step.item()` (its step tensors sit on the GPU after a resume). An
+observation holds 131 distinct values a step, so one byte a float would do.
+
+**Threads.** The engine uses torch's pool, 16 threads by default of 24: 104.2k steps a second; at 24, 101.3k; at
+8, 99.6k. The C++ step alone is 17% faster at 20 to 24 and the whole loses.
+
+## What could be had
+
+| | change | estimate | stored rows |
+|:---|:---|---:|:---|
+| A1 | the runner's observation and mask buffers pinned, the next step's copy issued without waiting | +8 to 11% | identical (prototyped: sha256 over 1,500 stored tensors of a fixed rollout) |
+| A3 | pre-deal rows through a pinned buffer, copied without waiting | +4 to 5% | identical |
+| A4 | the per-step small copies in one pinned staging copy; one read back a step | syncs 16 to about 1 | identical |
+| | A1 + A3 + A4 together (the floor is the CPU's share of the rollout, 0.45 to 0.5 s) | up to +18% | |
+| A2 | one-byte observation codes from C++ (the search's codebook), for step, afterstate and pre-deal rows | +3 to 5% more; the buffer 2 GB to 0.5 GB | identical; a bindings change |
+| A5 | AdamW's step tensors on the CPU after a resume | +1 to 2% | identical on the real resume state |
+| B1 | the next rollout played while the update runs (data one update stale) | **+55 to 60%** | a recipe change; an old branch had an intermittent CUDA race |
+| B2 | 2,048 envs | +10 to 18% | a recipe change (twice the data an update) |
+| B3 | the update in bf16 | +16% | postponed (P52-P54: it moves the gradient) |
+| | per-side rollout graphs at exact sizes, compiled critic rows, fused AdamW | about +1 to 1.5% each | not identical (logits move up to 2.5e-3) |
+
+## Found on the way: training is not bit for bit reproducible
+
+Four identical launches differ in about 6 of 37,020 roll-face probabilities a rollout by one unit in the last
+place (0.18518516 against 0.18518515), at different steps each time; the difference reaches the afterstate
+averages and so the advantages. It comes from the engine or bindings side; nothing was changed for it.
+
+**What it does not show.** The estimates are single measurements on one machine, the combined ones sums of
+parts; B1's and B2's effect on what the network learns is not measured here (twice the data an update read level
+late in [`P61_batch_and_lambda.md`](P61_batch_and_lambda.md)).
