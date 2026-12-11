@@ -1786,6 +1786,30 @@ def _load_allowing_added_heads(module: nn.Module, state: Dict[str, Any],
     return list(missing)
 
 
+def steps_to_host(optimizer: torch.optim.Optimizer) -> int:
+    """Put each parameter's Adam `step` back on the host, where a fresh optimizer keeps it, unless its group is fused or
+    capturable (which keep it on the device); returns how many moved.
+
+    A resume state is loaded with map_location set to the training device, and torch's load_state_dict keeps `step`
+    wherever it arrived. On the device, the default (foreach) Adam reads each step with `.item()` -- two host syncs
+    per parameter per optimiser step: 192 a step and 3,072 an update on A48, every resumed run since resumes began
+    (the trainer profile, 2026-12-11). The step's value is the same float either way, so the update is unchanged bit
+    for bit (tests/training/test_optimizer_steps_host.py)."""
+    moved = 0
+    for group in optimizer.param_groups:
+        if group.get("fused") or group.get("capturable"):
+            continue
+        for p in group["params"]:
+            st = optimizer.state.get(p)
+            if st is None:
+                continue
+            step = st.get("step")
+            if isinstance(step, torch.Tensor) and step.device.type != "cpu":
+                st["step"] = step.to("cpu")
+                moved += 1
+    return moved
+
+
 def _load_optimizer_state(optimizer: torch.optim.Optimizer, saved: Dict[str, Any]) -> None:
     """Load a saved optimizer state, mapping its groups onto this optimizer's when the layouts differ (a run branched
     with per-group rates, P39 arms 4/5, from a single-group state or back): the per-parameter moments carry over."""
@@ -1793,6 +1817,7 @@ def _load_optimizer_state(optimizer: torch.optim.Optimizer, saved: Dict[str, Any
     same = len(now) == len(saved["param_groups"]) and all(
         len(a["params"]) == len(b["params"]) for a, b in zip(now, saved["param_groups"]))
     optimizer.load_state_dict(saved if same else regroup_optimizer_state(saved, optimizer))
+    steps_to_host(optimizer)
     # The moments come from the state, the hyperparameters from this launch. torch's load_state_dict restores each
     # group's saved lr, weight decay, betas and eps, and with a constant schedule nothing set them again, so a branch
     # resumed with a new --lr (or --weight-decay, --adam-beta2, --adam-eps) silently trained at the parent's values.
@@ -2519,6 +2544,7 @@ def train_pipeline(
     token_compile: bool = False,
     inject_setup_only: bool = False,
     cuda_graphs: bool = True,
+    fast_host_copies: bool = True,
     start_pool_frac: float = 0.0,
     start_pool_capacity: int = 512,
     start_pool_episodes: int = 600,
@@ -3124,6 +3150,7 @@ def train_pipeline(
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
         "cuda_graphs": bool(cuda_graphs),
+        "fast_host_copies": bool(fast_host_copies),
         # P28 step 2. lr_schedule_start None means "where this run starts", i.e. the resume point.
         "lr_schedule": str(lr_schedule),
         "lr_schedule_start": None if lr_schedule_start is None else int(lr_schedule_start),
@@ -3613,6 +3640,7 @@ def train_pipeline(
         cuda_graphs=cuda_graphs,
         device=dev,
     )
+    trainer.fast_host_copies = bool(fast_host_copies)
     trainer.restart_pool = restart_pool
     if learner_rule:
         # P58 (owner, 2026-11-29): a rule imposed on the learner as a restriction of its mask (tools/lib/learner_rules.py).

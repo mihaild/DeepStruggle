@@ -1398,6 +1398,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "its CUDA graphs of the eager network. Reorders arithmetic, so off "
                              "until an A/B passes. max-autotune is inductor's "
                              "max-autotune-no-cudagraphs: longer first compile, faster kernels.")
+    parser.add_argument("--no-fast-host-copies", action="store_true", default=False,
+                        help="Move the rollout's per-step host data the plain way: pageable copies and two reads back a "
+                             "step. By default (on CUDA, where no feature rewrites the runner between steps) the "
+                             "observations and masks come from the runner's page-locked buffers, the small per-step "
+                             "arrays in one staged copy and the actions and values in one read back "
+                             "(ai/training/host_copies.py). The stored rows are the same bit for bit; this is a "
+                             "fallback for debugging.")
     parser.add_argument("--no-cuda-graphs", action="store_true", default=False,
                         help="Run the rollout forwards eagerly instead of as CUDA-graph replays. The "
                              "replays execute the same kernels (bitwise-identical outputs per network); "
@@ -2111,6 +2118,7 @@ def main():
             token_chunk=args.ladder_token_chunk,
             token_compile=args.ladder_token_compile,
             cuda_graphs=not args.no_cuda_graphs,
+            fast_host_copies=not args.no_fast_host_copies,
             gamma=args.gamma,
             priority_alpha=args.priority_alpha,
             tensorboard=args.tensorboard,

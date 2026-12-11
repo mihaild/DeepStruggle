@@ -66,6 +66,12 @@ are cited from elsewhere; keep them.
     at a card choice, by the decision-type check elsewhere): the observation, RNG and mask are unchanged and only
     the display-only last-roll record is cleared, as every step clears it. A held env the engine accepts raises;
     its reward is 0, it is never done, and the step is not counted in its episode length. Python only.
+  - **Page-locked runner buffers** (`TsVectorizedEnv.host_pins`, 2026-12-11): the trainer page-locks the runner's
+    observation and mask buffers in place (`cudaHostRegister`, ai/training/host_copies.PinnedHostArrays) so its
+    copies of them are asynchronous. The views `get_observations()` / `get_action_masks()` hand out do not keep the
+    runner alive and its buffers move when the feature set changes, so the env releases the registration
+    (`release_host_pins()`) before `set_obs_features`, before `reset_all(base_seed)` replaces the runner, and in
+    `__del__`; the trainer registers the buffers again where they then are. Python only.
   - **Observation feature blocks** ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a):
     `extract_observation_features(state, perspective, features)` — the base plus the requested
     `OBS_FEATURE_*` blocks; `features` has no default and unknown bits raise. `obs_size_for(features)`
@@ -276,6 +282,12 @@ are cited from elsewhere; keep them.
   with no outcome, makes `step_flat_all` raise after its parallel loop (never truncated). Compounds are ~0.6-0.9% of
   rolls (at most 41 outcome states measured); the exact walk costs ~0.3 us an env step more than the first walk with
   faces on the CPU (2.0 against 1.7 us of capture+faces, 2026-11-22). Without roll faces the first walk is unchanged.
+  **Outcome states are compared by their member bytes** (`kStateBytes`, up to the end of `rng_state`; 2026-12-11): the
+  dedup used to memcmp `sizeof(GameState)`, whose 24-byte tail padding assignment leaves as stack garbage, so equal
+  states merged or not by what ran before and the probabilities' float sums regrouped -- a 1-ulp difference between
+  identical training launches. A static_assert (a class derived from GameState placing its first member at the end of
+  rng_state) fails the build if a member is ever added after rng_state; `tests/bindings/test_chance_outcomes_padding.py`
+  pins call-order independence.
   `get_afterstates_with_faces_into(out)` gathers the rows and the outcomes in one parallel
   call into one (pinned) buffer. `ts.gae_per_player(...)` is the per-player GAE pass (plain and P56 node chains), each
   env's backward scan in parallel; `ts.vp_returns_per_player(...)` the auxiliary VP head's return along each side's own
