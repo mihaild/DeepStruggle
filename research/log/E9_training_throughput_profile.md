@@ -81,7 +81,15 @@ observation's copy is already off the critical path: taking the step observation
 2 to 4% of the rollout (1 to 2% of an iteration), and the C++ encoding costs 0.31 ms a step on the pool, about
 0.04 s an iteration on the critical path -- more than it saves. The three getters and their bit-for-bit test are
 parked on a branch, unmerged, with no trainer integration; what is left of the case is GPU memory (the rollout
-buffer's observations 2.0 GB to 0.5 GB).
+buffer's observations 2.0 GB to 0.5 GB). **Dropped (owner, 2026-12-11).**
+
+**What holds the fast copies safe, and its hardening.** The copy is issued without waiting and the engine's next
+step is the only writer of the buffer it reads; a read back later in the same step, waited for, comes between
+them. That rests on stream ordering and on a list of features for which the fast path is off -- stated in
+comments, asserted nowhere -- and the on/off identity test needs the GPU, so the routine suite, run without one,
+skips it. Asked for, none changing a result: a wait on the copy itself immediately before the engine's step;
+the list turned into an allow-list; the test's roll-face comparison made exact; the GPU-gated tests made part of
+the acceptance for any change to the rollout.
 
 ## Found on the way: training is not bit for bit reproducible
 
