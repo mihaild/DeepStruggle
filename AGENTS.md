@@ -292,6 +292,22 @@ gradient). Everything counted in iterations then counts updates (metrics rows, t
 reference-refresh check); everything counted in env steps (`--ref-update-freq`, snapshots, SWA windows, the resume
 grid, the pool cadence, the lr schedule) is unchanged, so a run scales `--ref-update-freq` by K itself to keep the
 reference at the same number of optimiser steps.
+**The rollout's fast host copies** (2026-12-11, the trainer profile's A1 / A3 / A4; `ai/training/host_copies.py`):
+on CUDA the rollout copies the runner's page-locked observation / mask buffers asynchronously (the next step's copy
+issued right after `env.step`, guarded by a CUDA event waited on before the next `env.step`), stages the small per-step
+arrays in one copy and reads back once a step; a resumed run's Adam steps go back on the host (`steps_to_host`, A5).
+Every stored row and every update is the plain path's bit for bit, and `--no-fast-host-copies` gives the plain path,
+which is the old code. **It runs only for allow-listed configurations** (`ai/training/fast_host_allowlist.py`): each
+rollout feature at the value it was checked at (the base recipe's) and no trainer attribute the list has not reviewed,
+so a new feature takes the plain path until someone checks it against the rule there (nothing between one step's
+`env.step` and the next may rewrite the runner's buffers or read on the host what the fast path reads elsewhere) and
+adds it deliberately. **`tests/training/test_host_copies.py` is part of the acceptance of any change to the rollout or
+the runner**: most of it needs a GPU, so the routine suite (CUDA hidden) skips it -- run it on the GPU, one pytest at a
+time. **Dropped (owner, 2026-12-11): one-byte observation codes for the trainer (A2).** With A1 the observation copy is
+already off the critical path: removing the step observations' transfer altogether saved at most 0.016-0.036 s a
+rollout (contended A/B, rollout 0.872 -> 0.856 s mean, 0.897 -> 0.860 s median), while coding them cost 0.31 ms a
+step (~0.04 s an iteration) of CPU on the critical path. The runner code getters and their bit-for-bit tests are parked,
+unmerged, on branch `train-speed-a2` @ 7c28cf2 -- do not rebuild it for speed.
 Every `training_metrics.jsonl` metric is mirrored to `<run-dir>/tb` for TensorBoard
 (`.venv/bin/python -m tensorboard.main --logdir <run-dir>/tb`; `--no-tensorboard` to skip).
 How to run and rate an arm, and how to record it: `research/method/running_experiments.md`,
