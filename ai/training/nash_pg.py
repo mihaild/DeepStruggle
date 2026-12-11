@@ -69,6 +69,7 @@ from .forced_openings import OpeningSeeder  # noqa: E402
 from .head_l2 import head_init_params, head_l2_to_init, head_pairs  # noqa: E402
 from .critic_tracker import CriticTracker
 from .graphed_forward import GraphCache
+from .host_copies import PinnedGather, PinnedHostArrays, ReadBack, StagedCopy
 from .side_split import SplitForward
 
 # Fixed-probe entropy: number of (observation, mask) pairs frozen at the start of
@@ -1561,6 +1562,13 @@ class BaseNashPGTrainer:
         #: opponent's graphs replay one after the other on the current stream -- see
         #: _graphed_forward for why never concurrently. CUDA only; --no-cuda-graphs is eager.
         self._graphs: Optional[GraphCache] = None
+        #: The rollout's per-step host traffic without host syncs (`_fast_host_path`; --no-fast-host-copies: off), and
+        #: its pinned buffers, made at the first fast rollout.
+        self.fast_host_copies = True
+        self._pins: Optional[PinnedHostArrays] = None
+        self._staged: Optional[StagedCopy] = None
+        self._readback: Optional[ReadBack] = None
+        self._pd_gather: Optional[PinnedGather] = None
         if cuda_graphs and self.device.type == "cuda":
             # P64: the learner's rollout forward carries its rows' temperature inputs after the observation.
             self._graphs = GraphCache(self.num_envs, self.buffer.obs_dim + value_input_width(self.active_net),
@@ -2804,6 +2812,35 @@ class BaseNashPGTrainer:
                 raise ValueError("the env does not seat each side in the feature set the opponent pool gives it "
                                  "(env.set_obs_features(*pool.seat_features()))")
 
+    def _fast_host_path(self) -> bool:
+        """Whether this rollout moves its per-step host data without host syncs (host_copies.py; the trainer profile's
+        A1 / A3 / A4, 2026-12-11). Only on CUDA, and only where nothing between one step's env.step and the next
+        step's read back rewrites the runner's observation or mask buffers, or reads a value on the host in between:
+        every feature that steps, re-seats, restricts or re-views the runner (or reads the critic's values itself)
+        keeps the plain path, which is today's code. `--no-fast-host-copies` (`fast_host_copies = False`) forces the
+        plain path. The rows stored are the same either way, bit for bit."""
+        if self.device.type != "cuda" or not self.fast_host_copies:
+            return False
+        off = (self.opponent_pool, self.searched_opp, self.restart_pool, self.learner_rule, self.active_search,
+               self.seeder, self.opening_seeder, self.event_forcer, self.mode_cf, self.turn_credit, self.temp_pairs,
+               self._search_pool, self._searcher)
+        if any(x is not None for x in off):
+            return False
+        if (self.setup_explore_frac > 0.0 or self.setup_random_frac > 0.0 or self.setup_script_frac > 0.0
+                or self.same_perspective_bootstrap or self.setup_mc_credit or self.critic_prior
+                or self.value_selfplay_only or self.value_learner_only or self._current_floor_eps() > 0.0
+                or self.opponent_temperature is not None):
+            return False
+        return True
+
+    def _host_io_init(self) -> None:
+        """The fast path's pinned buffers, made once."""
+        if self._pins is None:
+            self._pins = PinnedHostArrays()
+            self._staged = StagedCopy(self.device)
+            self._readback = ReadBack()
+            self._pd_gather = PinnedGather(self.device)
+
     def collect_rollouts(self) -> Dict[str, Any]:
         """Collects on-policy rollouts across all parallel environments."""
         if self.temp_pairs is not None and not self._pairs_checked:
@@ -2892,6 +2929,13 @@ class BaseNashPGTrainer:
         # with the seat the learner played in it (`learner_seat`, +1 US / -1 USSR): self-play games stay in
         # `completed_episodes` alone, so a run without an opponent reports exactly what it always did.
         opponent_episodes: List[Dict[str, Any]] = []
+        # The per-step host traffic without host syncs (host_copies.py): only on CUDA and only where nothing between two
+        # steps rewrites the runner's buffers (`_fast_host_path`); the stored rows are the plain path's bit for bit.
+        _fast = self._fast_host_path()
+        _prefetch: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
+        if _fast:
+            self._host_io_init()
+        _v_win_np: Optional[np.ndarray] = None
 
         for _ in range(self.buffer_size):
             # copy=True is load-bearing. The env's observation and mask arrays are views into
@@ -2921,9 +2965,21 @@ class BaseNashPGTrainer:
                 self._masks_np, _ = self.learner_rule.restrict(self._obs_np, self._masks_np, _dp,
                                                                np.asarray(learner_np, dtype=bool),
                                                                self.env.runner.get_state)
-            obs_t = torch.from_numpy(self._obs_np).to(self.device, torch.float32, copy=True)
-            masks_t = torch.from_numpy(self._masks_np).to(self.device, copy=True)
-            learner_t = torch.from_numpy(learner_np).to(self.device)
+            _dp_dev: Optional[torch.Tensor] = None
+            if _fast:
+                assert self._pins is not None and self._staged is not None
+                if _prefetch is not None:
+                    # Issued right after the last step's env.step, from the runner's page-locked buffers.
+                    obs_t, masks_t = _prefetch
+                    _prefetch = None
+                else:
+                    obs_t = self._pins.tensor(self._obs_np).to(self.device, torch.float32, non_blocking=True)
+                    masks_t = self._pins.tensor(self._masks_np).to(self.device, non_blocking=True)
+                learner_t, _dp_dev = self._staged.copy([np.asarray(learner_np), _dp])
+            else:
+                obs_t = torch.from_numpy(self._obs_np).to(self.device, torch.float32, copy=True)
+                masks_t = torch.from_numpy(self._masks_np).to(self.device, copy=True)
+                learner_t = torch.from_numpy(learner_np).to(self.device)
             _hold: Optional[np.ndarray] = None
             # P64: the decider's temperature in each env's game, and its value inputs (1 - own, 1 - opponent's) after
             # the observation, which the network's value heads read (the observation itself is unchanged).
@@ -3118,7 +3174,7 @@ class BaseNashPGTrainer:
                 # are finite (-1e9), so p * log p is exactly zero there. Kept on the device: one
                 # reduction per seat per step, no host sync.
                 _ent = -(unscaled_log_probs.exp() * unscaled_log_probs).sum(dim=-1)
-                _dp_t = torch.from_numpy(_dp).to(self.device)
+                _dp_t = _dp_dev if _dp_dev is not None else torch.from_numpy(_dp).to(self.device)
                 for _code in (1, -1):
                     _sel = learner_t & (_dp_t == _code)
                     seat_entropy_sum[_code] += (_ent * _sel).sum()
@@ -3142,7 +3198,12 @@ class BaseNashPGTrainer:
                     self._row_vin[self.buffer.step] = _vin_t
                     self._row_pair[self.buffer.step] = _env_pair_t
 
-            actions_np = actions_t.cpu().numpy()
+            if _fast:
+                # One read back a step: the actions, and the critic's values the tracker reads after the step.
+                assert self._readback is not None
+                actions_np, _v_win_np = self._readback.read([actions_t, v_win_t])
+            else:
+                actions_np = actions_t.cpu().numpy()
             if self.mode_cf is not None and self.total_env_steps >= self.mode_cf_from:
                 # P31 1c: the learner's floor decisions, 1 in k, cloned before the step.
                 _cand = np.flatnonzero((floor_rows(masks_t) & learner_t).cpu().numpy())
@@ -3210,6 +3271,12 @@ class BaseNashPGTrainer:
                     actions_np, hold=_hold)
             else:
                 next_obs_np, next_masks_np, rewards_np, self._dones_np, self._info = self.env.step(actions_np)
+            if _fast:
+                # The next step's observations and masks, copied while this step's bookkeeping runs (nothing on the fast
+                # path writes the runner's buffers before the next env.step, which follows this step's read back).
+                assert self._pins is not None
+                _prefetch = (self._pins.tensor(next_obs_np).to(self.device, torch.float32, non_blocking=True),
+                             self._pins.tensor(next_masks_np).to(self.device, non_blocking=True))
             if self.restart_pool is not None:
                 if self._restart_judge is None:
                     self._restart_judge = critic_judge(self.active_net, self.obs_features, self.device)
@@ -3246,8 +3313,13 @@ class BaseNashPGTrainer:
                 _pe = np.flatnonzero(np.asarray(_pf))
                 if _pe.size:
                     _w = self.buffer.obs_dim
-                    _pd_us = torch.from_numpy(np.array(np.asarray(_pus)[_pe, :_w])).to(self.device)
-                    _pd_ussr = torch.from_numpy(np.array(np.asarray(_pussr)[_pe, :_w])).to(self.device)
+                    if _fast:
+                        assert self._pd_gather is not None
+                        _pd_us = self._pd_gather.copy(np.asarray(_pus), _pe, _w)
+                        _pd_ussr = self._pd_gather.copy(np.asarray(_pussr), _pe, _w)
+                    else:
+                        _pd_us = torch.from_numpy(np.array(np.asarray(_pus)[_pe, :_w])).to(self.device)
+                        _pd_ussr = torch.from_numpy(np.array(np.asarray(_pussr)[_pe, :_w])).to(self.device)
                     _ended_at_park = np.asarray(self._dones_np)[_pe] > 0.5
                     if self.explore is not None:
                         # P64 3c: the park is the turn boundary -- after the turn's last action round, before the
@@ -3341,20 +3413,43 @@ class BaseNashPGTrainer:
                                                   device=self.device)
                 self._value_rows[self.buffer.step] = torch.from_numpy(
                     (learner_np if self.value_learner_only else self._selfplay_mask).astype(np.float32)).to(self.device)
+            if _fast:
+                # The step's host results in one staged copy (the same bytes; the casts as the plain path makes them).
+                assert self._staged is not None
+                _keys = [k for k in ("turns", "victory_points", "defcon_blunder") if k in self._info]
+                _st = self._staged.copy([np.asarray(rewards_np), np.asarray(self._dones_np),
+                                         np.asarray(self._info["acting_players"])]
+                                        + [np.asarray(self._info[k]) for k in _keys])
+                _sd = dict(zip(_keys, _st[3:]))
+                _rewards_in: Any = _st[0]
+                _dones_t = _st[1].float()
+                _players_t = _st[2]
+                _turns_t = _sd.get("turns")
+                _vps_t = _sd["victory_points"].float() if "victory_points" in _sd else None
+                _defcon_t = _sd.get("defcon_blunder")
+            else:
+                _rewards_in = rewards_np
+                _dones_t = torch.from_numpy(self._dones_np).float().to(self.device)
+                _players_t = torch.from_numpy(self._info["acting_players"]).to(self.device)
+                _turns_t = torch.from_numpy(self._info["turns"]).to(self.device) if "turns" in self._info else None
+                _vps_t = (torch.from_numpy(self._info["victory_points"]).float().to(self.device)
+                          if "victory_points" in self._info else None)
+                _defcon_t = (torch.from_numpy(self._info["defcon_blunder"]).to(self.device)
+                             if "defcon_blunder" in self._info else None)
             self.buffer.add(
                 obs=obs_t,
                 masks=masks_t,
                 actions=actions_t,
                 log_probs=log_probs_t,
-                rewards=rewards_np,
-                dones=torch.from_numpy(self._dones_np).float().to(self.device),
+                rewards=_rewards_in,
+                dones=_dones_t,
                 values_win=v_win_t,
                 values_vp=v_vp_t,
-                players=torch.from_numpy(self._info["acting_players"]).to(self.device),
+                players=_players_t,
                 learner=learner_t.float(),
-                turns=torch.from_numpy(self._info["turns"]).to(self.device) if "turns" in self._info else None,
-                vps=torch.from_numpy(self._info["victory_points"]).float().to(self.device) if "victory_points" in self._info else None,
-                defcon_blunder=torch.from_numpy(self._info["defcon_blunder"]).to(self.device) if "defcon_blunder" in self._info else None,
+                turns=_turns_t,
+                vps=_vps_t,
+                defcon_blunder=_defcon_t,
                 next_values_own=next_own_t,
                 rngs=_rngs_np,
                 held=(torch.from_numpy(_hold).to(self.device) if _hold is not None else None),
@@ -3372,7 +3467,7 @@ class BaseNashPGTrainer:
             # be the pool's difficulty rather than the policy's own. Keeping this to self-play
             # is what makes the numbers comparable with runs that have no pool at all.
             self.critic_tracker.observe(
-                v_win_t.detach().cpu().numpy() * acting,
+                (_v_win_np if _fast else v_win_t.detach().cpu().numpy()) * acting,
                 np.asarray(self._info["turns"]),
                 _sp_now,
             )
@@ -3458,8 +3553,11 @@ class BaseNashPGTrainer:
             self._apply_gain_to_buffer()
 
         # Evaluate last state for GAE bootstrapping
-        last_obs_t = torch.from_numpy(self._obs_np).float().to(self.device)
-        last_masks_t = torch.from_numpy(self._masks_np).to(self.device)
+        if _prefetch is not None:
+            last_obs_t, last_masks_t = _prefetch      # the last step's prefetch: the same bytes
+        else:
+            last_obs_t = torch.from_numpy(self._obs_np).float().to(self.device)
+            last_masks_t = torch.from_numpy(self._masks_np).to(self.device)
         _last_in = last_obs_t
         if self.temp_pairs is not None:
             # P64: the side to move at the end, with its value inputs in its env's current game.
