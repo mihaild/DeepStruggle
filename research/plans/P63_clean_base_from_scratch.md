@@ -80,6 +80,33 @@ everything branched from it read the slot as it was
 
 About 100k steps a second alone: 20,000M in about 2.3 days of the GPU, reads on CPU.
 
+## A projection to 2100 on Playdek's scale (owner's question, 2026-12-11)
+
+An estimate, not a measurement. Ames (R185 at 20,000M under the root, level with this base at that step) is
+fitted at 1923 ± 28 on the site; 2100 is 177 points more. Two numbers carry it, both wide:
+
+* **points on the site for a point of our own Elo:** about 1.2 to 1.5 from the two pairs there are (Ames over
+  B6's soup under the root, 104 ± 43 on the site for 84 of ours; over J1, 221 ± 69 for about 145), taken as 1.3,
+  with 1.0 as the cautious case;
+* **our Elo for a doubling of steps:** 68 on this base (50 to 90 over the lines measured), assumed to go on --
+  it has been followed to 22,400M only.
+
+| case | site points per Elo | Elo a doubling | steps in all | beyond the base's 22,400M | at 97k steps a second, alone and awake |
+|:---|---:|---:|---:|---:|---:|
+| hopeful | 1.5 | 90 | 50,000M | 27,000M | 3.2 days |
+| central | 1.3 | 68 | 80,000M | 58,000M | 6.9 days |
+| cautious | 1.0 | 68 | 121,000M | 99,000M | 11.8 days |
+| poor | 1.0 | 50 | 233,000M | 210,000M | 25 days |
+
+On a rented H100 the run would not be much faster as it stands: one trainer holds the 4090 at 96% utilisation
+and half its power, the network being small and the time going to many short calls and to the engine on the CPU
+(0.73 s of rollout and 0.61 s of update for each 131,072 steps), so the hours are about the same -- 165 for the
+central case -- and the cost is the hourly price: listed on-demand rates on 2026-12-11 run from about $1.7
+(marketplaces) through $2.9 to $3.8 (specialist clouds) to $7 to $12 (the large clouds), so roughly $280 to
+$630 for the central case at the first two, $1,150 to $2,000 at the last, and three and a half times that for
+the poor case. What it leaves out: whether people rated 2000 and over use the Europe hole the specialists
+found, and what a larger search budget adds at play time without any training.
+
 ## What it does not show
 
 One seed. A run that differs from R185 in five ways at once says whether the clean recipe is at least as good,
