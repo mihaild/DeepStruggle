@@ -764,6 +764,15 @@ rates, the specialists beating it 23.5% and 32.0% of the time against the base's
 Western Europe by turn 4 is the base's again. The setups have stopped moving somewhere between the two: the
 USSR keeps the extra point in East Germany in half its games and all but drops Poland 6 (4.5%, the base 56.5%).
 
+**Stopped at 21,881.9M (owner, 2026-12-11)**, after the +800M read; the +1,600M and +2,400M reads were not
+taken. Folder and states kept. **The answer to the owner's two questions: yes and yes.** A network trained for
+Europe Control for 400M a side and then tuned on ordinary self-play is back at the base's strength within 400M
+(43.5%, 47.3%, 50.6%, 50.2% against the base at +0, +100M, +400M, +800M) and has by then given up the Europe
+play -- its own Europe Control wins (26% and 38% of games against the base, to under 1% and 4%), the fight for
+West Germany and France after the setup, and nearly all of the hardening against the specialists (which beat it
+23.5% and 32.0% of the time at +800M, the base 25.1% and 34.7%). What self-play leaves in place is what costs
+nothing against itself: part of the setups.
+
 Six replays with the full trace are in `data/replays/` as
 `p64_ec_us_exploiter_vs_base_EC_{turn2_seed10132, turn3_seed10054, turn5_seed10223, turn6_seed10197,
 final_scoring_seed10036, final_scoring_seed10048}.tslog.json`.

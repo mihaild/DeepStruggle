@@ -80,6 +80,12 @@ everything branched from it read the slot as it was
 
 About 100k steps a second alone: 20,000M in about 2.3 days of the GPU, reads on CPU.
 
+## Continued to 40,000M (owner, 2026-12-11)
+
+The base is running on in place from 22,430M toward 40,000M (since 2026-12-11 01:05 UTC; alone, 102.8k steps a
+second -- 0.68 s of rollout and 0.58 s of update for each 131,072 steps), read at 24,000M and then every 2,400M
+against its own 22,320-22,400M SWA, J1's best, B6's soup and K1.
+
 ## A projection to 2100 on Playdek's scale (owner's question, 2026-12-11)
 
 An estimate, not a measurement. Ames (R185 at 20,000M under the root, level with this base at that step) is
