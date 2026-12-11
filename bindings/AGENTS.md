@@ -282,6 +282,12 @@ are cited from elsewhere; keep them.
   with no outcome, makes `step_flat_all` raise after its parallel loop (never truncated). Compounds are ~0.6-0.9% of
   rolls (at most 41 outcome states measured); the exact walk costs ~0.3 us an env step more than the first walk with
   faces on the CPU (2.0 against 1.7 us of capture+faces, 2026-11-22). Without roll faces the first walk is unchanged.
+  **Outcome states are compared by their member bytes** (`kStateBytes`, up to the end of `rng_state`; 2026-12-11): the
+  dedup used to memcmp `sizeof(GameState)`, whose 24-byte tail padding assignment leaves as stack garbage, so equal
+  states merged or not by what ran before and the probabilities' float sums regrouped -- a 1-ulp difference between
+  identical training launches. A static_assert (a class derived from GameState placing its first member at the end of
+  rng_state) fails the build if a member is ever added after rng_state; `tests/bindings/test_chance_outcomes_padding.py`
+  pins call-order independence.
   `get_afterstates_with_faces_into(out)` gathers the rows and the outcomes in one parallel
   call into one (pinned) buffer. `ts.gae_per_player(...)` is the per-player GAE pass (plain and P56 node chains), each
   env's backward scan in parallel; `ts.vp_returns_per_player(...)` the auxiliary VP head's return along each side's own

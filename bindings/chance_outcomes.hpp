@@ -22,6 +22,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -95,9 +96,41 @@ struct Outcome {
 
 namespace detail {
 
+// The bytes of a GameState that hold its members: everything up to the end of its last member, rng_state.
+// GameState is alignas(64), so sizeof (2,496) ends in 24 bytes of tail padding past its members (2,472). Copy-
+// assignment, and member or aggregate initialisation from another state, copy only the member bytes -- GameState has
+// default member initialisers, so it is not POD for layout and the Itanium ABI may reuse its tail padding -- so the
+// tail of an assigned-to local keeps whatever was on the stack (whole-object copy-construction copies all 2,496).
+// The dedup below compared sizeof(GameState) bytes, padding included: two equal states merged or not depending on
+// stack garbage, and the outcome probabilities' float sums regrouped -- a 1-ulp difference between identical launches
+// (2026-12-11). Comparing the member bytes only makes the merge, and every probability, a function of the states.
+constexpr size_t kStateBytes = offsetof(GameState, rng_state) + sizeof(GameState::rng_state);
+static_assert(kStateBytes <= sizeof(GameState));
+// rng_state is the last member: a class derived from GameState places its first member at GameState's data size
+// (the end of its last member, the tail padding reused), so this fails the build if a member is ever added after
+// rng_state without kStateBytes following it.
+struct StateDataEnd : GameState { char after; };
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
+static_assert(offsetof(StateDataEnd, after) == kStateBytes,
+              "a GameState member lies past rng_state: kStateBytes must end at the last member");
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+inline bool same_state(const GameState& a, const GameState& b) {
+    return std::memcmp(&a, &b, kStateBytes) == 0;
+}
+
 inline void add_outcome(std::vector<Outcome>& out, const GameState& c, float p) {
     for (Outcome& o : out) {
-        if (std::memcmp(&o.state, &c, sizeof(GameState)) == 0) { o.prob += p; return; }
+        if (same_state(o.state, c)) { o.prob += p; return; }
     }
     out.push_back(Outcome{c, p});
 }
@@ -132,7 +165,7 @@ inline Status expand(const GameState& g, bool forced, bool compound, float weigh
         kept += w;
         bool known = false;
         for (size_t j = 0; j < states.size(); ++j) {
-            if (std::memcmp(&states[j], &c, sizeof(GameState)) == 0) { weights[j] += w; known = true; break; }
+            if (same_state(states[j], c)) { weights[j] += w; known = true; break; }
         }
         if (!known) { states.push_back(c); weights.push_back(w); }
     }
