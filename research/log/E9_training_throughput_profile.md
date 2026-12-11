@@ -56,6 +56,27 @@ observation holds 131 distinct values a step, so one byte a float would do.
 | B3 | the update in bf16 | +16% | postponed (P52-P54: it moves the gradient) |
 | | per-side rollout graphs at exact sizes, compiled critic rows, fused AdamW | about +1 to 1.5% each | not identical (logits move up to 2.5e-3) |
 
+## What the row-identical changes gave (2026-12-11, merged; the base on them from 23,520M)
+
+A1, A3, A4 and A5, with the padding fix below, verified on one fixed rollout and one fixed update from the
+base's resume state under deterministic kernels: 2,011 sha256 -- every rollout tensor, afterstate and pre-deal
+row, parameter of the network and the reference, the optimizer's state, the update's metrics -- equal with the
+changes on and off. (Deterministic kernels were needed: the plain update is not reproducible run to run on the
+GPU.) Timed alone on the idle GPU with the base's flags, the items switched on in blocks of 25 iterations:
+
+| | steps a second | rollout s | update s |
+|:---|---:|---:|---:|
+| none | 106.3k | 0.644 | 0.581 |
+| + A1, pinned buffers and the copy not waited for | 111.7k (+5.1%) | 0.585 | |
+| + A3, pre-deal rows pinned | 112.0k (+0.3%) | | |
+| + A4, the small copies as one | 116.6k (+4.1%) | 0.536 | |
+| + A5, AdamW's steps on the CPU | **117.1k** (+0.5%) | | 0.562 |
+
+**About +10% end to end**, under the +18% estimated. Syncs a rollout step 15.7 to 1.7; pageable copies a rollout
+1,685 to 148; syncs an update 3,209 to 137; kernels unchanged. The optimizer's waiting moved into the compiled
+forward's sync, so the update's GPU time is as it was. A2 (one-byte observations) follows separately on the
+owner's go, under a stricter proof.
+
 ## Found on the way: training is not bit for bit reproducible
 
 Four identical launches differ in about 6 of 37,020 roll-face probabilities a rollout by one unit in the last
