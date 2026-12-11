@@ -3150,6 +3150,7 @@ def train_pipeline(
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
         "cuda_graphs": bool(cuda_graphs),
+        "fast_host_copies": bool(fast_host_copies),
         # P28 step 2. lr_schedule_start None means "where this run starts", i.e. the resume point.
         "lr_schedule": str(lr_schedule),
         "lr_schedule_start": None if lr_schedule_start is None else int(lr_schedule_start),

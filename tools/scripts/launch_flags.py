@@ -106,6 +106,7 @@ def _metadata(run_dir: str) -> dict:
 _RENAMED = {
     "ent_coef": ("entropy_coef", lambda v: v),
     "cuda_graphs": ("no_cuda_graphs", lambda v: not v),
+    "fast_host_copies": ("no_fast_host_copies", lambda v: not v),
     "aux_own_coef": ("aux_ownership", lambda v: v),
     "aux_vp_coef": ("aux_vp_margin", lambda v: v),
     "aux_card_coef": ("aux_card_events", lambda v: v),

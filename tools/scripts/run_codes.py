@@ -76,6 +76,8 @@ BOOKKEEPING = frozenset({
     "run_name", "description", "device", "tensorboard", "seed", "seed_init", "seed_sampling",
     "seed_env", "seed_pool", "warmup_checkpoint", "warmup_dataset", "distill_dataset",
     "distill_epochs", "distill_lr", "bc_epochs", "curriculum_switch_fraction", "no_cuda_graphs",
+    # the rollout's host copies: the same rows bit for bit, the wall clock only
+    "no_fast_host_copies",
     "merged_influence", "obs_rules", "new_directory", "turn_credit_workers", "search_workers", "resume_widen", "resume_grow_sphere",
     "resume_grow_tokens", "resume_add_rules", "resume_add_features",
     # a value fit's shape change: the network it builds is recorded as ladder_config, the A code's
