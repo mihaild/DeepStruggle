@@ -104,6 +104,10 @@ fitted at 1923 ± 28 on the site; 2100 is 177 points more. Two numbers carry it,
 | cautious | 1.0 | 68 | 121,000M | 99,000M | 11.8 days |
 | poor | 1.0 | 50 | 233,000M | 210,000M | 25 days |
 
+**Overtaken (2026-12-12):** the doubling from 14,000M to 28,000M measured 35 Elo, not 68
+([`../log/P63_clean_base.md`](../log/P63_clean_base.md)); at that rate, or a falling one, every case in the table
+is far too hopeful -- the central case alone would need about four more doublings.
+
 On a rented H100 the run would not be much faster as it stands: one trainer holds the 4090 at 96% utilisation
 and half its power, the network being small and the time going to many short calls and to the engine on the CPU
 (0.73 s of rollout and 0.61 s of update for each 131,072 steps), so the hours are about the same -- 165 for the

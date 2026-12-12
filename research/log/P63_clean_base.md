@@ -5,7 +5,9 @@ against R185 at 20,000M, 61.7% against B6's soup (R185: 61.8%) and 68.5% against
 seats -- from scratch on one recipe and one schedule, with half the updates per game and no entropy bonus. It was
 ahead of the old line at every read but one, by 2 to 3 points like for like, and reached the old line's final
 level against the references at about 12,800M. Its curve is the old line's: about 68 Elo against the soup per
-doubling of steps, with no change of slope. This is the base point.
+doubling of steps, with no change of slope to 20,000M. This is the base point. **Continued to 28,800M, the
+slope has halved**: the doubling from 14,000M to 28,000M is worth 35 Elo where each of the four before it was
+worth 71 to 79, and nothing has moved since 24,000M.
 
 Plan: [`../plans/P63_clean_base_from_scratch.md`](../plans/P63_clean_base_from_scratch.md). Run and reads by the
 running session.
@@ -109,5 +111,44 @@ UTC, owner). Its 22,320-22,400M SWA against R185's fixed 19,920-20,000M: 50.9% �
 seat balance US 48.5 / USSR 51.5), B6's soup 61.1%, J1's best 69.5%. Kept: the resume states at 20,000M, 20,800M,
 21,600M and 22,400M and the grid SWAs.
 
+## Continued toward 40,000M: the slope has halved (reads to 28,800M, 2026-12-12)
+
+The base was continued in place from 22,430M (owner, 2026-12-11; from 23,520M on the build with the
+row-identical speed-ups and the padding fix, 117k steps a second). The running session's reads, greedy, 2,000
+deals a side, the 80M SWA at each step:
+
+| step | against its own 22,320-22,400M SWA (as US / as USSR; that SWA's own balance 48.4 / 51.6) | J1's best | B6's soup | K1 against the 22,400M SWA |
+|:---|---:|---:|---:|---:|
+| 20,800M | | 70.4% | 61.8% | |
+| 21,600M | | 69.6% | 63.9% | |
+| 22,400M | | 69.4% | 61.1% | |
+| 24,000M | 52.0% (53.5 / 50.5) | 68.1% | 65.4% | 49.9% ± 0.5 |
+| 26,400M | 51.5% (51.9 / 51.0) | 70.0% | 64.6% | 50.3% |
+| 28,800M | 52.1% (52.0 / 52.3) | 70.9% | 63.0% | 51.0% |
+
+**Elo for each doubling of steps** (owner's check, 2026-12-12; the 80M SWAs ending at each step, each adjacent
+pair greedy over 2,000 deals a side, the later network's score as Elo, ± 6):
+
+| the later against the earlier | score | Elo |
+|:---|---:|---:|
+| 1,750M against 875M | 60.6% | +75 |
+| 3,500M against 1,750M | 60.1% | +71 |
+| 7,000M against 3,500M | 61.2% | +79 |
+| 14,000M against 7,000M | 60.4% | +73 |
+| **28,000M against 14,000M** | **55.0%** | **+35** |
+
+The 28,000M network against each earlier one: +333 (875M), +257, +174, +97 (7,000M), +35 (14,000M).
+
+* **Four doublings at 71 to 79 Elo each, then one at 35**, six standard errors under them. The same bend shows
+  against the soup: about +68 Elo at 12,800M to 15,200M, about +100 over the three reads at 24,000M to 28,800M --
+  some 32 for the doubling, where the run's earlier line was 68. Against J1's best the score has not left 68 to
+  71% since 20,800M.
+* **Since 24,000M nothing has moved outside the reads' error**: 52.0%, 51.5%, 52.1% against its own 22,400M
+  network over 4,800M steps.
+* One thing differs between the last doubling and the earlier ones besides the step count: the learning rate
+  fell from 3e-4 to 1e-4 between 4,800M and 9,600M and has been 1e-4 since, so the doublings to 7,000M and
+  14,000M each contained a falling rate and the last one did not. Whether the earlier slope was partly the
+  schedule's, and whether a further fall would restore it, is not separated.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
-whether the line keeps its slope past 20,000M, which is the next doubling.
+whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
