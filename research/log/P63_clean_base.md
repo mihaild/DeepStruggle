@@ -150,5 +150,16 @@ The 28,000M network against each earlier one: +333 (875M), +257, +174, +97 (7,00
   14,000M each contained a falling rate and the last one did not. Whether the earlier slope was partly the
   schedule's, and whether a further fall would restore it, is not separated.
 
+**Stopped at 30,400M (owner, 2026-12-12)**, folder and states kept; its SWAs at 29,520-29,600M and
+30,320-30,400M are the control for what follows.
+
+## The learning rate at the plateau, `E9-A48-R219-S45@28800M+R226` (launched 2026-12-12 14:26 UTC)
+
+Owner's go: is the bend the fixed learning rate? The base's 28,800M state with one change -- the rate at 3e-5,
+constant, from the first update (R226: `--lr 3e-5`, the cosine schedule's flags dropped; the optimizer's moments
+kept) -- alone, to 30,400M. `launch_flags --diff` against the base prints the learning-rate flags and the step
+count only; the GPU run before it logged 3e-5 on every update. Reads at 29,600M and 30,400M against the base's
+same windows, and each against the base's 28,720-28,800M SWA.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
