@@ -178,5 +178,24 @@ rates, nothing else moved.
 Head to head it is within the match's error (± 0.8); against the two outside references it is 2.9 and 4.1
 points ahead of the base at the same step (about 2 and 2.9 standard errors of the difference).
 
+**Final read, 30,400M (+1,600M): the lead has grown.** SWAs of 30,320-30,400M, greedy:
+
+| | R226 (3e-5) at 29,600M | at 30,400M | the base (1e-4) at 29,600M | at 30,400M |
+|:---|---:|---:|---:|---:|
+| head to head against the base's same window, 2,000 deals a side | 50.5% | **51.4%** (against the base's own seat balance +2.9 / -0.2) | | |
+| against the base's 28,720-28,800M SWA, 2,000 a side | 51.0% | **52.8%** (about +19 Elo) | 50.2% | 49.7% |
+| J1's best, 1,000 a side | 72.7% | 73.2% | 69.8% | 70.3% |
+| B6's soup, 1,000 a side | 67.4% | 65.7% | 63.3% | 64.8% |
+| K1 against the 28,800M SWA | 50.6% | 50.7% ± 0.5 | 49.7% | 49.9% |
+
+* **Over the same 1,600M the base at 1e-4 gained nothing measurable from its 28,800M network and the arm at
+  3e-5 gained about 19 Elo** (52.8% against 49.7%, 2.8 standard errors of the difference) -- for scale, the
+  base's whole doubling from 14,000M to 28,000M was worth 35.
+* Every measure at both reads favours the arm, and the head-to-head lead grew from 0.5 to 1.4 points between
+  them. Against J1's best it is at 73%, where the base had not left 68 to 71% since 20,800M.
+* **So the fixed learning rate was at least part of the bend.** What two reads cannot say is whether this is a
+  step that will level off -- a lower rate settles the weights much as averaging snapshots does -- or a slope
+  restored; the arm ended at 30,400M with its states kept.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
