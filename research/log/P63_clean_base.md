@@ -161,5 +161,22 @@ kept) -- alone, to 30,400M. `launch_flags --diff` against the base prints the le
 count only; the GPU run before it logged 3e-5 on every update. Reads at 29,600M and 30,400M against the base's
 same windows, and each against the base's 28,720-28,800M SWA.
 
+**Its first 45M beside the base's:** per-update KL 0.00009 against 0.00036, clip fraction 0.20% against 1.45%, no
+KL stop; value loss 0.0848 against 0.0849, entropy 0.8631 against 0.8634. The step smaller by the ratio of the
+rates, nothing else moved.
+
+**First read, 29,600M (+800M): every measure in the arm's favour.** SWAs of 29,520-29,600M, greedy:
+
+| | R226 (3e-5) | the base (1e-4) |
+|:---|---:|---:|
+| head to head, 2,000 deals a side | 50.5% (against the base's own seat balance +0.5 / +0.6) | |
+| against the base's 28,720-28,800M SWA, 2,000 a side | 51.0% | 50.2% |
+| J1's best, 1,000 a side | **72.7%** | 69.8% |
+| B6's soup, 1,000 a side | **67.4%** | 63.3% |
+| K1 against the 28,800M SWA | 50.6% ± 0.5 | 49.7% ± 0.5 |
+
+Head to head it is within the match's error (± 0.8); against the two outside references it is 2.9 and 4.1
+points ahead of the base at the same step (about 2 and 2.9 standard errors of the difference).
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
