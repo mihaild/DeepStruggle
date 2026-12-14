@@ -218,5 +218,19 @@ from about 30,400M. (At 38,400M it reads a point higher against the branch point
 **Ended at 40,000M**, folder and states kept: 53.3% against the branch point and 53.7% against the base's last
 network, K1 back at 50.9% -- the drift did not continue. The line's last 9,600M added about a point at most.
 
+## Two probes grown in place on the plateau (from R226's 36,000M state, 2026-12-14)
+
+Step 0 of [`../plans/P65_turn_history.md`](../plans/P65_turn_history.md): does a settled network take up one play
+of memory, or width? Each is grown onto R226's 36,000M state as the same function (checked exact on 8,257
+positions) and run alone to 38,400M at R226's flags; the control is R226's own SWA at the same step. Greedy,
+2,000 deals a side.
+
+**(a) One play of memory**, `E9-A48-R219-S45@28800M+R226@36000M+A50` (A48 with `last_play`). At +45M every
+training number equals R226's over the same steps, speed included (113.3k against 113.7k steps a second).
+
+| step | against R226's same window | against R226's 36,000M SWA: probe / R226 | J1's best: probe / R226 | B6's soup: probe / R226 | K1: probe / R226 |
+|:---|---:|---:|---:|---:|---:|
+| 36,800M (+800M) | 50.2% | 49.7% / 50.3% | 72.0% / 72.8% | 66.9% / 67.2% | 50.5% / 50.7% |
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
