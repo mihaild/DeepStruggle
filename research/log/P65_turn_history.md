@@ -106,5 +106,30 @@ by the running session, no change made:
   would make each entry self-describing. A cap of 128 is only 1.19 times the longest turn seen; 160 is 1.48
   times (640 bytes), 192 is 1.78 times (768 bytes).
 
+**Decided by the owner (2026-12-14):** the cap is 192; on overflow the record stops for that turn and a flag
+shows it, no failure; a fifth byte names the card being resolved; the record replaces the unused
+`ActionHistoryBuffer`.
+
+**"Always ask" is deleting three short cuts, not a second implementation** (owner's question; the running
+session, from the code and an experiment). The asked handlers of Missile Envy, Blockade and Latin American Debt
+Crisis already run whenever there is a real choice; the automatic branches are short cuts beside them. All 8,000
+logged self-play games re-driven with the question always asked: 4,391 extra questions (Missile Envy 2,942,
+Blockade 1,165, Latin American Debt Crisis 284; 0.55 a game), every one with exactly one legal action, which the
+engine plays without asking the network; the same random draws; the result identical in 8,000 of 8,000 and the
+legal mask identical at every step. Two leftovers reach the observation, both Missile Envy's, in about 0.18 of
+the decider's observations a game: the card's own slot reads "suspended" under the taken card's Event, and one
+global (steps remaining) reads 1/7 where the short cut leaves 0 -- to be normalised if existing networks are to
+read what they read today. It would invalidate stored `(seed, actions)` datasets and self-play replays (they
+hold forced steps and would lack the new one) and move the behaviour digest; the belief sampler's inference
+"asked, so there was a choice" has to go; the replay converter and older human logs need the one-answer step
+handled.
+
+**A context stamp fits** (owner: the state when the action was performed matters -- a point that changes a
+region's score is not a point that over-controls). Four bytes an entry: both sides' influence in the country
+before (6 bits each), who controls it after, the region's scoring status for each side before and after, DEFCON,
+VP. With the five-byte core that is 9 bytes an entry, 1,730 bytes at 192 entries; the state ends at 3,968 of the
+4,096 allowed. For a coup or a realignment the stamp belongs on the dice entry, where the result is. Cost: about
+100 ns a stamped step, some 1.5% of the engine's time a decision.
+
 **What it does not show.** Anything about what the record is worth; the fit of the hidden hand and the next move
 (the plan's step 0 proper) comes after the record exists.
