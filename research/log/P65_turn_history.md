@@ -159,6 +159,27 @@ present. Three things are proposals for the owner:
   3,824) -- who, the micro-action's fields and its card as raw integers for an encoder to embed, the country,
   the four influences, DEFCON, VP. A seat without the bit reads today's floats.
 
+**The layout decided (owner, 2026-12-14: nine bytes, DEFCON and VP after the step, the block accepted for the
+offline comparison) and rebuilt; passing, not merged.** Nine bytes an entry, influences in 7 bits; the record is
+1,730 bytes and the state 3,904, 192 under the limit. The fuzzer exits if any influence anywhere reaches 127 or
+the count passes the cap, and played 3,000 games and a million steps without meeting it (largest influence seen:
+42 in 9,286 games). The behaviour digest unchanged.
+
+**What the float block costs a rollout** (CPU, the base recipe's shape; the copy to the GPU estimated from
+bytes, the GPU being busy):
+
+| | without the block | with it |
+|:---|---:|---:|
+| floats a row | 3,824 | 6,514 (+70%) |
+| observation build a row | 3,343 ns | 3,625 ns (+8%) |
+| rollout buffer's observations on the device | 2.61 GB | 4.45 GB |
+| host to device a step | 20.4 MB | 34.7 MB |
+| rollout time, estimated | 533 ms an update | about +92 ms (+17%), twice that on a slow copy |
+
+The record at a decision holds 29 entries on average, so most of the 192 rows are empty. As bytes the record is
+1,730 a row against 10,760 as floats: a byte side channel expanded on the GPU would cut the added transfer about
+six times. That is the transport question, to be settled before a training run reads the block.
+
 **A context stamp fits** (owner: the state when the action was performed matters -- a point that changes a
 region's score is not a point that over-controls). Four bytes an entry: both sides' influence in the country
 before (6 bits each), who controls it after, the region's scoring status for each side before and after, DEFCON,
