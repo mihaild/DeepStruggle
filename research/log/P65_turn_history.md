@@ -142,6 +142,23 @@ is retired (reserved, accepted as a no-op so old records replay); every stored s
 300 corpus games convert. To rebuild with it: every `(seed, actions)` dataset, self-play replays, the human
 dataset, the K1 bank.
 
+**The record built with raw facts ("level 1", owner 2026-12-14); passing, not merged.** One writer, right after
+a step succeeds; both headline cards at the reveal; the dice as rolled; the three random picks as card-choice
+entries; overflow stops the turn's record, sets a flag and counts, never fails. It replaces the action-history
+ring and the turn aggregates, both written and never read. No rule change: 2,000 seed-matched greedy games
+(926,378 decisions) identical in observation and result to the build without it, the digest unchanged, the
+engine's speed within noise. The record equals the micro-action stream of 150 random games stepped one action at
+a time; in a 400-game run, 61,875 entries, 1,302 failed coups and 3,708 realignments that moved nothing are all
+present. Three things are proposals for the owner:
+
+* **The packing.** Ten bytes an entry with every influence exact (the engine's own byte) puts the state at
+  exactly 4,096 bytes, no headroom; nine bytes with influences capped at 127 (the largest seen is 42) frees 192.
+* **DEFCON and VP taken after the step**, so a scoring card's VP and a coup's DEFCON drop sit on their own
+  entry; the value before is the previous entry's.
+* **The observation block:** 192 rows of 14 numbers and a two-number tail, 2,690 floats (+70% on the base's
+  3,824) -- who, the micro-action's fields and its card as raw integers for an encoder to embed, the country,
+  the four influences, DEFCON, VP. A seat without the bit reads today's floats.
+
 **A context stamp fits** (owner: the state when the action was performed matters -- a point that changes a
 region's score is not a point that over-controls). Four bytes an entry: both sides' influence in the country
 before (6 bits each), who controls it after, the region's scoring status for each side before and after, DEFCON,
