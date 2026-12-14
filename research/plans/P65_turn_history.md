@@ -87,6 +87,11 @@ start.
   entry points at, just before and just after, and DEFCON and VP at the time. A derived stamp (who controls,
   the region's status) was refused: the network is to work out what a point meant, which needs the history and
   the position to meet inside it.
+* **The layout as built** (the same day): nine bytes an entry with influences capped at 127 (192 bytes of the
+  state kept free; a test fails if the cap is ever reached); DEFCON and VP taken after the step; the observation
+  block of 192 rows by 14 numbers, 2,690 floats, accepted for the offline comparison, its transport to be decided
+  before any training run reads it.
+* **The order of experiments below is agreed**, the overlap test included.
 * **A memory the network writes itself** (a recurrent state) is the fully learned form and is not taken now: it
   needs sequence training, the network run on the opponent's moves, and a memory in every dealt world of the
   search.
