@@ -1,9 +1,11 @@
 # P65 — the turn so far, play by play, as tokens (proposal for the owner, revised 2026-12-14)
 
-**Proposed, nothing approved or built.** The engine records the turn's public actions in order -- who did what,
+**Approved to build and measure, not to run (owner, 2026-12-14).** The approval covers the record in the engine's
+state, its observation block, the offline fit and the encoder's cost measurement; the in-place probe and the
+from-scratch run each need his word. The engine records the turn's public actions in order -- who did what,
 with which card, to which country, and how it came out -- and the network reads them as a short sequence of
-tokens through a small attention encoder. It changes the engine's state, the observation and the network, so the
-record, its size and whether to build it are the owner's.
+tokens through a small attention encoder. It changes the engine's state, the observation and the network; any
+question of layout that comes up in the build goes back to the owner.
 
 **Revised the same day on the owner's reading of the first draft** (a per-card and per-country summary of the
 turn, 828 floats): the order of the plays matters and a turn total loses it; "an opponent's card played for Ops
