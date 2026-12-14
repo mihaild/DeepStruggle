@@ -208,12 +208,15 @@ arm's 80M SWA at each step, greedy, 2,000 deals a side against the base's networ
 | 33,600M (+4,800M) | 53.0% | 52.7% | 71.7% | 66.8% | 51.0% |
 | 36,000M (+7,200M) | 53.0% | 52.8% | 73.1% | 68.0% | 51.8% ± 0.5 |
 | 38,400M (+9,600M) | 53.9% | 53.2% | 72.9% | 66.9% | 51.9% |
+| 40,000M (+11,200M, the end) | 53.3% | 53.7% | 72.2% | 66.8% | 50.9% |
 
 The whole gain -- about 3 points, some 20 Elo -- was in by +1,600M, and the next 5,600M steps added nothing
 against the base's networks or J1's best (the soup and K1 creep). The lower rate settled the network at a
 slightly higher level and left it on a plateau again: two plateaus now, at 1e-4 from about 24,000M and at 3e-5
 from about 30,400M. (At 38,400M it reads a point higher against the branch point, 53.9%, and K1 has crept from
 50.7% to 51.9% over the 8,000M: a slow drift of about a point, inside two standard errors of any one read.)
+**Ended at 40,000M**, folder and states kept: 53.3% against the branch point and 53.7% against the base's last
+network, K1 back at 50.9% -- the drift did not continue. The line's last 9,600M added about a point at most.
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
