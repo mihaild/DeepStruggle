@@ -73,5 +73,38 @@ card from the discards, Star Wars' card, Aldrich Ames' discard. Always private: 
 **Noted on the way, not looked into:** four Muslim Revolution picks that changed nothing (a removal chosen in a
 country with no US influence) -- possibly the mask offering a choice that does nothing.
 
+## The record as the engine's own stream (owner's direction, 2026-12-14)
+
+The hand-made kinds above are withdrawn: the record is the turn's public micro-actions exactly as the engine
+encodes them, and it must not show whether a player had a choice. Read from the code and the same 76,000 turns
+by the running session, no change made:
+
+* **One place writes it.** Every applied micro-action -- chosen, forced, single-legal, a chance step, a search
+  copy's, the page's -- passes `StateMachine::step`; the record is written there. Positions built by setters do
+  not pass it, so the replay converter fills the record and the save format has to carry it.
+* **Publicity depends on context in one case only, the headline:** both cards are committed at the second
+  choice and both entries are written there. Every other decision type is public when applied; the private
+  things (the deal, Our Man in Tehran's peek, Ask Not's redraws) are draws inside handlers, not steps.
+* **Every die is already a step** (coups, realignments, the Space Race, the wars, the fixed-target ones included,
+  traps, Olympic Games, Summit); the entry takes the realised dice.
+* **What has no step of its own:** effects that follow from public facts and the recorded actions (fixed
+  influence, VP, DEFCON, military operations, the China Card: nothing to record); random picks drawn inside
+  handlers, all public (Five Year Plan 0.66 a game, Terrorism 0.10, Grain Sales' draw 0.37: an entry in a card
+  choice's form); and **three outcomes that would have been a decision with another hidden hand** -- Missile
+  Envy with one highest card (0.27 a self-play game automatic against 0.07 asked), Blockade and Latin American
+  Debt Crisis with no card to discard (0.11 and 0.04) -- which get an entry in the chosen form. Those three are
+  exactly what the rule bit `ALWAYS_ASK_DISCARD` asks a person.
+* **Entries a turn under this rule** (every player micro-action, every die, the synthetic entries):
+
+| | greedy | sampled | against people |
+|:---|---:|---:|---:|
+| mean | 60.8 | 61.5 | 59.7 |
+| 99th / 99.9th percentile | 84 / 93 | 85 / 92 | 84 / 95 |
+| **maximum** | **107** | **103** | **108** |
+
+  Four bytes an entry (the micro-action itself, who acted in a spare bit); a fifth, the card being resolved,
+  would make each entry self-describing. A cap of 128 is only 1.19 times the longest turn seen; 160 is 1.48
+  times (640 bytes), 192 is 1.78 times (768 bytes).
+
 **What it does not show.** Anything about what the record is worth; the fit of the hidden hand and the next move
 (the plan's step 0 proper) comes after the record exists.
