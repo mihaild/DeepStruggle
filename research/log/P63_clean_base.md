@@ -197,5 +197,21 @@ points ahead of the base at the same step (about 2 and 2.9 standard errors of th
   step that will level off -- a lower rate settles the weights much as averaging snapshots does -- or a slope
   restored; the arm ended at 30,400M with its states kept.
 
+**Continued in place toward 40,000M (owner, 2026-12-12): a step, not a slope.** The running session's reads, the
+arm's 80M SWA at each step, greedy, 2,000 deals a side against the base's networks:
+
+| step (from the branch) | against the base's 28,720-28,800M SWA | against the base's last, 30,320-30,400M | J1's best | B6's soup | K1 against the 28,800M SWA |
+|:---|---:|---:|---:|---:|---:|
+| 29,600M (+800M) | 51.0% | | 72.7% | 67.4% | 50.6% |
+| 30,400M (+1,600M) | 52.8% | | 73.2% | 65.7% | 50.7% |
+| 31,200M (+2,400M) | 51.9% | 52.5% | 72.5% | 64.9% | 50.8% |
+| 33,600M (+4,800M) | 53.0% | 52.7% | 71.7% | 66.8% | 51.0% |
+| 36,000M (+7,200M) | 53.0% | 52.8% | 73.1% | 68.0% | 51.8% ± 0.5 |
+
+The whole gain -- about 3 points, some 20 Elo -- was in by +1,600M, and the next 5,600M steps added nothing
+against the base's networks or J1's best (the soup and K1 creep). The lower rate settled the network at a
+slightly higher level and left it on a plateau again: two plateaus now, at 1e-4 from about 24,000M and at 3e-5
+from about 30,400M.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
