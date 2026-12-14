@@ -231,6 +231,7 @@ training number equals R226's over the same steps, speed included (113.3k agains
 | step | against R226's same window | against R226's 36,000M SWA: probe / R226 | J1's best: probe / R226 | B6's soup: probe / R226 | K1: probe / R226 |
 |:---|---:|---:|---:|---:|---:|
 | 36,800M (+800M) | 50.2% | 49.7% / 50.3% | 72.0% / 72.8% | 66.9% / 67.2% | 50.5% / 50.7% |
+| 37,600M (+1,600M) | 50.9% | 48.5% / 49.2% | 73.2% / 73.5% | 67.8% / 67.2% | 50.1% / 49.5% |
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
