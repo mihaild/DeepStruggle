@@ -124,6 +124,24 @@ hold forced steps and would lack the new one) and move the behaviour digest; the
 "asked, so there was a choice" has to go; the replay converter and older human logs need the one-answer step
 handled.
 
+**The short cuts deleted (owner, 2026-12-14: "we need to fix leak"); built and passing, merged after the two
+plateau probes.** The leak confirmed from the code: at every parting below the decider is the Missile Envy
+player, at its own choice of how to spend a taken opponent's card or inside the taken card's Event, and its
+observation today differs by whether the giver had a tie. Asked always, both slots are uniform. Greedy self-play
+on 2,000 seeds, the current build against the new one:
+
+| | games that part | first difference: steps-remaining global / Missile Envy's own slot | the action at the parting unchanged | results that differ |
+|:---|---:|---:|---:|---:|
+| the base, 30,320-30,400M SWA | 295 of 2,000 | 265 / 30 | 292 | 3 |
+| R226, 38,320-38,400M SWA | 285 of 2,000 | 253 / 32 | 280 | 6 |
+
+Every parting starts at an identical decision where exactly one observation slot differs, always one of those
+two, and no mask differs. The formerly automatic cases, now one-answer questions the engine plays: Missile Envy
+0.39 a game, Blockade 0.14 to 0.15, Latin American Debt Crisis 0.03 to 0.04. The rule bit `ALWAYS_ASK_DISCARD`
+is retired (reserved, accepted as a no-op so old records replay); every stored site game verifies as before; all
+300 corpus games convert. To rebuild with it: every `(seed, actions)` dataset, self-play replays, the human
+dataset, the K1 bank.
+
 **A context stamp fits** (owner: the state when the action was performed matters -- a point that changes a
 region's score is not a point that over-controls). Four bytes an entry: both sides' influence in the country
 before (6 bits each), who controls it after, the region's scoring status for each side before and after, DEFCON,
