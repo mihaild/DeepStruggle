@@ -52,35 +52,38 @@ attention are one proposal.
 So the record does not say attention cannot help here. It says the one full form was untuned, pooled and too
 slow to run out, and that the rest were never run long enough to count.
 
-## The record: the turn's public actions, in order
+## The record: the engine's own public micro-actions, in order
 
-Kept in the game state, one entry an action, cleared at the turn's start:
+**Owner (2026-12-14), on the first measurement of a hand-made list of entry kinds:** "we should do something way
+more systemic. Can't we just record all public microactions exactly as chosen on engine output?" So the record is
+not a taxonomy of ours. It is the turn's stream of the engine's micro-actions -- decision type, id, sub-choice,
+flags, and who acted -- the public ones, exactly as the engine encodes them, in order, cleared at the turn's
+start.
 
-| entry | what it holds |
-|:---|:---|
-| a card played | who; the card; headline or action round; how it was used -- its Event, influence, a coup, realignment, the Space Race |
-| influence placed | who; the country; how many points (one entry a country a play) |
-| a coup | who; the country; the result (influence removed and added) |
-| a realignment attempt | who; the country; the result, a failed attempt included |
-| a choice inside an Event | who; the country or card chosen (a war's target, a removal, a discard that is public) |
-| a Space Race attempt | who; the result |
-
-* **Public facts only**, for the side that reads them: a choice the other side cannot see is not in its view.
-* **Order is the sequence itself**, with the play each entry belongs to.
-* **Size:** a turn is about 55 engine decisions on average; with placements merged by country, a cap of 128
-  entries at 6 bytes is 768 bytes, 2,496 to about 3,260 of the 4,096 allowed. The cap is set from the longest
-  turns measured, so nothing is ever dropped.
+* **It must not show whether a player had a choice** (owner: "the fact that there was no choice for Missile Envy
+  is not public"). A public outcome appears in the same form whether it was chosen, forced, or produced inside a
+  handler with no decision at all -- wherever the existence of a choice depends on a hidden hand.
+* **Public facts only:** a choice the other side cannot see is not in its view; the two headline cards are
+  written together at the reveal.
+* **Chance that is public** -- dice, a random discard -- is in the stream as the engine's own step where it has
+  one, and as an entry of the same form where it does not.
+* **What follows from a card and the board is not repeated:** an Event that moves fixed influence adds nothing
+  beyond the card's own action.
+* **Size:** the engine's raw decisions are 55 a turn on average and at most 97 in 76,000 turns, private ones
+  included ([`../log/P65_turn_history.md`](../log/P65_turn_history.md)); the count under this rule, the cap and
+  what happens on overflow are being settled before any engine change.
 * **No rule changes;** games and the behaviour digest unchanged; it lives in the state, as P59's record does, so
   search copies, dealt worlds, saved positions and the page carry it; the replay converter fills it.
 
 ## How the network reads it
 
-* **In the observation:** an appended block (a new `obs_features` bit) of 128 slots by 6 numbers -- present,
-  who, kind, the card or country it points at, a value, the play it belongs to: 768 floats. A seat without the
+* **In the observation:** an appended block (a new `obs_features` bit), one slot an entry holding the
+  micro-action's own fields and who acted. A seat without the
   bit reads exactly what it reads today.
-* **A small encoder, beside the grouped trunk, not in place of it.** Each entry becomes a token: its kind, who,
-  its place in the order, and the embedding of the card or country it points at, taken from that card's or
-  country's own row of the current observation. Two attention layers among the turn's tokens only -- at most
+* **A small encoder, beside the grouped trunk, not in place of it.** Each entry becomes a token: its decision type,
+  who, its place in the order, its sub-choice, and the embedding of the card or country it points at, taken from
+  that card's or country's own row of the current observation -- nothing in the token is specific to one kind
+  of action. Two attention layers among the turn's tokens only -- at most
   128 tokens of width 64 to 96, against J5's 195 tokens through three layers for every decision.
 * **Two read-outs, neither a mean:** a few learned queries attend over the tokens and join the trunk's input;
   and each country's head receives the tokens that point at that country, so "couped here by the opponent two
