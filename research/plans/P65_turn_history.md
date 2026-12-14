@@ -75,48 +75,48 @@ start.
 * **No rule changes;** games and the behaviour digest unchanged; it lives in the state, as P59's record does, so
   search copies, dealt worlds, saved positions and the page carry it; the replay converter fills it.
 
-## How the network reads it
+## Decided by the owner (2026-12-14)
 
-* **In the observation:** an appended block (a new `obs_features` bit), one slot an entry holding the
-  micro-action's own fields and who acted. A seat without the
-  bit reads exactly what it reads today.
-* **A small encoder, beside the grouped trunk, not in place of it.** Each entry becomes a token: its decision type,
-  who, its place in the order, its sub-choice, and the embedding of the card or country it points at, taken from
-  that card's or country's own row of the current observation -- nothing in the token is specific to one kind
-  of action. Two attention layers among the turn's tokens only -- at most
-  128 tokens of width 64 to 96, against J5's 195 tokens through three layers for every decision.
-* **Two read-outs, neither a mean:** a few learned queries attend over the tokens and join the trunk's input;
-  and each country's head receives the tokens that point at that country, so "couped here by the opponent two
-  plays ago" reaches the head that decides about that country.
-* **Its own step.** A warm-up and a lower rate for the new path, and per-update KL watched against the control
-  from the first read -- the two things J5 lacked.
-* **Zero-initialised read-ins**, so a trained network can be branched into it unchanged at step 0.
-* `last_play` is contained in it and is not used with it.
+* **The record** is the engine's public micro-actions as encoded, five bytes an entry (the micro-action and the
+  card being resolved), at most 192 a turn; past that the record stops for the turn and a flag in the
+  observation shows it, with no failure; it replaces the unused `ActionHistoryBuffer`.
+* **The three short cuts are deleted** (Missile Envy with one highest card, Blockade and Latin American Debt
+  Crisis with nothing to discard): the asked path is the only one, its sole answer played by the engine. Today
+  the taker's observation differs by whether the giver had a choice, which is not public; this closes it.
+* **Raw facts with each entry, no judgements of ours** ("level 1"): both sides' influence in the country the
+  entry points at, just before and just after, and DEFCON and VP at the time. A derived stamp (who controls,
+  the region's status) was refused: the network is to work out what a point meant, which needs the history and
+  the position to meet inside it.
+* **A memory the network writes itself** (a recurrent state) is the fully learned form and is not taken now: it
+  needs sequence training, the network run on the opponent's moves, and a memory in every dealt world of the
+  search.
 
-**Cost, to be measured before any run:** the rollout's forward and the update with the encoder at widths 64 and
-96, one and two layers, on the base's recipe; the bar is that a from-scratch run to the plateau stays within
-about a week of the GPU.
+## The network: history and position together
 
-## What is left out, on purpose
+* **Full attention over everything is out of reach.** J5 ran 195 tokens and was 16 times slower than the base;
+  with up to 192 history tokens the attention work is about four times that.
+* **A bounded form:** a small set of learned summary tokens (about 32) reads all the inputs -- the countries,
+  the cards, the globals and the turn's entries -- attention runs among the summary tokens only, and each
+  country's decision queries them. The cost grows with the number of inputs, not its square; nothing is
+  averaged, which was J5's read-out.
+* **The modest form:** the present network with a small encoder over the turn's entries beside it, read by
+  learned queries and by each country's head. It can be grown onto a trained network.
+* Either takes its own warm-up and step, with per-update KL watched against the control -- what J5 lacked.
 
-* **Earlier turns** (owner: almost nothing in them).
-* **Anything hidden or inferred:** no belief, no estimate of the opponent's hand.
-* **A full transformer over the board and the cards.** The encoder is over the turn's actions; J5's open
-  questions (its step, its read-out) can be asked of it later and separately.
-* **A change to the base's 3,824 floats.** Appended, as every block.
+## The order of experiments
 
-## How it would be tested
+| | what | where | decides |
+|:---|:---|:---|:---|
+| 0 | the two in-place probes already queued at the plateau: one play of memory, and width | GPU, about 12 h | whether a settled network takes up either at all |
+| 1 | the engine: the short cuts deleted, the record with its raw facts, the observation block; each accepted on games identical by seed | CPU | nothing runs on it before that |
+| 2 | playing the next rollout while the update runs (the profile's +55 to 60%), on the base's recipe from scratch to 1,750M or 3,500M against the base's own networks at those steps | GPU, 4 to 8 h, while 1 is built | whether every later run is a third cheaper |
+| 3 | an offline comparison on tens of millions of logged rows with the record: the game's outcome, the opponent's hidden hand and its next move on held-out games, and the cost of a forward, for the present network, the modest form and the bounded form at one or two sizes | GPU and CPU, hours | which form goes to training; a form that does not beat the present network there is dropped |
+| 4 | if the modest form survives: grown onto the plateau network, 2,400M against the line's own continuation | GPU, about 6 h | whether history moves a plateau |
+| 5 | one run from scratch of the chosen form with the record, the `coup_loss_slot` bit and a learning rate falling to 3e-5, read against the base at each doubling from 875M | GPU, days | the ceiling; stopped if behind the base at 7,000M |
+| 6 | after the representation is settled: the fresh-exploiter measure and the standing exploiter loop | | |
 
-0. **What the record says about the hand and the next move, before any trainer work:** on logged self-play, fit
-   the opponent's hidden hand and its next action from the observation with and without the turn's actions. It
-   bounds what the block can give; the fit with tokens also sizes the encoder.
-1. **In place at the plateau:** R226's 36,000M state branched into it, against R226's own continuation, beside
-   the `last_play` and width probes now queued. A gain there is evidence; none is not conclusive.
-2. **From scratch:** the base's recipe with it, the `coup_loss_slot` bit and a learning rate that goes on
-   falling to 3e-5, read against the base's own networks at each doubling (875M, 1,750M, ... all on disk).
-3. **Beside strength:** whether it presses after a forced play (people 30% against 22%, the network 25 to 26%
-   either way), restores a battleground just broken (people 50%, the network 27%), and how its choices move when
-   the tokens are removed.
+Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
+minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
 
 ## What it does not show
 
