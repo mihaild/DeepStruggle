@@ -117,6 +117,31 @@ always the fullest, so a resumed run will not match its old advantages to the la
 state's raw bytes over its full size (the anomaly fingerprint in `engine/src/invariant.cpp`, the state-to-bytes
 export in the bindings) and carry the same garbage, harmlessly for games.
 
+## B1 built (2026-12-14): the next rollout played while the update runs
+
+Agreed by the owner as the test that runs while the turn record is finished
+([`../plans/P65_turn_history.md`](../plans/P65_turn_history.md), the order of experiments). Built by the running
+session behind `--overlap-rollout`; CPU proofs done, the GPU acceptance and soaks wait for a free GPU, nothing
+merged or launched.
+
+* **The old attempt's race, found.** It alternated two rollout buffers; the second one's GAE graph was captured
+  the first time it filled, in the rollout thread, beside the first update, in the capture mode where any CUDA
+  sync from another thread invalidates the capture. It struck once a process, about half the time. Now one
+  buffer ever computes GAE, every graph is captured in the serial first rollout, and a capture during the
+  overlap raises.
+* **What changes in the training.** Update k starts from the weights after update k-1 on data played by the
+  weights before it: the data is one update stale, so the PPO ratio starts off 1 and the clip band covers two
+  updates; the stored values and bootstraps are one update older. Nothing is recomputed.
+* **Proved on the CPU:** with the flag off the run is bit for bit today's (every stored tensor, the network, the
+  reference, the optimizer, every metric over four iterations); with it on, the threaded run equals its two
+  phases run one after the other, and each rollout equals one collected by the weights of one update earlier.
+* **Expected:** about 0.7 to 0.8 s an iteration against 1.12 s, +40 to 60% on 117k steps a second; about 4 GB
+  more GPU memory, so one such run at a time.
+* **It needs a change in the bindings' C++** (the batch step releases the GIL while the environments step); not
+  in the WebAssembly build.
+* **The test:** the base's recipe from scratch with this one change, to 4,000M, read against the base's own
+  networks at 800M, 1,600M, 2,400M and 4,000M; adopted at 49% or over at the last two.
+
 **What it does not show.** The estimates are single measurements on one machine, the combined ones sums of
 parts; B1's and B2's effect on what the network learns is not measured here (twice the data an update read level
 late in [`P61_batch_and_lambda.md`](P61_batch_and_lambda.md)).
