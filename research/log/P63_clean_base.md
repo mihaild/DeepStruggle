@@ -249,6 +249,15 @@ parameters; 13.1 GB of GPU memory.
 |:---|---:|---:|---:|---:|---:|
 | 36,800M (+800M) | 51.5% | 50.3% / 50.3% | 71.8% / 72.8% | 65.9% / 67.2% | 50.1% / 50.7% |
 | 37,600M (+1,600M) | 49.2% | 50.2% / 49.2% | 73.2% / 73.5% | 66.0% / 67.2% | 50.1% / 50.4% |
+| 38,400M (+2,400M, the end) | 51.1% | 49.9% / 49.8% | 73.2% / 72.9% | 65.1% / 66.9% | 50.4% / 49.9% |
+
+**Level: 51.5%, 49.2%, 51.1% against R226's same window (mean 50.6%, each with a standard error near 0.8).**
+The one measure that leans the same way three times is B6's soup, 1.2 to 1.8 points lower at each read (about
+2.4 standard errors together, the one picked out of five measures; J1 and K1 do not agree with it).
+
+**Both probes: a settled network at 3e-5 takes up neither one play of memory nor twice the width in 2,400M.**
+Neither says what a network trained from the start with them would do: the widened units begin as copies that
+separate slowly at half the step, and the memory block begins as zero columns.
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.

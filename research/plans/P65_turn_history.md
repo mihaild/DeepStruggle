@@ -120,6 +120,12 @@ start.
 | 5 | one run from scratch of the chosen form with the record, the `coup_loss_slot` bit and a learning rate falling to 3e-5, read against the base at each doubling from 875M | GPU, days | the ceiling; stopped if behind the base at 7,000M |
 | 6 | after the representation is settled: the fresh-exploiter measure and the standing exploiter loop | | |
 
+**Step 0 done (2026-12-15): both level.** Over 2,400M from R226's 36,000M state, one play of memory read 50.2%,
+50.9%, 50.6% against R226's same windows and twice the width 51.5%, 49.2%, 51.1%; the memory block was read a
+little (the top choice changes in 1.9% of positions when it is zeroed); the wider network costs 12 to 14% of
+speed for 2.3 times the parameters ([`../log/P63_clean_base.md`](../log/P63_clean_base.md)). A settled network
+takes up neither in place, so step 4 is expected to show little and the weight rests on steps 3 and 5.
+
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
 
