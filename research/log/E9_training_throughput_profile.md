@@ -142,6 +142,21 @@ merged or launched.
 * **The test:** the base's recipe from scratch with this one change, to 4,000M, read against the base's own
   networks at 800M, 1,600M, 2,400M and 4,000M; adopted at 49% or over at the last two.
 
+**GPU acceptance and soaks passed, merged (2026-12-15).** The old race reproduced on the GPU exactly as traced
+(the capture invalidated by the other thread's sync; clean with thread-local captures); the threaded run equals
+the serial one bit for bit at learning rate 0 in all four combinations of fast copies and compilation; 3,000
+iterations at the base's shape with no CUDA error and the actor exact in every window. One real fault found by
+the GPU tests and fixed: with the device given as plain "cuda" no overlapped update ran on the GPU at all.
+
+* **Speed, measured: 1.30 to 1.42 times the serial rate** (112.2k against 79.2k to 86.2k steps a second in the
+  soak harness, whose serial rate is below the trainer's 117k, so the ratio is the reading), not the 1.55 to
+  1.6 estimated. The rollout, slowed by sharing the GPU and the GIL with the update, is the whole critical path
+  (1.155 s of a 1.16 s iteration; the update takes 0.84 s and always finishes first).
+* **Memory:** 17.5 GB allocated and 22.6 GB reserved against 12.0 and 14.7 serial: one such run fits the card.
+* **The test launched:** `E9-A52-R227-S45`, the base's recipe and training view from scratch with the overlap,
+  to 4,000M. The base itself ran before the three short cuts were deleted, so its view is matched up to that
+  (about 0.15 observations a game).
+
 **What it does not show.** The estimates are single measurements on one machine, the combined ones sums of
 parts; B1's and B2's effect on what the network learns is not measured here (twice the data an update read level
 late in [`P61_batch_and_lambda.md`](P61_batch_and_lambda.md)).
