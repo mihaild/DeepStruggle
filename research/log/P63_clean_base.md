@@ -239,5 +239,15 @@ zeroed at 38,400M, on 8,257 positions: mean KL 0.0012 (median 0.0002), the top c
 moves by 0.0062 on average. The network has begun to read the block a little in 2,400M and nothing measurable
 came of it: one play of memory does not move the plateau at this learning rate.
 
+**(b) Width**, `E9-A48-R219-S45@28800M+R226@36000M+A51` (projections 256 to 512, the fusion trunk 480 to 960;
+2.97M to 6.70M parameters; launched 2026-12-15 00:45 UTC after a first start that failed on a device mix-up in
+the widening, fixed). The widened network equals the old one to 5e-14; at +45M every training number equals
+R226's. Speed alone on the GPU: 99.9k steps a second against 113.7k, about 12% slower for 2.3 times the
+parameters; 13.1 GB of GPU memory.
+
+| step | against R226's same window | against R226's 36,000M SWA: probe / R226 | J1's best: probe / R226 | B6's soup: probe / R226 | K1: probe / R226 |
+|:---|---:|---:|---:|---:|---:|
+| 36,800M (+800M) | 51.5% | 50.3% / 50.3% | 71.8% / 72.8% | 65.9% / 67.2% | 50.1% / 50.7% |
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
