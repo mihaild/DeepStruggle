@@ -433,9 +433,13 @@ def grow_macro_optimizer_state(saved: Dict[str, Any], names: Sequence[str], size
 
 #: P65's record readers (ai/models/record_encoder.py, LadderNet --ladder-record-*): every module the modest form adds.
 RECORD_MODULES = ("record_enc.", "rec_queries", "rec_trunk_read.", "rec_trunk_out.", "rec_country_q.",
-                  "rec_country_read.", "rec_country_out.")
+                  "rec_country_read.", "rec_country_out.",
+                  # the readers without attention: the entity scatter and the GRU
+                  "rec_scatter.", "rec_scatter_country.", "rec_scatter_card.", "rec_scatter_global.",
+                  "rec_scatter_out.", "rec_scatter_head.", "rec_gru.", "rec_gru_out.", "rec_gru_head.")
 #: Its read-ins, which the grown network must start at zero (each ADDED to an existing pre-activation).
-RECORD_READ_INS = ("rec_trunk_out.weight", "rec_trunk_out.bias", "rec_country_out.weight", "rec_country_out.bias")
+RECORD_READ_INS = tuple(f"{m}.{w}" for m in ("rec_trunk_out", "rec_country_out", "rec_scatter_out", "rec_scatter_head",
+                                             "rec_gru_out", "rec_gru_head") for w in ("weight", "bias"))
 
 
 def _strip_side(key: str) -> str:
@@ -444,7 +448,8 @@ def _strip_side(key: str) -> str:
 
 def grow_record_state_dict(saved: Mapping[str, torch.Tensor], target: Mapping[str, torch.Tensor]
                            ) -> Dict[str, torch.Tensor]:
-    """The state dict of `target` -- the saved network with the turn record's modest form added (`--ladder-record-*`,
+    """The state dict of `target` -- the saved network with a turn-record reader added (the modest form, the entity
+    scatter or the GRU: `--ladder-record-*`,
     the TURN_RECORD observation bit) -- that computes exactly what the saved network did: every saved tensor kept, the
     record modules as `target` initialised them, the read-ins at zero (they are added to the fusion's and the
     per-country head's pre-activations, so the sum is the saved one bit for bit), and the observation-feature buffers

@@ -512,6 +512,9 @@ def build_parser() -> argparse.ArgumentParser:
     hf.add_argument("--history-data-seed", type=int, default=0, help="The stream's order (game shuffles, draws).")
     hf.add_argument("--history-train-games", type=int, default=None, help="Train on this many games (data scaling).")
     hf.add_argument("--history-output-root", type=str, default=None, help="Default: the shared checkpoint tree.")
+    hf.add_argument("--history-record-bucket", type=int, default=128,
+                    help="The one static record length every record form trains and is read at (a longer record cut "
+                         "with the overflow flag set).")
     hf.add_argument("--history-references", type=str, default=None,
                     help="ai.eval.history_references' JSON: its positions are also read alone (ref_* readings).")
 
@@ -2275,7 +2278,8 @@ def main():
                              workers=args.history_workers, envs=args.history_envs,
                              buffer_rows=args.history_buffer_rows, data_seed=args.history_data_seed,
                              train_games=args.history_train_games, device=args.device,
-                             output_root=args.history_output_root, references=args.history_references),
+                             output_root=args.history_output_root, references=args.history_references,
+                             record_bucket=args.history_record_bucket),
             description=args.description or "",
             cli={k: v for k, v in vars(args).items() if k in hf_flags})
     elif args.mode == "online-distill":

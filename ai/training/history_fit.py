@@ -5,7 +5,9 @@ self-play replayed, every row in the superset observation, each student reading 
 the same rows in the same order. Each student is its own run (a conforming `--run-name`, its own directory and
 `metadata.json`), given by `--history-candidate RUN_NAME|LR|SEED|SETTINGS` where SETTINGS are LadderNet settings over
 the teacher's own (R226's, so the plain student is A48) and `features=+turn_record` / `+last_play` for the blocks it
-reads; `init=<path>` continues a fitted student's weights instead (grown into the record's modest form when its
+reads (a record reader: the attention encoder `record_layers=...`, the summary path `summary_tokens=...`, the entity
+scatter `record_scatter_dim=...`, the GRU `record_gru_dim=...`; every one at the static record length
+`record_bucket`, 128); `init=<path>` continues a fitted student's weights instead (grown into the record's modest form when its
 settings add it: `ai/models/grow.py grow_record_state_dict`, the same function at step 0).
 
 Per side (two independent networks, owner 2026-11-26): each side's rows go through its own network only, with its own
@@ -46,6 +48,7 @@ import torch.nn.functional as F
 
 from ai.models.grow import grow_record_state_dict
 from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
+from ai.models.record_encoder import set_record_bucket
 from ai.training.generic_trainer import _resolve_run_dir
 from ai.training.history_rows import (ACTIONS, BASE_WIDTH, FEATURES_A48, HEADLINE, KIND_OPP_CARD, KIND_OPP_USE,
                                       KIND_OWN, LAST_PLAY, PASS, RECORD_OFFSET, RECORD_WIDTH, TURN_RECORD, USES,
@@ -129,6 +132,9 @@ class HistoryFitConfig:
     device: str = "cuda"
     #: Where the run directories go (each `<run_name>_<timestamp>`); None: the shared checkpoint tree.
     output_root: Optional[str] = None
+    #: The one static record length every record form trains and is read at (owner's plan 2026-12-15: 128; a longer
+    #: record is cut with the overflow flag set, `set_record_bucket`; none of the P65 set's 134.8M rows is).
+    record_bucket: int = 128
     #: `ai.eval.history_references`' output: its positions (game, step) are also read alone (`ref_*`), so a student
     #: is placed between the references on exactly their positions.
     references: Optional[str] = None
@@ -189,7 +195,7 @@ def side_outputs(net: LadderNet, use: UseHead, obs: torch.Tensor, mask: torch.Te
 class Student:
     """A candidate's network, its use heads, one AdamW per side, and its run directory."""
 
-    def __init__(self, cand: Candidate, base: Dict[str, Any], dev: torch.device) -> None:
+    def __init__(self, cand: Candidate, base: Dict[str, Any], dev: torch.device, record_bucket: int = 128) -> None:
         self.cand = cand
         cfg = {**base, **cand.settings, "obs_features": cand.features, "opp_card_aux": True, "opp_hand_aux": True}
         unknown = sorted(set(cand.settings) - set(LadderNet.__init__.__code__.co_varnames))
@@ -207,6 +213,8 @@ class Student:
                 self.model.load_state_dict(saved, strict=True)
             else:
                 self.model.load_state_dict(grow_record_state_dict(saved, target), strict=True)
+        if cand.features & TURN_RECORD:
+            set_record_bucket(self.model, record_bucket)
         hidden = int(self.cfg["hidden_dim"])
         self.use: List[UseHead] = [UseHead(hidden).to(dev), UseHead(hidden).to(dev)]
         for s, head in enumerate(self.use):
@@ -400,7 +408,7 @@ def run_history_fit(cfg: HistoryFitConfig, description: str, cli: Optional[Dict[
     names = [c.run_name for c in cfg.candidates]
     if len(set(names)) != len(names):
         raise SystemExit("two candidates share a run name")
-    students = [Student(c, base, dev) for c in cfg.candidates]
+    students = [Student(c, base, dev, cfg.record_bucket) for c in cfg.candidates]
     meta_path = pathlib.Path(cfg.dataset + ".meta.json")
     data_meta = json.loads(meta_path.read_text()) if meta_path.exists() else None
     stamp = time.strftime("%Y%m%d_%H%M%S")

@@ -43,7 +43,7 @@ import ts_engine as ts
 from ai.models.coldwar_net_v2 import (STATIC_BOARD_SLOTS, STATIC_CARD_SLOTS,
                                       ColdWarNetV2, pad_mask, static_input_mask)
 from ai.models.token_transformer import RMSNorm, TokenTransformer
-from ai.models.record_encoder import RECORD_WIDTH, Block, CrossRead, RecordEncoder
+from ai.models.record_encoder import RECORD_WIDTH, Block, CrossRead, RecordEncoder, RecordGRU, RecordScatter
 from ai.models.head_registry import HEAD_NORMS, NORM_HEADS, SIDE_HEAD_MODULES, SIDE_HEADS_COPY, SIDE_NET_COPY
 from ai.models.hyperspherical import SphereTrunk
 from bindings.action_encoder import ActionEncoder
@@ -408,6 +408,10 @@ class LadderNet(ColdWarNetV2):
                  summary_tokens: int = 0,
                  summary_reads: int = 1,
                  summary_rounds: int = 0,
+                 record_scatter_dim: int = 0,
+                 record_scatter_proj: int = 64,
+                 record_gru_dim: int = 0,
+                 record_gru_scatter: bool = False,
                  **kwargs: Any) -> None:
         if input_mode not in INPUT_MODES:
             raise ValueError(f"input_mode must be one of {INPUT_MODES}; got {input_mode!r}")
@@ -439,16 +443,28 @@ class LadderNet(ColdWarNetV2):
         # grow_record_state_dict). The bounded form (--ladder-summary-tokens) is the main path: learned summary tokens
         # read every input (countries, cards, the globals, the record's entries), attend among themselves, and are read
         # by the trunk (flattened, no pooling) and by each country's and card's head.
+        # Two readers without attention (P65 G1, the cost line): the ENTITY SCATTER (--ladder-record-scatter-dim):
+        # each entry's embedding through a small MLP, summed into the row of the country it points at, of the cards it
+        # names or resolves and a global row, the three blocks entering as further grouped projections; and the
+        # RECURRENT reader (--ladder-record-gru-dim): a single-layer GRU over the entries in order, its final state read
+        # into the trunk (and, --ladder-record-gru-scatter, every step's state summed into its country for that head).
+        # Both read in through zero Linears added to existing pre-activations, as the modest form.
         has_record = bool(int(obs_features) & TURN_RECORD_BIT)
-        if (record_layers or summary_tokens) and not has_record:
+        readers = [k for k, on in (("record_layers", record_layers), ("summary_tokens", summary_tokens),
+                                   ("record_scatter_dim", record_scatter_dim), ("record_gru_dim", record_gru_dim)) if on]
+        if len(readers) > 1:
+            raise ValueError(f"one record reader at a time, not {readers}")
+        if readers and not has_record:
             raise ValueError("the record readers read the TURN_RECORD block: give the turn_record observation feature")
-        if has_record and not (record_layers or summary_tokens):
-            raise ValueError("the TURN_RECORD block holds identities a network must embed: it is read only by the "
-                             "record encoder (--ladder-record-layers) or the summary path (--ladder-summary-tokens); "
-                             "refused rather than read as numbers")
+        if has_record and not readers:
+            raise ValueError("the TURN_RECORD block holds identities a network must embed: it is read only by a record "
+                             "reader (--ladder-record-layers, --ladder-summary-tokens, --ladder-record-scatter-dim, "
+                             "--ladder-record-gru-dim); refused rather than read as numbers")
         if (record_layers or summary_tokens) and record_dim <= 0:
             raise ValueError("the record readers need a positive --ladder-record-dim")
-        if record_layers or summary_tokens:
+        if record_gru_scatter and not record_gru_dim:
+            raise ValueError("--ladder-record-gru-scatter scatters the GRU's states: give --ladder-record-gru-dim")
+        if readers:
             if input_mode != "grouped" or token_layers or token_main or side_heads:
                 raise ValueError("the record readers are built on the grouped input without token layers or "
                                  "--ladder-side-heads (use --ladder-side-nets)")
@@ -583,6 +599,9 @@ class LadderNet(ColdWarNetV2):
         self.macro_influence = bool(macro_influence)
         self.pe_macro: nn.Sequential | None = None
         self.tok_empty_slot: nn.Parameter | None = None
+        self.record_scatter_dim = int(record_scatter_dim)
+        self.record_scatter_proj = int(record_scatter_proj) if record_scatter_dim else 0
+        self.record_gru_dim = int(record_gru_dim)
         self.record_layers = int(record_layers)
         self.record_dim = int(record_dim) if (record_layers or summary_tokens) else 0
         self.record_heads = int(record_heads)
@@ -760,9 +779,21 @@ class LadderNet(ColdWarNetV2):
             self.rec_queries = nn.Parameter(torch.randn(int(record_queries), r) * 0.02)
             self.rec_trunk_read = CrossRead(r, self.record_heads)
             # Added to the fusion layer's pre-activation; zero, so the network without the record is unchanged.
-            self.rec_trunk_out = nn.Linear(int(record_queries) * r, hidden_dim)
-            nn.init.zeros_(self.rec_trunk_out.weight)
-            nn.init.zeros_(self.rec_trunk_out.bias)
+            self.rec_trunk_out = _zero_linear(int(record_queries) * r, hidden_dim)
+        self.rec_scatter: RecordScatter | None = None
+        self.rec_gru: RecordGRU | None = None
+        if self.record_scatter_dim:
+            sd_, sp = self.record_scatter_dim, self.record_scatter_proj
+            self.rec_scatter = RecordScatter(sd_)
+            # The three summed blocks as further grouped projections; their concatenation enters the fusion's
+            # pre-activation through a zero Linear.
+            self.rec_scatter_country = _mlp(84 * sd_, sp)
+            self.rec_scatter_card = _mlp(110 * sd_, sp)
+            self.rec_scatter_global = _mlp(sd_, sp)
+            self.rec_scatter_out = _zero_linear(3 * sp, hidden_dim)
+        if self.record_gru_dim:
+            self.rec_gru = RecordGRU(self.record_gru_dim)
+            self.rec_gru_out = _zero_linear(self.record_gru_dim, hidden_dim)
 
         # Per-entity heads at *this* token width. v2 hard-codes 64, which would silently build
         # the wrong shape for any other entity_dim.
@@ -827,6 +858,15 @@ class LadderNet(ColdWarNetV2):
         self.rec_country_q: nn.Linear | None = None
         self.rec_country_read: CrossRead | None = None
         self.rec_country_out: nn.Linear | None = None
+        self.rec_scatter_head: nn.Linear | None = None
+        self.rec_gru_head: nn.Linear | None = None
+        if self.record_scatter_dim and self.pe_country_or_none() is not None:
+            # Each country's summed entries into its own head, zero.
+            self.rec_scatter_head = _zero_linear(self.record_scatter_dim, self.per_entity_heads)
+        if record_gru_scatter:
+            if self.pe_country_or_none() is None:
+                raise ValueError("--ladder-record-gru-scatter feeds the per-country head; this network has none")
+            self.rec_gru_head = _zero_linear(self.record_gru_dim, self.per_entity_heads)
         if record_country_read:
             if self.pe_country_or_none() is None:
                 raise ValueError("--ladder-record-country-read feeds the per-country head; this network has none")
@@ -1473,6 +1513,10 @@ class LadderNet(ColdWarNetV2):
                 "record_queries": 0 if self.rec_queries is None else int(self.rec_queries.shape[0]),
                 "record_country_read": self.rec_country_read is not None}
                if self.record_layers and not self.summary_tokens else {}),
+            **({"record_scatter_dim": self.record_scatter_dim, "record_scatter_proj": self.record_scatter_proj}
+               if self.record_scatter_dim else {}),
+            **({"record_gru_dim": self.record_gru_dim, "record_gru_scatter": self.rec_gru_head is not None}
+               if self.record_gru_dim else {}),
             **({"summary_tokens": self.summary_tokens, "summary_reads": self.summary_reads,
                 "summary_rounds": self.summary_rounds, "record_dim": self.record_dim,
                 "record_heads": self.record_heads, "record_layers": self.record_layers}
@@ -1547,7 +1591,7 @@ class LadderNet(ColdWarNetV2):
             return base
 
         h_board, board_nodes, h_cards, card_nodes = tokens[:4]
-        country_add = self._record_country_term(tokens)
+        country_add = tokens[4] if len(tokens) > 4 else None
         if not self.head_static:
             board_nodes = self._dynamic_slice(board_nodes, STATIC_BOARD_SLOTS)
             card_nodes = self._dynamic_slice(card_nodes, STATIC_CARD_SLOTS)
@@ -1668,14 +1712,11 @@ class LadderNet(ColdWarNetV2):
                     t_out = self._token_path(board_raw, card_raw, glob, b)
                     tok_country, tok_cards = t_out[:, 1:85], t_out[:, 85:]
                     pre = torch.cat([pre, t_out[:, 0]], dim=-1)
-            if self.rec_trunk_read is not None and self.rec_queries is not None and self.rec_trunk_out is not None:
-                assert rec is not None
-                with self._record_autocast(obs):
-                    q = self.rec_queries.unsqueeze(0).expand(b, -1, -1).to(rec[0].dtype)
-                    read = self.rec_trunk_read(q, rec[0], rec[1]).reshape(b, -1)
-                # The read-in is added to the fusion's pre-activation: zero, and the network is the one without it.
+            trunk_add, country_add = self._record_read_ins(obs, board_raw, rec, b)
+            if trunk_add is not None:
+                # The read-ins are added to the fusion's pre-activation: zero, and the network is the one without them.
                 first, norm, act = self.fusion_in[0], self.fusion_in[1], self.fusion_in[2]
-                h = act(norm(first(pre) + self.rec_trunk_out(read.to(pre.dtype))))
+                h = act(norm(first(pre) + trunk_add.to(pre.dtype)))
             else:
                 h = self.fusion_in(pre)
             if self.raw_tokens:
@@ -1694,9 +1735,9 @@ class LadderNet(ColdWarNetV2):
                     tok_b = torch.cat([tok_b, tok_country], dim=-1)
                     tok_c = torch.cat([tok_c, tok_cards], dim=-1)
                 tokens = (tok_b, b_nodes, tok_c, c_nodes)
-                if rec is not None:
-                    # The record's tokens and their validity ride after the four the heads always read.
-                    tokens = tokens + (rec[0], rec[1].to(rec[0].dtype))
+                if country_add is not None:
+                    # The per-country head's record read-in rides after the four tokens the heads always read.
+                    tokens = tokens + (country_add,)
 
         else:  # entity
             board_nodes = obs[:, :self.BOARD_SIZE].view(b, 84, self.board_features)
@@ -1760,8 +1801,8 @@ class LadderNet(ColdWarNetV2):
         enc = self.record_enc
         assert enc is not None
         with self._record_autocast(board_raw):
-            countries = self.sum_country_in(board_raw.view(b, 84, self.row_features)) + enc.country_id[:84]
-            cards = self.sum_card_in(card_raw.view(b, 110, self.card_features)) + enc.card_id[1:]
+            countries = self.sum_country_in(board_raw.view(b, 84, self.row_features)) + enc.embed.country_id[:84]
+            cards = self.sum_card_in(card_raw.view(b, 110, self.card_features)) + enc.embed.card_id[1:]
             inputs = torch.cat([countries, cards, self.sum_global_in(glob).unsqueeze(1), rec[0].to(countries.dtype)],
                                dim=1)
             valid = torch.cat([rec[1].new_ones(b, 84 + 110 + 1), rec[1]], dim=1)
@@ -1777,17 +1818,46 @@ class LadderNet(ColdWarNetV2):
         dt = board_raw.dtype
         return summ.to(dt), tok_country.to(dt), tok_cards.to(dt)
 
-    def _record_country_term(self, tokens: tuple[torch.Tensor, ...]) -> torch.Tensor | None:
-        """The per-country head's record read-in (B, 84, k), added to its first layer's pre-activation, or None."""
-        if self.rec_country_read is None or self.rec_country_q is None or self.rec_country_out is None:
-            return None
-        enc = self.record_enc
-        assert enc is not None and len(tokens) > 5
-        rows = tokens[1]
-        with self._record_autocast(rows):
-            q = self.rec_country_q(rows) + enc.country_id[:84]
-            r = self.rec_country_read(q, tokens[4].to(q.dtype), tokens[5] > 0.5)
-        return self.rec_country_out(r.to(rows.dtype))
+    def _record_read_ins(self, obs: torch.Tensor, board_raw: torch.Tensor,
+                         rec: tuple[torch.Tensor, torch.Tensor] | None, b: int
+                         ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        """(the trunk's record read-in (B, hidden), the per-country head's (B, 84, k)), each None where the network
+        reads none: the modest form's queries and cross-attention, the scatter's blocks, the GRU's states. Every
+        read-in ends in a zero-initialised Linear."""
+        trunk: torch.Tensor | None = None
+        country: torch.Tensor | None = None
+        dt = board_raw.dtype
+        static = static_routing()
+        if self.rec_trunk_read is not None and self.rec_queries is not None and self.rec_trunk_out is not None:
+            assert rec is not None
+            with self._record_autocast(obs):
+                q = self.rec_queries.unsqueeze(0).expand(b, -1, -1).to(rec[0].dtype)
+                read = self.rec_trunk_read(q, rec[0], rec[1]).reshape(b, -1)
+            trunk = self.rec_trunk_out(read.to(dt))
+        if self.rec_country_read is not None and self.rec_country_q is not None and self.rec_country_out is not None:
+            enc = self.record_enc
+            assert enc is not None and rec is not None
+            rows = board_raw.view(b, 84, self.row_features)
+            with self._record_autocast(rows):
+                q = self.rec_country_q(rows) + enc.embed.country_id[:84]
+                r = self.rec_country_read(q, rec[0].to(q.dtype), rec[1])
+            country = self.rec_country_out(r.to(dt))
+        block = obs[:, self.RECORD_OFFSET:self.RECORD_OFFSET + RECORD_WIDTH]
+        if self.rec_scatter is not None:
+            countries, cards, glob = self.rec_scatter(block, static)
+            parts = torch.cat([self.rec_scatter_country(countries.reshape(b, -1)),
+                               self.rec_scatter_card(cards.reshape(b, -1)), self.rec_scatter_global(glob)], dim=-1)
+            trunk = self.rec_scatter_out(parts)
+            if self.rec_scatter_head is not None:
+                country = self.rec_scatter_head(countries)
+        if self.rec_gru is not None:
+            final, steps, _present, where = self.rec_gru(block, static)
+            trunk = self.rec_gru_out(final)
+            if self.rec_gru_head is not None:
+                n, d = steps.shape[1], steps.shape[2]
+                rows_ = steps.new_zeros(b, 85, d).scatter_add_(1, where.unsqueeze(-1).expand(b, n, d), steps)
+                country = self.rec_gru_head(rows_[:, :84])
+        return trunk, country
 
     @torch.no_grad()
     def project_weights(self) -> None:
@@ -1843,6 +1913,14 @@ SIDE_ROW_FNS: Dict[str, RowFn] = {"forward": _forward_one, "forward_with_risk": 
 #: is_scoring and ACTIVE_CARD. The split is what makes a lookup natural: 8..13 say what a card IS
 #: (key material), 0..7 say where it currently is (the value being retrieved).
 CARD_LOCATION_SLOTS: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7)
+
+
+def _zero_linear(in_width: int, out_width: int) -> nn.Linear:
+    """A read-in: a Linear at zero, ADDED to an existing pre-activation, so the network is the one without it."""
+    lin = nn.Linear(in_width, out_width)
+    nn.init.zeros_(lin.weight)
+    nn.init.zeros_(lin.bias)
+    return lin
 
 
 def _mlp(in_width: int, out_width: int) -> nn.Sequential:
@@ -2037,6 +2115,12 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
 
 def _record_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any]:
     """P65's record readers, from their weights (the head count from `record_enc.heads_buf`)."""
+    if "rec_scatter.tail.weight" in sd:
+        return {"record_scatter_dim": int(sd["rec_scatter.tail.weight"].shape[0]),
+                "record_scatter_proj": int(sd["rec_scatter_global.0.weight"].shape[0])}
+    if "rec_gru.tail.weight" in sd:
+        return {"record_gru_dim": int(sd["rec_gru.tail.weight"].shape[0]),
+                "record_gru_scatter": "rec_gru_head.weight" in sd}
     if "record_enc.heads_buf" not in sd:
         return {}
     layers = len({k.split(".")[2] for k in sd if k.startswith("record_enc.blocks.")})

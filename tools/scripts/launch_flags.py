@@ -185,7 +185,7 @@ UNCHECKED_BY_DESIGN = frozenset({
     "history_dataset", "history_candidate", "history_rows", "history_batch", "history_warmup_frac",
     "history_final_lr_frac", "history_eval_every", "history_eval_split", "history_eval_games", "history_final_split",
     "history_final_games", "history_workers", "history_envs", "history_buffer_rows", "history_data_seed",
-    "history_train_games", "history_output_root", "history_references",
+    "history_train_games", "history_output_root", "history_references", "history_record_bucket",
 })
 
 

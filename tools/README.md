@@ -926,8 +926,12 @@ PYTHONPATH=.:build/release python tools/train.py --mode history-fit --warmup-che
     --history-candidate "E9-A<m>-R<n>-S1|3e-4|1|record_layers=2,record_dim=128,record_queries=4,record_country_read=true,features=+turn_record"
 ```
 
-Each student trains from scratch (or from `init=<history_fit_final.pt>`, grown into the record's modest form when its
-settings add it) per side, AdamW with a 2% warm-up and a cosine to 0.1x, batch 8,192; losses: KL to R226's policy on
+The record forms: the attention encoder (`record_layers`, `record_dim`, `record_queries`, `record_country_read`), the
+summary path (`summary_tokens`, `summary_reads`, `summary_rounds`, `entity_proj_dim=0`), the entity scatter
+(`record_scatter_dim`, `record_scatter_proj`: entries summed into their country's, cards' and a global row, no
+attention) and the GRU (`record_gru_dim`, `record_gru_scatter`: its final state into the trunk, its step states into
+their countries' head); every one reads the record at one static length, `--history-record-bucket` (128). Each student
+trains from scratch (or from `init=<history_fit_final.pt>`, grown into a record reader when its settings add it) per side, AdamW with a 2% warm-up and a cosine to 0.1x, batch 8,192; losses: KL to R226's policy on
 its own decisions (a check), win MSE, the opponent's hand (P59's head and prior), its next card, its use. Readings in
 `history_fit_metrics.jsonl` every `--history-eval-every` rows on `--history-eval-games` dev games, the whole test split
 at the end, each with the record zeroed too.
