@@ -173,6 +173,10 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   three evaluations. In 30,519 decision states the non-decider's slot is 1 in 5.6%, nearly all of it public
   structure. The fit zeroes it on non-mover rows. A gate in the engine would change what trained critics and
   the search read, so it needs a feature bit; the owner's call.
+  **Owner (2026-12-15): the non-decider reads 0 there, and the fix is made whatever it costs -- "current model
+  essentially cheats".** Built as a feature bit of no width, the default for new from-scratch runs; its effect
+  measured by two searched matches, one side with the bit and one without (the site's search player, and R226's
+  last network under the same search). Raw-network play reads only the decider's view and cannot change.
 
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
