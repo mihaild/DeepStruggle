@@ -166,8 +166,13 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   forward runs at batch 1,024 under fixed shapes.
 * **GPU: 10 to 12 hours** with contingency, after the overlap test.
 * **Found on the way:** one global (whether the mover may stop early) is copied into the non-mover's view
-  whatever the perspective, and depends on the mover's hand. No consumer reads a non-mover view today; the fit
-  zeroes it; gating it in the engine is the owner's call.
+  whatever the perspective, and its value can depend on the mover's hand (UN Intervention's card choice; a pass
+  legal only with no playable card -- about 0.4 times a game). **It is read today**, contrary to the first
+  report: the afterstate critic's rows are observed from the side that has just acted, and the rollout root's
+  leaves from the root mover's side, often at the opponent's decision; so are the tree searches' leaves and
+  three evaluations. In 30,519 decision states the non-decider's slot is 1 in 5.6%, nearly all of it public
+  structure. The fit zeroes it on non-mover rows. A gate in the engine would change what trained critics and
+  the search read, so it needs a feature bit; the owner's call.
 
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
