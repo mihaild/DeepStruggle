@@ -19,8 +19,8 @@ first 2% of the rows, a cosine to 0.1x by the end, batch 8,192, clip 1.0; the lo
   card (`ai.training.opponent_heads`);
 * the opponent's next card (its card-play openings, seen by the other side): P59's card head, cross-entropy (a pass
   carries no card and is left out);
-* how the opponent uses its card (its play-mode decisions, seen by the other side): a per-side head on the trunk, six
-  classes (`history_rows.USES`).
+* how the opponent uses its card (its play-mode decisions, seen by the other side): a per-side head on the trunk, seven
+  classes (`history_rows.USES`: the five play modes, a decline, UN Intervention played with it).
 
 Readings (`evaluate`), on a fixed set of dev or test games, per AR bucket (headline / AR1 / AR2-4 / AR5+): the hand's
 log loss per pool card and log P(true hand) (`conditional_bernoulli_log_prob`, batched here), separately on all rows and

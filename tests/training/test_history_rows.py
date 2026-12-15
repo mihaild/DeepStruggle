@@ -193,6 +193,10 @@ def test_the_stream_gives_every_row_once(dataset: str) -> None:
     assert total == len(single) and keys == set(single)
 
 
+def test_un_intervention_is_card_32() -> None:
+    assert "UN Intervention" in str(ts.CardData.get_card_name(H.UN_INTERVENTION_CARD))
+
+
 def test_splits_and_columns() -> None:
     counts = {s: 0 for s in H.SPLITS}
     for seed in range(20000):

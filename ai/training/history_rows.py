@@ -78,12 +78,17 @@ KINDS = ("own", "opp_card", "opp_use")
 #: The opponent's card class of a pass (CONFIRM_DONE at a card choice).
 PASS = 110
 #: The flat play-mode block: EVENT, SPACE, OPS_INFLUENCE, OPS_COUP, OPS_REALIGN; a play-mode decision can also be
-#: declined (CONFIRM_DONE: Grain Sales' drawn card returned, ...), the use class `DECLINE`.
+#: declined (CONFIRM_DONE: Grain Sales' drawn card returned, ...), the use class `DECLINE`, or answered by playing UN
+#: Intervention with the card (its card slot), the class `UN_INTERVENTION`.
 PLAY_MODE_OFFSET = 110
 PLAY_MODES = 5
 CONFIRM_DONE = 208
 DECLINE = PLAY_MODES
-USES = PLAY_MODES + 1
+#: UN Intervention is card 32 (engine/include/ts/constants.hpp card_ids); flat card slots are card id - 1.
+UN_INTERVENTION_CARD = 32
+UN_INTERVENTION_ACTION = UN_INTERVENTION_CARD - 1
+UN_INTERVENTION = PLAY_MODES + 1
+USES = PLAY_MODES + 2
 ACTIONS = 220
 SELECT_CARD = int(ts.DecisionType.SELECT_CARD)
 SELECT_PLAY_MODE = int(ts.DecisionType.SELECT_PLAY_MODE)
@@ -266,6 +271,8 @@ def replay_rows(games: Sequence[Game], envs: int = 256) -> Iterator[Dict[str, np
                         use = a - PLAY_MODE_OFFSET
                     elif a == CONFIRM_DONE:
                         use = DECLINE
+                    elif a == UN_INTERVENTION_ACTION:
+                        use = UN_INTERVENTION
                     else:
                         raise ReplayError(f"play-mode decision answered by flat action {a}")
                     opp["kind"][r] = KIND_OPP_USE
