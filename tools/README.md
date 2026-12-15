@@ -998,6 +998,12 @@ its own decisions (a check), win MSE, the opponent's hand (P59's head and prior)
 `history_fit_metrics.jsonl` every `--history-eval-every` rows on `--history-eval-games` dev games, the whole test split
 at the end, each with the record zeroed too.
 
+`tools/scripts/history_cost_bench.py` times each form's rollout forward (batch 1,024) and compiled update (batch
+32,768), its memory, and the runner's step with the record block, scaled to R226's measured iteration (predicted
+trainer steps/s); `tools/scripts/history_fit_read.py` prints the table and the pre-registered rule from the fits'
+final test readings (`--history-references` gives each student `ref_*` readings on the references' own positions),
+the references and the cost bench.
+
 ## 5. `tools/inspect_checkpoints.py` (Checkpoint Registry Inspector)
 
 Lists every `.pt` under a directory (default: the shared data tree's `checkpoints/`) with size, date
