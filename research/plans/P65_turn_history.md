@@ -184,6 +184,10 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   self-play states, so there it reflects the real one. In play it is a mismatch between what the critic was
   trained on and what the search shows it, not hidden information.
 
+**Step 2 done (2026-12-15): the overlap is not adopted.** From scratch on the base's recipe it read 40.0% at
+800M and 43.2% at 1,600M against the base at the same steps, at 1.4 to 1.5 times the speed, and was stopped
+under its rule ([`../log/E9_training_throughput_profile.md`](../log/E9_training_throughput_profile.md)).
+
 **Step 3 built (2026-12-15); two cheaper readers added before the cost bench.** All 200,000 games replay on
 the merged engine (134.8M rows); the record at a row is 30 entries at the median, 72 at the 99th percentile, 114
 at most, so the readers take one static bucket of 128 entries, which cuts no row seen. In a CPU smoke the

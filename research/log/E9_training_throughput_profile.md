@@ -163,6 +163,7 @@ side, its 80M SWA against the base's at the same step:
 | step | against the base's same window | J1's best: B1 / base | B6's soup: B1 / base | steps a second: B1 / base |
 |:---|---:|---:|---:|---:|
 | 800M | 40.0% | 20.9% / 27.6% | 18.6% / 22.2% | 148.6k / 98.3k |
+| 1,600M | 43.2% | 32.2% / 36.4% | 25.8% / 30.6% | 149.6k / 106.7k |
 
 About 70 Elo behind at equal steps, both seats alike (-10.5 as US, -9.6 as USSR against the base's own balance).
 Over 0 to 800M its approximate KL an update is 0.0076 against the base's 0.0017 and its clip fraction 0.230
@@ -174,6 +175,11 @@ predates the 10% of speed-ups. The rule's stop check is at 1,600M (under 45%).
 stood after the same hours at the measured speeds, 49.0% (US 45.5% / USSR 52.5%). That uses the base's old rate;
 today's serial trainer is about 10% faster and would stand near 585M, so against it the overlap is a little
 behind at equal time. The speed pays for the staleness, roughly, and no more.
+
+**Stopped at 1,600M under the rule (under 45%); not adopted (2026-12-15).** The owner judges it at equal steps
+only: a comparison at equal time complicates things for no benefit. Over 800 to 1,600M the clip fraction was
+still 0.202 against the base's 0.059. `--overlap-rollout` stays in the code behind its flag, off by default; the
+folder and states are kept. P65's step 2 is closed: later runs are not cheaper by this route.
 
 **What it does not show.** The estimates are single measurements on one machine, the combined ones sums of
 parts; B1's and B2's effect on what the network learns is not measured here (twice the data an update read level
