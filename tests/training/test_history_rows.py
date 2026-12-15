@@ -103,8 +103,8 @@ def test_rows_equal_replay_games_bit_for_bit(dataset: str) -> None:
         for kind in (H.KIND_OPP_CARD, H.KIND_OPP_USE):
             if (gi, k, kind) in rows:
                 o = observe(d.state, other, H.FEATURES_ALL)
-                o[H.ALLOW_EARLY_STOP] = 0.0
                 assert np.array_equal(rows[(gi, k, kind)]["obs"], o)
+                assert o[H.ALLOW_EARLY_STOP] == 0.0          # the stop gate: global 86 is the decider's alone
         seen += 1
     assert seen == sum(1 for key in rows if key[2] == H.KIND_OWN)
     kinds = np.bincount([key[2] for key in rows], minlength=3)
@@ -155,8 +155,9 @@ def test_hand_labels_match_the_engine(dataset: str) -> None:
 
 def test_non_mover_rows_do_not_change_when_unseen_cards_are_redealt(dataset: str) -> None:
     """A non-mover row is the observer's information set: its unseen cards (the mover's hidden hand, the deck)
-    redealt, the row is the same -- with global 86 zeroed (HONEST_CONTEXT's ALLOW_EARLY_STOP is the decider's mask,
-    whatever the perspective, and leaks whether the mover may pass)."""
+    redealt, the row is the same -- the engine's own view, global 86 included (the stop gate: before it,
+    HONEST_CONTEXT's ALLOW_EARLY_STOP was the decider's mask whatever the perspective and leaked whether the mover may
+    pass)."""
     with gzip.open(dataset, "rt", encoding="utf-8") as f:
         raw = [json.loads(line) for line in f]
     checked = 0
@@ -166,11 +167,9 @@ def test_non_mover_rows_do_not_change_when_unseen_cards_are_redealt(dataset: str
             continue
         other = ts.Player.USSR if d.player == ts.Player.US else ts.Player.US
         o = observe(st, other, H.FEATURES_ALL)
-        o[H.ALLOW_EARLY_STOP] = 0.0
         for k in range(3):
             w = ts.determinize(st, other, 1000 * n + k, keep_revealed=True)
             o2 = observe(w, other, H.FEATURES_ALL)
-            o2[H.ALLOW_EARLY_STOP] = 0.0
             assert np.array_equal(o, o2), np.flatnonzero(o != o2)[:8]
         checked += 1
     assert checked > 200

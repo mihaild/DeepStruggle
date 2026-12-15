@@ -14,11 +14,11 @@ own slice: `candidate_columns`). Three kinds of row, each seen from one side wit
 * `KIND_OPP_USE` -- every SELECT_PLAY_MODE of the opponent, from the side not deciding: how it uses the card (EVENT,
   SPACE, OPS_INFLUENCE, OPS_COUP, OPS_REALIGN, or declined), its hand.
 
-The non-deciding side's observation is the engine's, with one correction: HONEST_CONTEXT's ALLOW_EARLY_STOP (global
-86) is the DECIDER's mask's CONFIRM_DONE whatever the perspective, and whether the mover may pass depends on its hand
-(UN Intervention's card choice; a hand with no playable card), so it is zeroed on every non-mover row
-(`ALLOW_EARLY_STOP`; the engine's gate is the owner's call). `tests/training/test_history_rows.py` checks that a
-non-mover row is unchanged when the observer's unseen cards are redealt.
+The non-deciding side's observation is the engine's own. HONEST_CONTEXT's ALLOW_EARLY_STOP (global 86) is the
+decider's alone since 2026-12-15 (the stop gate; `leaky_stop`, bit 18, the old view, is never in these sets): before
+it, a non-decider read the decider's mask there, and whether the mover may pass turns on its hidden hand.
+`tests/training/test_history_rows.py` checks that a non-mover row is unchanged when the observer's unseen cards are
+redealt, and that global 86 reads 0 in it.
 
 Labels: the game's outcome from the observer's side (+1 win, -1 loss, 0 draw); the opponent's hand (110 bits: for an
 own row the runner's `get_opponent_targets_into`, for a non-mover row the decider's MY_HAND slots), scored on the
@@ -255,9 +255,7 @@ def replay_rows(games: Sequence[Game], envs: int = 256) -> Iterator[Dict[str, np
                 i = int(idx[j])
                 st = runner.get_state(i)
                 other = ts.Player.USSR if players[i] == 1 else ts.Player.US
-                o = observe(st, other, FEATURES_ALL)
-                o[ALLOW_EARLY_STOP] = 0.0
-                opp["obs"][r] = o
+                opp["obs"][r] = observe(st, other, FEATURES_ALL)
                 a = int(acts[i])
                 if choices[i]:
                     opp["kind"][r] = KIND_OPP_CARD
