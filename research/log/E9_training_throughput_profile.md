@@ -170,6 +170,11 @@ against 0.087, with the KL to the reference equal (0.0055 / 0.0056): a quarter o
 gradient while the policy is moving fastest. The speed ratio of 1.51 is against the base's early rate, which
 predates the 10% of speed-ups. The rule's stop check is at 1,600M (under 45%).
 
+**At equal training time it is about level:** its 800M SWA against the base's 480-560M SWA, where the base
+stood after the same hours at the measured speeds, 49.0% (US 45.5% / USSR 52.5%). That uses the base's old rate;
+today's serial trainer is about 10% faster and would stand near 585M, so against it the overlap is a little
+behind at equal time. The speed pays for the staleness, roughly, and no more.
+
 **What it does not show.** The estimates are single measurements on one machine, the combined ones sums of
 parts; B1's and B2's effect on what the network learns is not measured here (twice the data an update read level
 late in [`P61_batch_and_lambda.md`](P61_batch_and_lambda.md)).
