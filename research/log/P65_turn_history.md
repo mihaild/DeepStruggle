@@ -197,6 +197,8 @@ only) and the redeal changes nothing in either view.
 * **The gate is the engine's default;** a feature bit, `leaky_stop`, restores the old view bit for bit (checked
   on 488,045 decisions against the build before). Only the form of the slot that reads the mask is gated; older
   networks' form of it is a public flag that a redeal never moves.
+* **Owner (2026-12-15):** the matches are skipped, and gating only the leaking form is accepted. The overlap's
+  from-scratch test names `leaky_stop` so that it trains on the base's own view; later runs take the gate.
 
 **A context stamp fits** (owner: the state when the action was performed matters -- a point that changes a
 region's score is not a point that over-controls). Four bytes an entry: both sides' influence in the country
