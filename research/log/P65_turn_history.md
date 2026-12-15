@@ -207,5 +207,33 @@ VP. With the five-byte core that is 9 bytes an entry, 1,730 bytes at 192 entries
 4,096 allowed. For a coup or a realignment the stamp belongs on the dice entry, where the result is. Cost: about
 100 ns a stamped step, some 1.5% of the engine's time a decision.
 
+## What the turn's plays say about the hidden hand (step 3's references, 2026-12-15)
+
+**The turn's plays hold six times what the position alone gives.** On 4,000 held-out positions (one opponent
+card play a game, seen from the other seat) from 200,000 sampled games of R226's last network -- 92.7M
+decisions, stored as `(seed, actions)` -- three readers of the opponent's hand: the prior (every unseen card
+equally likely), a small probe on the observer's whole observation, and the exact posterior given every
+opponent decision this turn (2,048 hands weighted by R226's own policy). Log-loss a hidden card, and the
+log-probability of the true hand:
+
+| | positions | prior | observation only | this turn's posterior |
+|:---|---:|---:|---:|---:|
+| headline | 583 | 0.5079 / -14.31 | 0.5082 / -14.32 | 0.5050 / -14.22 |
+| action round 1 | 551 | 0.4439 / -12.24 | 0.4420 / -12.18 | 0.4303 / -11.83 |
+| action rounds 2 to 4 | 1,604 | 0.3837 / -9.62 | 0.3782 / -9.47 | 0.3478 / -8.64 |
+| action round 5 on | 1,262 | 0.2423 / -5.60 | 0.2341 / -5.38 | 0.1971 / -4.44 |
+| **action round 2 on** | 2,866 | 0.3228 / -7.85 | 0.3161 / -7.67 | **0.2829 / -6.79** |
+
+* From action round 2 the observation gains 0.0067 a card on the prior and the turn's plays 0.0399: 0.87 nats
+  a hand, the true hand 2.4 times as likely. The room above a reader of the observation is 0.033 a card, so the
+  rule's fifth of the gap is 0.0066.
+* **The opponent's next card** (cross-entropy, from action round 2): 2.687 without the turn's plays, 2.252 with
+  the posterior, 0.802 knowing the hand -- the turn's plays remove 0.44 of the 1.89 nats there are.
+* At the headline the record is empty and offers nothing, as it should.
+
+These are the floor and the ceiling the fits are read against, on the same positions. They say how much the
+record holds about a hand played by a network that does not itself read history, not what that is worth in
+strength.
+
 **What it does not show.** Anything about what the record is worth; the fit of the hidden hand and the next move
 (the plan's step 0 proper) comes after the record exists.
