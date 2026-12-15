@@ -177,6 +177,8 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   essentially cheats".** Built as a feature bit of no width, the default for new from-scratch runs; its effect
   measured by two searched matches, one side with the bit and one without (the site's search player, and R226's
   last network under the same search). Raw-network play reads only the decider's view and cannot change.
+  **Clarified the same day: the gate is on by default everywhere, existing networks included;** the matches
+  decide only whether those networks remain a valid baseline with it on or a baseline trained with it is needed.
 
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
