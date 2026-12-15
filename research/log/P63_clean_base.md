@@ -248,6 +248,7 @@ parameters; 13.1 GB of GPU memory.
 | step | against R226's same window | against R226's 36,000M SWA: probe / R226 | J1's best: probe / R226 | B6's soup: probe / R226 | K1: probe / R226 |
 |:---|---:|---:|---:|---:|---:|
 | 36,800M (+800M) | 51.5% | 50.3% / 50.3% | 71.8% / 72.8% | 65.9% / 67.2% | 50.1% / 50.7% |
+| 37,600M (+1,600M) | 49.2% | 50.2% / 49.2% | 73.2% / 73.5% | 66.0% / 67.2% | 50.1% / 50.4% |
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
