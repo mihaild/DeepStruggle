@@ -323,3 +323,16 @@ def set_record_gru_loop(model: nn.Module, loop: bool) -> int:
             m.loop = bool(loop)
             n += 1
     return n
+
+
+def set_record_chunk(model: nn.Module, rows: int) -> int:
+    """Every network in `model` (each side's) runs its record reader `rows` rows at a time, checkpointed under autograd
+    (0: one pass; LadderNet.record_chunk); returns how many networks."""
+    if rows < 0:
+        raise ValueError(f"a record chunk is a row count, got {rows}")
+    n = 0
+    for m in model.modules():
+        if hasattr(m, "record_chunk"):
+            setattr(m, "record_chunk", int(rows))
+            n += 1
+    return n

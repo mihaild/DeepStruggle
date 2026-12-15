@@ -17,7 +17,7 @@ from ai.eval.history_references import conditional_bernoulli_log_prob as cb_nump
 from ai.models import ladder_net
 from ai.models.grow import RECORD_READ_INS, grow_record_state_dict
 from ai.models.ladder_net import LadderNet, ladder_config_from_state_dict
-from ai.models.record_encoder import RECORD_ROWS, RecordGRU, record_length, set_record_bucket
+from ai.models.record_encoder import RECORD_ROWS, RecordGRU, record_length, set_record_bucket, set_record_chunk
 from ai.training import history_fit as HF
 from ai.training import history_rows as H
 from tests.training.test_history_rows import write_random_dataset
@@ -287,3 +287,31 @@ def test_the_gru_ignores_trailing_padding_and_its_two_forms_agree(rows: Dict[str
     assert not bool(present.any()) and torch.equal(steps, torch.zeros_like(steps))
     assert torch.allclose(f, gru.tail(empty[:, -2:]))
 
+
+
+@pytest.mark.parametrize("extra", ALL, ids=ALL_IDS)
+def test_a_record_chunk_is_the_same_function(rows: Dict[str, torch.Tensor], extra: Dict[str, Any]) -> None:
+    """The record readers run a chunk of rows at a time (checkpointed under autograd) as one pass: the same outputs and
+    the same gradients."""
+    feats = H.FEATURES_A48 | H.TURN_RECORD
+    net = randomised({**SMALL, **extra, "obs_features": feats}, torch.float64, 9)
+    set_record_bucket(net, 128)
+    obs = rows["obs"].double().index_select(1, torch.from_numpy(H.candidate_columns(feats)))[:96]
+    mask = rows["mask"][:96]
+
+    def run() -> tuple[tuple[torch.Tensor, ...], list[torch.Tensor]]:
+        net.zero_grad(set_to_none=True)
+        out = net(obs, mask)
+        (out[0].masked_fill(~torch.isfinite(out[0]), 0.0).sum() + out[1].sum() + out[2].sum()).backward()
+        return tuple(o.detach() for o in out), [p.grad.detach().clone() for p in net.parameters() if p.grad is not None]
+
+    whole, g_whole = run()
+    assert set_record_chunk(net, 40) == 2
+    parts, g_parts = run()
+    set_record_chunk(net, 0)
+    for a, b in zip(whole, parts):
+        fin = torch.isfinite(a)
+        assert torch.allclose(a[fin], b[fin], atol=1e-10)
+    assert len(g_whole) == len(g_parts)
+    for a, b in zip(g_whole, g_parts):
+        assert torch.allclose(a, b, atol=1e-9)
