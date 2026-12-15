@@ -184,6 +184,20 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   self-play states, so there it reflects the real one. In play it is a mismatch between what the critic was
   trained on and what the search shows it, not hidden information.
 
+**Step 3 built (2026-12-15); two cheaper readers added before the cost bench.** All 200,000 games replay on
+the merged engine (134.8M rows); the record at a row is 30 entries at the median, 72 at the 99th percentile, 114
+at most, so the readers take one static bucket of 128 entries, which cuts no row seen. In a CPU smoke the
+attention forms ran at 5 to 7% of the present network's speed, so the rule's cost line may stop them at the
+bench; two readers without attention join the candidates under the same rule:
+
+* **entity scatter:** each entry embedded (its fields, its position in the turn, its raw numbers) and summed
+  into the row of the country it points at and of the card it names; those rows enter beside the board's and
+  the cards' projections. Linear in the entries; no mean.
+* **recurrent:** one GRU layer over the entries in order, its final state read into the trunk.
+
+The training options for any record form, and the block's training name, are not added before the owner's word
+on a run.
+
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
 
