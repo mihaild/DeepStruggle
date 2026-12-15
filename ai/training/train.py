@@ -15,6 +15,7 @@ from ai.training.generic_trainer import (train_pipeline, run_behavioral_cloning_
                                          DEFAULT_OBS_FEATURES, OBS_FEATURE_BITS)
 from ai.training.generic_trainer import run_search_distillation
 from ai.training.generic_trainer import resolve_resume
+from ai.training.history_fit import HistoryFitConfig, parse_candidate, run_history_fit
 from ai.training.policy_fit import PolicyFitConfig, run_policy_fit
 from ai.training.q_fit import QFitConfig, run_q_fit
 from ai.training.value_fit import ValueFitConfig, parse_arch, run_value_fit
@@ -433,7 +434,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "`country` carries most of M2's gain (arms M2d/M2e).")
     parser.add_argument("--mode", type=str, default="train",
                         choices=["train", "warmup", "eval", "curriculum", "distill", "value-fit", "policy-fit", "q-fit",
-                                 "online-distill"],
+                                 "online-distill", "history-fit"],
                         help="Execution mode. `distill` is P15-X4a: soft cross-entropy "
                              "toward a searcher's visit distribution, from a dataset made "
                              "by tools/generate_search_targets.py. `value-fit` is P34's "
@@ -514,6 +515,33 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Stop after this many evaluations without a 0.5%% held-out KL improvement.")
     od.add_argument("--distill-lr-final-frac", type=float, default=1.0,
                     help="The rate decays by a cosine over --distill-positions to --lr times this (1: constant).")
+    hf = parser.add_argument_group("history fit (--mode history-fit, P65 step 3)")
+    hf.add_argument("--history-dataset", type=str, default=None,
+                    help="A tools/generate_dataset.py --temperature 1 (seed, actions) set of --warmup-checkpoint's "
+                         "self-play (the teacher, R226), replayed into rows by ai/training/history_rows.py.")
+    hf.add_argument("--history-candidate", action="append", default=None, metavar="RUN_NAME|LR|SEED|SETTINGS",
+                    help="A student trained on the shared stream (repeat): its run name, learning rate, seed and "
+                         "LadderNet settings over the teacher's (k=v,...; features=+turn_record+last_play; "
+                         "init=<history_fit_final.pt> to continue a fitted student, grown into the record if its "
+                         "settings add it).")
+    hf.add_argument("--history-rows", type=int, default=300_000_000, help="Rows seen (the budget, every student).")
+    hf.add_argument("--history-batch", type=int, default=8192)
+    hf.add_argument("--history-warmup-frac", type=float, default=0.02)
+    hf.add_argument("--history-final-lr-frac", type=float, default=0.1)
+    hf.add_argument("--history-eval-every", type=int, default=25_000_000, help="Rows between learning-curve readings.")
+    hf.add_argument("--history-eval-split", type=str, default="dev", choices=["dev", "test"])
+    hf.add_argument("--history-eval-games", type=int, default=1000)
+    hf.add_argument("--history-final-split", type=str, default="test", choices=["dev", "test"])
+    hf.add_argument("--history-final-games", type=int, default=None, help="Default: the whole split.")
+    hf.add_argument("--history-workers", type=int, default=8, help="Replay processes (CPU).")
+    hf.add_argument("--history-envs", type=int, default=256, help="Games in flight per replay process.")
+    hf.add_argument("--history-buffer-rows", type=int, default=65536, help="The shuffle buffer.")
+    hf.add_argument("--history-data-seed", type=int, default=0, help="The stream's order (game shuffles, draws).")
+    hf.add_argument("--history-train-games", type=int, default=None, help="Train on this many games (data scaling).")
+    hf.add_argument("--history-output-root", type=str, default=None, help="Default: the shared checkpoint tree.")
+    hf.add_argument("--history-references", type=str, default=None,
+                    help="ai.eval.history_references' JSON: its positions are also read alone (ref_* readings).")
+
     pf = parser.add_argument_group("policy fit (--mode policy-fit, P36c)")
     pf.add_argument("--policy-dataset", type=str, default=None,
                     help="A tools/distill_targets.py .npz: the keyed root's improved policy on entry decisions.")
@@ -1791,6 +1819,20 @@ def build_parser() -> argparse.ArgumentParser:
 _FIT_COMMON = ("mode", "warmup_checkpoint", "seed", "device", "run_name", "description", "output_dir")
 
 
+def check_history_fit_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Set[str]:
+    """--mode history-fit reads its own group's flags and the fits' common ones (each student's architecture is in its
+    --history-candidate); any other flag given would be silently ignored, so it is refused."""
+    group = next(g for g in parser._action_groups if (g.title or "").startswith("history fit"))
+    own = {a.dest for a in group._group_actions} | set(_FIT_COMMON)
+    defaults = vars(build_parser().parse_args([]))
+    ignored = sorted(next((o for o in a.option_strings if o.startswith("--")), a.dest) for a in parser._actions
+                     if a.dest in defaults and a.dest not in own and getattr(args, a.dest) != defaults[a.dest])
+    if ignored:
+        parser.error(f"--mode history-fit does not read {', '.join(ignored)} (refused rather than ignored; a "
+                     f"student's settings go in its --history-candidate)")
+    return own
+
+
 def check_policy_fit_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Set[str]:
     """--mode policy-fit reads its own group's flags, the fits' common ones and, behind a grow switch, the grown form's
     architecture flags; any other flag given would be silently ignored, so it is refused (P62: an architecture flag
@@ -2269,6 +2311,24 @@ def main():
                             device=args.device),
             run_name=args.run_name, description=args.description, output_dir=args.output_dir,
             cli={k: v for k, v in vars(args).items() if k in pf_flags})
+    elif args.mode == "history-fit":
+        if not args.history_dataset or not args.warmup_checkpoint or not args.history_candidate:
+            raise SystemExit("--mode history-fit needs --history-dataset, --warmup-checkpoint (the teacher that "
+                             "generated it) and at least one --history-candidate")
+        hf_flags = check_history_fit_flags(parser, args)
+        run_history_fit(
+            HistoryFitConfig(dataset=args.history_dataset, teacher=args.warmup_checkpoint,
+                             candidates=[parse_candidate(c) for c in args.history_candidate], rows=args.history_rows,
+                             batch=args.history_batch, warmup_frac=args.history_warmup_frac,
+                             final_lr_frac=args.history_final_lr_frac, eval_every=args.history_eval_every,
+                             eval_split=args.history_eval_split, eval_games=args.history_eval_games,
+                             final_split=args.history_final_split, final_games=args.history_final_games,
+                             workers=args.history_workers, envs=args.history_envs,
+                             buffer_rows=args.history_buffer_rows, data_seed=args.history_data_seed,
+                             train_games=args.history_train_games, device=args.device,
+                             output_root=args.history_output_root, references=args.history_references),
+            description=args.description or "",
+            cli={k: v for k, v in vars(args).items() if k in hf_flags})
     elif args.mode == "online-distill":
         if not args.distill_teacher or args.arch != "ladder":
             raise SystemExit("--mode online-distill needs --distill-teacher and --arch ladder (the student's shape)")

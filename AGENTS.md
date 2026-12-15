@@ -114,6 +114,8 @@ graph TD
 │   │                           # head L2, the head reset, head norms and grow all read, and the
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR
 │   │                           # copy under ussr_heads. / ussr_net., rows routed by I_AM_US)
+│   │                           # record_encoder.py (P65: the turn record's tokens and attention -- the
+│   │                           # modest form's encoder and read-ins, the bounded form's summary path)
 │   ├── training/               # train.py (CLI behind tools/train.py), nash_pg.py, rollout_buffer.py,
 │   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
 │   │                           # host, read back a chunk at a time by ChunkLoader),
@@ -130,7 +132,9 @@ graph TD
 │   │                           # (preserves_training_rng: evaluations and the start-pool harvest leave
 │   │                           # the rollout's random streams alone), side_split.py (a side-split
 │   │                           # network's compiled update and rollout CUDA graphs split the batch by
-│   │                           # side outside the fixed-shape region: one copy per row, not both), ...
+│   │                           # side outside the fixed-shape region: one copy per row, not both),
+│   │                           # history_rows.py / history_fit.py (P65 step 3: the offline history
+│   │                           # comparison's replayed rows and its several-students fit, --mode history-fit), ...
 │   ├── rewards/                # reward_calculator.py: perspective-aligned zero-sum reward schemes;
 │   │                           # the exploiters' region_reward.py (one region, or every one: P57's
 │   │                           # scoring-VP reward), take_reward.py; a `per_side` reward pays each side

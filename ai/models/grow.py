@@ -429,3 +429,42 @@ def grow_macro_optimizer_state(saved: Dict[str, Any], names: Sequence[str], size
     group = dict(saved["param_groups"][0])
     group["params"] = list(range(len(names)))
     return {"state": state, "param_groups": [group]}
+
+
+#: P65's record readers (ai/models/record_encoder.py, LadderNet --ladder-record-*): every module the modest form adds.
+RECORD_MODULES = ("record_enc.", "rec_queries", "rec_trunk_read.", "rec_trunk_out.", "rec_country_q.",
+                  "rec_country_read.", "rec_country_out.")
+#: Its read-ins, which the grown network must start at zero (each ADDED to an existing pre-activation).
+RECORD_READ_INS = ("rec_trunk_out.weight", "rec_trunk_out.bias", "rec_country_out.weight", "rec_country_out.bias")
+
+
+def _strip_side(key: str) -> str:
+    return key[len(SIDE_NET_COPY) + 1:] if key.startswith(SIDE_NET_COPY + ".") else key
+
+
+def grow_record_state_dict(saved: Mapping[str, torch.Tensor], target: Mapping[str, torch.Tensor]
+                           ) -> Dict[str, torch.Tensor]:
+    """The state dict of `target` -- the saved network with the turn record's modest form added (`--ladder-record-*`,
+    the TURN_RECORD observation bit) -- that computes exactly what the saved network did: every saved tensor kept, the
+    record modules as `target` initialised them, the read-ins at zero (they are added to the fusion's and the
+    per-country head's pre-activations, so the sum is the saved one bit for bit), and the observation-feature buffers
+    the target's (the record bit set). A saved tensor the target lacks, a shape that differs, or a new tensor that is
+    not a record module is refused."""
+    out = dict(target)
+    for k, v in saved.items():
+        if k not in target:
+            raise ValueError(f"growing the record: the saved {k} has no place in the target network")
+        base = _strip_side(k)
+        if base == "obs_features":
+            continue
+        if tuple(v.shape) != tuple(target[k].shape):
+            raise ValueError(f"growing the record: {k} is {tuple(v.shape)} saved, {tuple(target[k].shape)} in the target")
+        out[k] = v.detach().clone()
+    for k in target:
+        if k in saved:
+            continue
+        if not _strip_side(k).startswith(RECORD_MODULES):
+            raise ValueError(f"growing the record: {k} is new and is not a record module")
+        if _strip_side(k) in RECORD_READ_INS and bool(torch.any(target[k] != 0)):
+            raise ValueError(f"growing the record: the read-in {k} must start at zero")
+    return out

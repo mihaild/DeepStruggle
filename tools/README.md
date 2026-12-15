@@ -965,6 +965,39 @@ PYTHONPATH=.:build/release .venv/bin/python tools/generate_dataset.py \
 A *syntax* prior: it can only distil the policy that produced it, biases included. It stores
 `(seed, actions)`, so **regenerate it after any engine change** -- an old set silently truncates.
 
+`--temperature T` plays every decision at one temperature instead of the four profiles (P65 step 3: `1.0`, the
+temperature training plays at); `--seed S` makes the games reproducible and distinct (`game_seed`); `--threads N`
+caps torch's CPU threads (`--device cpu` beside other jobs). Every set gets a sidecar `<output>.meta.json`: the
+checkpoints, the engine fingerprint, the temperature, the seeds, the counts.
+
+### 4b. P65 step 3: the offline history comparison (`--mode history-fit`, `ai.eval.history_references`)
+
+Rows (`ai/training/history_rows.py`, entered through `WarmupDataset.stream_history_rows`): a `--temperature 1` set of
+one network's self-play (R226), replayed on the batch runner in the superset observation (R226's set + `last_play` +
+`turn_record`) -- every decision from its decider's side, and every card-play opening and play-mode choice of the
+opponent from the side not deciding (global 86, HONEST_CONTEXT's ALLOW_EARLY_STOP, zeroed there: it is the decider's
+mask whatever the perspective). Games split 85 / 5 / 10 train / dev / test by seed (`split_of`). Replay workers write
+into memory-mapped slabs under the shared data tree's `cache/history_slabs/` (not /dev/shm).
+
+```bash
+# The references (CPU): prior, observation-only probe, the policy-likelihood posterior (hand log loss per pool card,
+# log P(true hand)), and the next card's prior- / posterior-predictive and true-hand floor, by AR bucket
+PYTHONPATH=.:build/release python -m ai.eval.history_references --dataset <set> --checkpoint <R226 swa.pt> \
+    --games 4000 --out <refs.json>
+
+# Several students on one stream, each its own run (RUN_NAME|LR|SEED|SETTINGS; settings over the teacher's)
+PYTHONPATH=.:build/release python tools/train.py --mode history-fit --warmup-checkpoint <R226 swa.pt> \
+    --history-dataset <set> --history-rows 300000000 --description "<the decision rule>" \
+    --history-candidate "E9-A48-R<n>-S1|3e-4|1|" \
+    --history-candidate "E9-A<m>-R<n>-S1|3e-4|1|record_layers=2,record_dim=128,record_queries=4,record_country_read=true,features=+turn_record"
+```
+
+Each student trains from scratch (or from `init=<history_fit_final.pt>`, grown into the record's modest form when its
+settings add it) per side, AdamW with a 2% warm-up and a cosine to 0.1x, batch 8,192; losses: KL to R226's policy on
+its own decisions (a check), win MSE, the opponent's hand (P59's head and prior), its next card, its use. Readings in
+`history_fit_metrics.jsonl` every `--history-eval-every` rows on `--history-eval-games` dev games, the whole test split
+at the end, each with the record zeroed too.
+
 ## 5. `tools/inspect_checkpoints.py` (Checkpoint Registry Inspector)
 
 Lists every `.pt` under a directory (default: the shared data tree's `checkpoints/`) with size, date
