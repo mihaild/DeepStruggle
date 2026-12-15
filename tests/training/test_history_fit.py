@@ -17,7 +17,7 @@ from ai.eval.history_references import conditional_bernoulli_log_prob as cb_nump
 from ai.models import ladder_net
 from ai.models.grow import RECORD_READ_INS, grow_record_state_dict
 from ai.models.ladder_net import LadderNet, ladder_config_from_state_dict
-from ai.models.record_encoder import RECORD_ROWS, record_length
+from ai.models.record_encoder import RECORD_ROWS, record_length, set_record_bucket
 from ai.training import history_fit as HF
 from ai.training import history_rows as H
 from tests.training.test_history_rows import write_random_dataset
@@ -204,3 +204,41 @@ def test_candidates_and_schedule() -> None:
     total = 1000
     lrs = [HF.lr_at(1.0, r, total, 0.02, 0.1) for r in range(0, total, 10)]
     assert lrs[0] < 0.1 and abs(max(lrs) - 1.0) < 0.06 and abs(HF.lr_at(1.0, total, total, 0.02, 0.1) - 0.1) < 1e-9
+
+
+@pytest.mark.parametrize("extra", [RECORD, SUMMARY], ids=["modest", "bounded"])
+def test_a_record_bucket_is_the_same_function_or_the_engines_overflow(rows: Dict[str, torch.Tensor],
+                                                                     extra: Dict[str, Any]) -> None:
+    """A fixed record length (P65 G1's static buckets): a record that fits reads as without it; a longer one reads as
+    the engine's own full record would -- its first `bucket` entries, the count the cap, the overflow flag set."""
+    feats = H.FEATURES_A48 | H.TURN_RECORD
+    net = randomised({**SMALL, **extra, "obs_features": feats}, torch.float64, 7)
+    obs = rows["obs"].double().index_select(1, torch.from_numpy(H.candidate_columns(feats)))
+    mask = rows["mask"]
+    count = torch.round(obs[:, -2] * RECORD_ROWS).long()
+    bucket = 16
+    assert bool((count > bucket).any()) and bool((count <= bucket).any())
+    with torch.no_grad():
+        plain = net(obs, mask)
+        assert set_record_bucket(net, bucket) == 2                      # each side's encoder
+        cut = net(obs, mask)
+        set_record_bucket(net, 0)
+        manual = obs.clone()
+        long = count > bucket
+        rec = manual[:, -H.RECORD_WIDTH:]
+        body = rec[:, :RECORD_ROWS * 14].view(-1, RECORD_ROWS, 14)
+        body[long, bucket:] = 0.0
+        rec[long, -2] = bucket / RECORD_ROWS
+        rec[long, -1] = 1.0
+        truncated = net(manual, mask)
+        set_record_bucket(net, RECORD_ROWS)
+        full = net(obs, mask)
+        set_record_bucket(net, 0)
+    fits = ~long
+    for a, b, c, d in zip(plain, cut, truncated, full):
+        legal = torch.isfinite(a)
+        assert torch.allclose(a[fits][legal[fits]], b[fits][legal[fits]], atol=1e-9)
+        assert torch.allclose(c[long][legal[long]], b[long][legal[long]], atol=1e-9)
+        assert torch.allclose(a[legal], d[legal], atol=1e-9)
+    with pytest.raises(ValueError):
+        set_record_bucket(net, RECORD_ROWS + 1)

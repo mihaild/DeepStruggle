@@ -17,7 +17,11 @@ observer's side. Identities are embedded, never read as numbers.
 * `CrossRead` -- queries attending over a token set (padding masked), pre-norm, residual, with an MLP.
 
 Length: the entries are cut to the batch's longest record rounded up to 16 (the same function: padding is masked);
-under static shapes (`static`: torch.compile, CUDA graphs, export) all 192.
+under static shapes (`static`: torch.compile, CUDA graphs, export) all 192 -- unless the encoder is given a fixed
+`bucket` (P65 G1, the cost of a shorter static shape): then always `bucket` entries, static or not, and a record
+longer than that is cut to its first `bucket` entries with the overflow flag set, as the engine's own record does past
+its 192 (the count then reads `bucket`). Not configuration: an attribute set by whoever runs the network
+(`set_record_bucket`), like the token path's chunk.
 """
 
 from __future__ import annotations
@@ -41,8 +45,10 @@ LENGTH_STEP = 16
 NO_COUNTRY = 84
 
 
-def record_length(count_max: int, static: bool) -> int:
-    """Entries read for a batch whose longest record has `count_max` entries."""
+def record_length(count_max: int, static: bool, bucket: int = 0) -> int:
+    """Entries read for a batch whose longest record has `count_max` entries (`bucket` > 0: always that many)."""
+    if bucket:
+        return int(bucket)
     if static:
         return RECORD_ROWS
     return min(RECORD_ROWS, max(LENGTH_STEP, int(math.ceil(max(0, count_max) / LENGTH_STEP)) * LENGTH_STEP))
@@ -128,11 +134,16 @@ class RecordEncoder(nn.Module):
         self.norm = RMSNorm(d)
         # The head count leaves no shape of its own: kept in the weights for the configuration's recovery.
         self.register_buffer("heads_buf", torch.tensor(int(heads), dtype=torch.int64))
+        #: A fixed number of entries read (0: the batch's longest, or all 192 under static shapes); module docstring.
+        self.bucket = 0
 
     def forward(self, block: torch.Tensor, static: bool) -> tuple[torch.Tensor, torch.Tensor]:
         b = block.shape[0]
         count = block[:, RECORD_ROWS * RECORD_FIELDS] * RECORD_ROWS
-        n = record_length(int(torch.round(count.max()).item()) if (b and not static) else RECORD_ROWS, static)
+        if self.bucket:
+            n = record_length(0, static, self.bucket)
+        else:
+            n = record_length(int(torch.round(count.max()).item()) if (b and not static) else RECORD_ROWS, static)
         rows = block[:, :RECORD_ROWS * RECORD_FIELDS].view(b, RECORD_ROWS, RECORD_FIELDS)[:, :n]
         ids = torch.round(rows[..., :8]).long()
         present = rows[..., 0] > 0.5
@@ -149,9 +160,26 @@ class RecordEncoder(nn.Module):
         x = x + torch.where(is_card.unsqueeze(-1), self.card_id[primary.clamp(0, 110)], torch.zeros_like(x))
         x = x + torch.where(is_country.unsqueeze(-1), self.country_id[primary.clamp(0, 83)], torch.zeros_like(x))
         tail = block[:, RECORD_ROWS * RECORD_FIELDS:RECORD_WIDTH]
+        if self.bucket and n < RECORD_ROWS:
+            # Cut at the bucket: the record reads as the engine's does when full -- its count the cap, overflow set.
+            cut = (count > n + 0.5).unsqueeze(1)
+            capped = torch.stack([torch.full_like(count, n / RECORD_ROWS), torch.ones_like(count)], dim=1)
+            tail = torch.where(cut, capped, tail)
         turn = (self.turn_token + self.turn_numbers(tail)).unsqueeze(1)
         x = torch.cat([turn, x], dim=1) * torch.cat([present.new_ones(b, 1), present], dim=1).unsqueeze(-1).to(x.dtype)
         valid = torch.cat([present.new_ones(b, 1), present], dim=1)
         for blk in self.blocks:
             x = blk(x, valid)
         return self.norm(x), valid
+
+
+def set_record_bucket(model: nn.Module, bucket: int) -> int:
+    """Every record encoder in `model` (each side's) reads `bucket` entries (0: the default); returns how many."""
+    if bucket < 0 or bucket > RECORD_ROWS:
+        raise ValueError(f"a record bucket is 0..{RECORD_ROWS}, got {bucket}")
+    n = 0
+    for m in model.modules():
+        if isinstance(m, RecordEncoder):
+            m.bucket = int(bucket)
+            n += 1
+    return n
