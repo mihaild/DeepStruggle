@@ -818,6 +818,39 @@ PYTHONPATH=.:build/release python tools/game_stats.py rating data/game_stats/gam
 
 ---
 
+## 2e. Games from twilightstruggle.app (`tools/tsn_to_replay.py`)
+
+twilightstruggle.app, the site built on this engine, exports a finished game as a TSN file (its
+notation: `ai/ui/src/game/notation.ts` there, the key at twilightstruggle.app/ai/tsn/): tags, a line
+a round (`1.1   WPF#IR3+1 D4 ; NTB&FR4`), each turn's hands, and at the end the seed and every
+decision, `type.primary.secondary.flags.key`. The site re-seeds the RNG with `key` before each move
+between people, so the stream, not the seed, decides the dice.
+
+```bash
+tools/scripts/check_engine_fresh.sh && PYTHONPATH=.:build/release .venv/bin/python \
+    tools/tsn_to_replay.py data/twilight-struggle-game-38.txt        # --check-only: write nothing
+```
+
+* **Re-driven, not reconstructed** (`tools/lib/tsn.py`): the decisions are played in order, each
+  after `state.rng_state = key`, both seats under the person rules (the site's `seatPeople`). A game
+  from a build that answered a question this engine asks (Missile Envy's giver; Blockade's and Latin
+  American Debt Crisis's discard) is tried with each earlier build's person rules
+  (`PERSON_RULES_HISTORY`, §2d), and the question gets the one answer that build gave it (a step with
+  no `rng_key`, described "[as the site's build]"). A file without the replay block (an older or
+  unfinished game) is refused: a game is not rebuilt from its plays alone.
+* **Checked against its own notation**: each turn's hands; the card each side played (the
+  `SELECT_CARD` with no resolving card); every die, written as the site writes it; each line's
+  influence changes by country (the countries with a coup, realignment or war roll left out, as the
+  site leaves them out); the cards drawn and seen; VP and DEFCON before every line; the Result tag.
+  One difference and nothing is written; the message names the line.
+* **The replay** goes flat into `data/replays/` (`TS_REPLAYS_DIR` overrides; `--output` names a file)
+  as `tsn_<Site tag>.tslog.json`, the players' names from the tags. Each step carries its snapshot,
+  its dice (`rolls`), its Events' VP / DEFCON (`event_tracks`) and its RNG key (`action.rng_key`).
+  `annotate_replay.py` and `ai/eval/replay_critic.py` re-drive from the seed unseated and do not read
+  `rng_key` yet, so they stop at the first divergence on such a replay rather than annotate it.
+
+---
+
 ## 3. `tools/play_match.py` (Unified Match Runner & Replay Generator)
 
 Plays any pair of agents, including interactive terminal play, and writes `.tslog.json` replays
@@ -1461,6 +1494,7 @@ modules stay importable without torch):
 - `parallel_tournament.py`: shards a tournament over worker processes.
 - `game_ending.py`: the game-ending classifier (`classify_game_ending_reason`, the engine's `game_ending_reason`).
 - `self_play.py`: single-game runner and the one writer of `.tslog.json` replays.
+- `tsn.py`: twilightstruggle.app's TSN notation -- its codes, the parser, the re-drive of a file's keyed decision stream and the line-by-line check (§2e).
 - `scoring_formatter.py`: a scoring card's breakdown of a GameState, the numbers from `ts.Scoring`.
 - `checkpoint_utils.py`: checkpoint discovery (no loading).
 - `engine_fingerprint.py`: the engine source fingerprint; `require_fresh()`, the stale-engine guard every number-producing CLI calls.

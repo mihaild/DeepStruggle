@@ -264,7 +264,9 @@ network's behaviour report links); until a report is generated, leave the link n
 
 Other `tools/` CLIs: `generate_dataset.py` and `build_human_dataset.py` (demonstration datasets),
 `inspect_checkpoints.py` (architecture detected from the weights), `download_ts_replayer.py`
-(cached fetch of the human corpus), `behavioral_test.py` (scripted probes). Full flag reference in
+(cached fetch of the human corpus), `tsn_to_replay.py` (a twilightstruggle.app TSN export, re-driven
+from its keyed decision stream and checked line by line, to a `.tslog.json`), `behavioral_test.py`
+(scripted probes). Full flag reference in
 `tools/README.md`.
 
 **Human replay conversion (`tools/lib/ts_replayer_*.py`):** each log entry's position is rebuilt,

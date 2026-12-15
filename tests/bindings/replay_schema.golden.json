@@ -154,6 +154,7 @@
     "flags": "int",
     "flat_action_idx": "int",
     "primary_id": "int",
+    "rng_key": "int",
     "secondary_id": "int",
     "target_id": "NoneType | int",
     "type": "NoneType | str"

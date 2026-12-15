@@ -319,6 +319,9 @@ class ReplayActionDict(TypedDict, total=False):
     target_id: Optional[int]
     action_type: Optional[int]
     type: Optional[str]
+    # A game between people on twilightstruggle.app re-keys the RNG before every move (tools/lib/tsn.py): set
+    # `rng_state` to this before the step to re-drive it. Absent: the RNG runs on from the step before.
+    rng_key: int
 
 
 class PolicyChoiceDict(TypedDict, total=False):

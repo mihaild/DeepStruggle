@@ -357,6 +357,12 @@ seated as the page seated it (a model's rule bits from its checkpoint, a person'
 fits each model player's rating on Playdek's scale from the clean games
 ([`tools/README.md`](tools/README.md) §2d).
 
+A game between people on **twilightstruggle.app** (the site built on this engine) comes as its TSN
+export. `tools/tsn_to_replay.py` (`tools/lib/tsn.py`) re-drives the file's own decision stream -- the
+seed, every move and the RNG key the site re-seeded with before it -- both seats under the person
+rules, checks every line of the notation against the result (hands, cards, dice, influence, draws, VP,
+DEFCON, the Result tag) and writes a `.tslog.json` ([`tools/README.md`](tools/README.md) §2e).
+
 ### 3.4 CLIs
 
 The three unified CLIs are `tools/train.py`, `tools/tournament.py` (two models: a head-to-head with
