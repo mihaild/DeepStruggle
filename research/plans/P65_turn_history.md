@@ -145,6 +145,30 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   hidden hand and the opponent's next play by more than the spread between two seeds, at no less than half the
   base's speed.
 
+**Step 3 corrected after a review against the code (2026-12-15; the build started on the CPU):**
+
+* **What it can show.** R226 plays without history, so on its own games history can predict the outcome and the
+  next play only through the hidden hand: the hand is the primary target, and each form is read as the share it
+  closes of the gap between the capacity control and the best the information allows (the particle tracker's
+  posterior; P35a: log-loss 0.336 against 0.384 for the prior and 0.371 from the observation). It cannot show
+  what history is worth against an opponent that itself reads history.
+* **Data:** 200,000 games at temperature 1 (about 96M decisions), split by game 85 / 5 / 10; 50,000 was too few
+  (each game's rows share one outcome). Replay of `(seed, actions)` reproduces every observation bit for bit,
+  the record included.
+* **The value target** is win or loss only and is out of the rule; the next play is scored as the card at the
+  opponent's card choice and the use given the card.
+* **A fifth candidate:** the present network with the one-play block from scratch -- does a fixed summary
+  already get the gain.
+* **The rule, fixed before the fits:** a form's worse seed beats the better seed of the present network and of
+  the capacity control on the hand from action round 2 on, closes at least a fifth of the gap from the control
+  to the posterior, the next play agreeing, at a predicted trainer speed of at least half the base's.
+* **Cost** is measured in the trainer (minutes of the trainer a form on an idle GPU), since the rollout's
+  forward runs at batch 1,024 under fixed shapes.
+* **GPU: 10 to 12 hours** with contingency, after the overlap test.
+* **Found on the way:** one global (whether the mover may stop early) is copied into the non-mover's view
+  whatever the perspective, and depends on the mover's hand. No consumer reads a non-mover view today; the fit
+  zeroes it; gating it in the engine is the owner's call.
+
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
 
