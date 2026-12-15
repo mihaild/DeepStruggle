@@ -1,0 +1,206 @@
+"""P65 step 3's network forms and fit harness: the record's modest form grown onto A48 is A48 exactly (float32 and
+float64), its read-ins are wired, the bounded form builds and runs, configurations come back from the weights, padding
+does not change a result, and the harness's scorers are right."""
+
+from __future__ import annotations
+
+import itertools
+import math
+from typing import Any, Dict, cast
+
+import numpy as np
+import pytest
+import torch
+
+import ts_engine as ts
+from ai.eval.history_references import conditional_bernoulli_log_prob as cb_numpy
+from ai.models import ladder_net
+from ai.models.grow import RECORD_READ_INS, grow_record_state_dict
+from ai.models.ladder_net import LadderNet, ladder_config_from_state_dict
+from ai.models.record_encoder import RECORD_ROWS, record_length
+from ai.training import history_fit as HF
+from ai.training import history_rows as H
+from tests.training.test_history_rows import write_random_dataset
+
+#: A48's shape (R226's flags) at a test's size.
+SMALL: Dict[str, Any] = dict(
+    input_mode="grouped", aggregation="flatten", entity_dim=0, card_self_attention=False, cross_attention=False,
+    per_entity_heads=16, head_context=True, head_static=True, head_entities="country", identity_dim=0,
+    card_lookup=False, card_lookup_heads=0, card_lookup_dim=0, card_lookup_identity_dim=0, token_layers=0, token_dim=0,
+    drop_static=True, hidden_dim=64, num_res_blocks=0, entity_proj_dim=32, num_attn_heads=4, head_center=True,
+    categorical_value=False, branch_head=True, play_mode_head=True, side_nets=True, obs_features=H.FEATURES_A48)
+RECORD = dict(record_layers=2, record_dim=32, record_queries=4, record_country_read=True)
+SUMMARY = dict(summary_tokens=8, record_dim=32, summary_reads=1, summary_rounds=1, entity_proj_dim=0)
+
+
+@pytest.fixture(scope="module")
+def rows(tmp_path_factory: pytest.TempPathFactory) -> Dict[str, torch.Tensor]:
+    """Rows of random games whose records are not empty, every kind."""
+    path = str(tmp_path_factory.mktemp("p65fit") / "random.jsonl.gz")
+    write_random_dataset(path, 8, 777)
+    chunks = list(H.replay_rows(H.read_games(path, None), envs=8))
+    out = {k: np.concatenate([c[k] for c in chunks]) for k in chunks[0]}
+    pick = np.flatnonzero(out["count"] > 3)[:400]
+    return {k: torch.from_numpy(v[pick]) for k, v in out.items()}
+
+
+def make(**over: Any) -> LadderNet:
+    """A network of SMALL with `over` changed."""
+    return LadderNet(**cast(Dict[str, Any], {**SMALL, **over}))
+
+
+def randomised(cfg: Dict[str, Any], dtype: torch.dtype, seed: int) -> LadderNet:
+    """A network of `cfg` with every parameter moved off its initialisation (zero-initialised layers included), so a
+    test exercises every path."""
+    torch.manual_seed(seed)
+    net = LadderNet(**cast(Dict[str, Any], cfg)).to(dtype)
+    with torch.no_grad():
+        for p in net.parameters():
+            p.add_(torch.randn_like(p) * 0.05)
+    return net.eval()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_the_grown_record_form_is_a48_exactly(rows: Dict[str, torch.Tensor], dtype: torch.dtype) -> None:
+    a = randomised(SMALL, dtype, 1)
+    grown_cfg = {**SMALL, **RECORD, "obs_features": H.FEATURES_A48 | H.TURN_RECORD}
+    torch.manual_seed(2)
+    b = LadderNet(**cast(Dict[str, Any], grown_cfg)).to(dtype).eval()
+    b.load_state_dict(grow_record_state_dict(a.state_dict(), b.state_dict()), strict=True)
+    obs = rows["obs"].to(dtype)
+    mask = rows["mask"]
+    own = obs.index_select(1, torch.from_numpy(H.candidate_columns(H.FEATURES_A48)))
+    rec = obs.index_select(1, torch.from_numpy(H.candidate_columns(H.FEATURES_A48 | H.TURN_RECORD)))
+    with torch.no_grad():
+        la, va, pa = a(own, mask)
+        lb, vb, pb = b(rec, mask)
+    assert torch.equal(la, lb) and torch.equal(va, vb) and torch.equal(pa, pb)
+    # The read-ins are wired: moved off zero, the outputs move.
+    with torch.no_grad():
+        for name, p in b.named_parameters():
+            if name.split("ussr_net.")[-1] in RECORD_READ_INS:
+                p.add_(torch.randn_like(p) * 0.1)
+        lc, vc, _ = b(rec, mask)
+    legal = mask[:, :la.shape[1]] > 0
+    assert (lc - la)[legal].abs().max() > 1e-3 and (vc - va).abs().max() > 1e-3
+
+
+def test_growing_refuses_what_is_not_the_record() -> None:
+    a = make()
+    b = make(**{**RECORD, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+    sd = b.state_dict()
+    sd["rec_trunk_out.weight"] = torch.ones_like(sd["rec_trunk_out.weight"])
+    with pytest.raises(ValueError):
+        grow_record_state_dict(a.state_dict(), sd)
+    wider = make(**{"hidden_dim": 128, **RECORD, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+    with pytest.raises(ValueError):
+        grow_record_state_dict(a.state_dict(), wider.state_dict())
+
+
+@pytest.mark.parametrize("extra", [RECORD, SUMMARY], ids=["modest", "bounded"])
+def test_configuration_from_the_weights(extra: Dict[str, Any]) -> None:
+    net = make(**{**extra, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+    cfg = ladder_config_from_state_dict(net.state_dict())
+    assert cfg is not None and cfg == net.ladder_config()
+    assert net.TOTAL_OBS_SIZE == ts.obs_size_for(H.FEATURES_A48 | H.TURN_RECORD)
+
+
+def test_the_record_is_read_only_by_its_encoder() -> None:
+    with pytest.raises(ValueError):
+        make(**{"obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+    with pytest.raises(ValueError):
+        make(**{**RECORD})
+    with pytest.raises(ValueError):
+        make(**{"record_layers": 2, "record_dim": 32, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+
+
+@pytest.mark.parametrize("extra", [RECORD, SUMMARY], ids=["modest", "bounded"])
+def test_padding_does_not_change_the_result(rows: Dict[str, torch.Tensor], extra: Dict[str, Any],
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    feats = H.FEATURES_A48 | H.TURN_RECORD
+    net = randomised({**SMALL, **extra, "obs_features": feats}, torch.float64, 3)
+    obs = rows["obs"].double().index_select(1, torch.from_numpy(H.candidate_columns(feats)))
+    with torch.no_grad():
+        short = net(obs, rows["mask"])
+        monkeypatch.setattr(ladder_net, "static_routing", lambda: True)
+        full = net(obs, rows["mask"])
+    for x, y in zip(short, full):
+        fin = torch.isfinite(x)
+        assert torch.allclose(x[fin], y[fin], atol=1e-9)
+    assert record_length(5, False) == 16 and record_length(0, False) == 16 and record_length(50, True) == RECORD_ROWS
+
+
+def test_an_empty_record_is_read(rows: Dict[str, torch.Tensor]) -> None:
+    """The record zeroed (a turn's start): every reader still has the turn token, and nothing is NaN."""
+    feats = H.FEATURES_A48 | H.TURN_RECORD
+    for extra in (RECORD, SUMMARY):
+        net = randomised({**SMALL, **extra, "obs_features": feats}, torch.float32, 4)
+        obs = rows["obs"].index_select(1, torch.from_numpy(H.candidate_columns(feats))).clone()
+        obs[:, -H.RECORD_WIDTH:] = 0.0
+        with torch.no_grad():
+            logits, v, vp = net(obs, rows["mask"])
+        assert torch.isfinite(v).all() and torch.isfinite(vp).all()
+        assert torch.isfinite(logits[rows["mask"][:, :logits.shape[1]] > 0]).all()
+
+
+def test_losses_and_readings_run(rows: Dict[str, torch.Tensor]) -> None:
+    teacher = randomised(SMALL, torch.float32, 5)
+    cands = [HF.Candidate("E9-A48-R1-S1", 1e-3, 1, {}),
+             HF.Candidate("E9-A90-R1-S1", 1e-3, 1, dict(RECORD), H.FEATURES_A48 | H.TURN_RECORD),
+             HF.Candidate("E9-A91-R1-S1", 1e-3, 1, dict(SUMMARY), H.FEATURES_A48 | H.TURN_RECORD)]
+    base = {k: v for k, v in SMALL.items()}
+    b = dict(rows)
+    tl = HF.teacher_log_probs(teacher, b)
+    for c in cands:
+        st = HF.Student(c, base, torch.device("cpu"))
+        per_side, _ = HF.losses(st, tl, b)
+        total = torch.stack(per_side).sum()
+        assert torch.isfinite(total)
+        total.backward()
+        for s in range(2):
+            assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in st.side_params(s))
+        with torch.no_grad():
+            _, terms = HF.losses(st, tl, b)
+        assert torch.isfinite(terms["hand_cb"]).all()
+
+
+def test_each_side_learns_only_from_its_own_rows(rows: Dict[str, torch.Tensor]) -> None:
+    teacher = randomised(SMALL, torch.float32, 6)
+    st = HF.Student(HF.Candidate("E9-A48-R1-S1", 1e-3, 1, {}), dict(SMALL), torch.device("cpu"))
+    b = {k: v[rows["us"] == 1] for k, v in rows.items()}       # US rows only
+    per_side, _ = HF.losses(st, HF.teacher_log_probs(teacher, b), b)
+    torch.stack(per_side).sum().backward()
+    assert all(p.grad is None or p.grad.abs().sum() == 0 for p in st.side_params(1))
+
+
+def test_conditional_bernoulli_matches_enumeration() -> None:
+    rng = np.random.default_rng(0)
+    for n, k in ((6, 2), (8, 3), (7, 0)):
+        p = rng.uniform(0.05, 0.9, n)
+        w = p / (1 - p)
+        y = np.zeros(n)
+        y[rng.choice(n, k, replace=False)] = 1
+        total = sum(np.prod(w[list(s)]) for s in itertools.combinations(range(n), k))
+        want = math.log(np.prod(w[y > 0]) / total)
+        assert abs(cb_numpy(p, y) - want) < 1e-9
+        logit = torch.from_numpy(np.log(w))[None, :]
+        got = HF.conditional_bernoulli_log_prob(logit, torch.from_numpy(y)[None, :].float(), torch.ones(1, n))
+        assert abs(float(got[0]) - want) < 1e-9
+    # Off-pool cards take no part.
+    logit = torch.tensor([[0.3, -1.0, 5.0, 0.2]])
+    y = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
+    m = torch.tensor([[1.0, 1.0, 0.0, 1.0]])
+    sub = HF.conditional_bernoulli_log_prob(logit[:, [0, 1, 3]], y[:, [0, 1, 3]], torch.ones(1, 3))
+    assert torch.allclose(HF.conditional_bernoulli_log_prob(logit, y, m), sub)
+
+
+def test_candidates_and_schedule() -> None:
+    c = HF.parse_candidate("E9-A90-R1-S2|3e-4|2|record_layers=2,record_dim=128,record_country_read=true,"
+                           "features=+turn_record+last_play")
+    assert c.lr == 3e-4 and c.seed == 2 and c.settings["record_country_read"] is True
+    assert c.features == H.FEATURES_A48 | H.TURN_RECORD | H.LAST_PLAY
+    with pytest.raises(ValueError):
+        HF.parse_candidate("E9-A90-R1-S2|3e-4|2|features=+nothing")
+    total = 1000
+    lrs = [HF.lr_at(1.0, r, total, 0.02, 0.1) for r in range(0, total, 10)]
+    assert lrs[0] < 0.1 and abs(max(lrs) - 1.0) < 0.06 and abs(HF.lr_at(1.0, total, total, 0.02, 0.1) - 0.1) < 1e-9

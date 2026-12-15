@@ -10,13 +10,19 @@ observations in its feature set (`set_obs_features`) and masks in its action vie
 `ussr_merged_influence`) so `WarmupDataset` replays a merged-view seat's composed actions in that
 view, and both seats' feature sets (`us_obs_features`, `ussr_obs_features`), whose rule bits are the
 rules each seat played (`ts.OBS_FEATURES_RULES`).
+
+`--temperature T` replaces the four profiles with one sampling temperature for every decision (P65: T = 1, the
+temperature training plays at, which also makes the policy-likelihood belief exact for these games); `--seed` makes
+the seeds reproducible (batch b's env i: seed + b * batch_size * 10007 + i * 10007 + 1, so no two games share one);
+every dataset gets a sidecar `<output>.meta.json` naming the checkpoints, the engine fingerprint, the temperature and
+the seeds, because a (seed, actions) set is only valid for the engine that produced it.
 """
 import argparse
 import gzip
 import json
 import os
 import time
-from typing import Any, Dict, List, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 import numpy as np
 import torch
@@ -24,6 +30,7 @@ import torch
 import ts_engine as ts
 from tools.lib.checkpoint_id import checkpoint_label
 from tools.lib.data_root import data_path
+from tools.lib.engine_fingerprint import fingerprint, require_fresh
 from tools.lib.player_agent import NeuralAgent, load_agent
 
 #: Runner steps a batch may take. A game is a few hundred decisions; one still running here is a
@@ -49,6 +56,16 @@ def get_temperature_for_profile(profile_idx: int, turn: int) -> float:
         return 0.4
 
 
+#: The profile name of a game played at one fixed temperature (`--temperature`).
+FIXED_PROFILE = "fixed"
+
+
+def game_seed(seed: int, batch_index: int, batch_size: int, i: int) -> int:
+    """The engine seed of env `i` of batch `batch_index` under `--seed`: the runner's own per-env seed
+    (VectorizedBatchRunner: base + i * 10007 + 1) from a base that moves a whole batch's span per batch."""
+    return seed + batch_index * batch_size * 10007 + i * 10007 + 1
+
+
 class UnfinishedGames(RuntimeError):
     """Games still running after MAX_STEPS runner steps: never written as finished."""
 
@@ -59,7 +76,13 @@ def generate_warmup_dataset(
     total_games: int = 5000,
     batch_size: int = 500,
     device_str: str = "cuda",
+    temperature: Optional[float] = None,
+    seed: Optional[int] = None,
 ) -> None:
+    """`temperature`: one sampling temperature for every decision instead of the four profiles; `seed`: a base seed
+    for reproducible games (`game_seed`), else one from the clock."""
+    if temperature is not None and temperature <= 0.0:
+        raise ValueError("--temperature must be positive (a greedy set is a profile, not this)")
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     device = torch.device(device_str if torch.cuda.is_available() else "cpu")
 
@@ -90,10 +113,16 @@ def generate_warmup_dataset(
     us_total_wins = 0
     draws_total = 0
 
+    batch_index = 0
+    clock_seeds: List[int] = []
     with gzip.open(output_path, "wt", encoding="utf-8") as gz_out:
         while games_completed < total_games:
             current_batch = min(batch_size, total_games - games_completed)
-            base_seed = int(time.time() * 1000) % 1_000_000_000 + games_completed * 1007 + 1
+            if seed is not None:
+                base_seed = seed + batch_index * batch_size * 10007
+            else:
+                base_seed = int(time.time() * 1000) % 1_000_000_000 + games_completed * 1007 + 1
+                clock_seeds.append(base_seed)
             runner = ts.VectorizedBatchRunner(current_batch, base_seed)
 
             # Randomly pair models; profiles round-robin over the games, so every batch -- and so
@@ -115,8 +144,9 @@ def generate_warmup_dataset(
                 {
                     "game_id": f"warmup_{games_completed + i:05d}",
                     "seed": base_seed + i * 10007 + 1,
-                    "profile_id": batch_profiles[i],
-                    "profile_name": PROFILE_NAMES[batch_profiles[i]],
+                    "profile_id": -1 if temperature is not None else batch_profiles[i],
+                    "profile_name": FIXED_PROFILE if temperature is not None else PROFILE_NAMES[batch_profiles[i]],
+                    **({"temperature": float(temperature)} if temperature is not None else {}),
                     "ussr_model": batch_ussr_models[i],
                     "us_model": batch_us_models[i],
                     "us_merged_influence": agents[batch_us_models[i]].merged_influence,
@@ -179,7 +209,8 @@ def generate_warmup_dataset(
                 groups: Dict[Tuple[str, float], List[int]] = {}
                 for i in active:
                     m_name = batch_ussr_models[i] if players[i] == -1 else batch_us_models[i]
-                    temp = get_temperature_for_profile(batch_profiles[i], int(runner.get_state(i).turn))
+                    temp = (float(temperature) if temperature is not None
+                            else get_temperature_for_profile(batch_profiles[i], int(runner.get_state(i).turn)))
                     groups.setdefault((m_name, temp), []).append(i)
 
                 for (m_name, temp), env_indices in groups.items():
@@ -220,11 +251,28 @@ def generate_warmup_dataset(
                 total_steps_recorded += int(g["total_steps"])
 
             games_completed += current_batch
+            batch_index += 1
             elapsed = time.time() - t_start
             speed_gps = games_completed / max(elapsed, 0.001)
             print(f"  [{games_completed:5d}/{total_games:5d}] Generated in {elapsed:5.1f}s ({speed_gps:4.0f} games/s) | Total Steps: {total_steps_recorded:,} | USSR Wins: {ussr_total_wins} | US Wins: {us_total_wins}")
 
     total_time = time.time() - t_start
+    with open(output_path + ".meta.json", "w", encoding="utf-8") as meta:
+        json.dump({
+            "checkpoints": checkpoints,
+            "engine_fingerprint": fingerprint(),
+            "games": games_completed,
+            "decisions": total_steps_recorded,
+            "batch_size": batch_size,
+            "temperature": temperature,
+            "profiles": None if temperature is not None else list(PROFILE_NAMES),
+            "seed": seed,
+            "clock_base_seeds": clock_seeds if seed is None else None,
+            "obs_features": {name: agents[name].obs_features for name in model_names},
+            "wins": {"US": us_total_wins, "USSR": ussr_total_wins, "DRAW": draws_total},
+            "seconds": round(total_time, 1),
+        }, meta, indent=1)
+        meta.write("\n")
     file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
 
     print("\n" + "=" * 80)
@@ -248,8 +296,18 @@ def main() -> None:
                              "demonstration set in the (seed, actions) format is only valid for the engine "
                              "that produced it, and silently truncates against any other.")
     parser.add_argument("--device", type=str, default="cuda", help="Compute device (cuda or cpu)")
+    parser.add_argument("--temperature", type=float, default=None,
+                        help="One sampling temperature for every decision instead of the four profiles "
+                             "(P65: 1.0, the temperature training plays at).")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Base seed: game seeds are reproducible and distinct (game_seed); default from the clock.")
+    parser.add_argument("--threads", type=int, default=None,
+                        help="torch CPU threads (a CPU generation beside other jobs).")
 
     args = parser.parse_args()
+    require_fresh()
+    if args.threads is not None:
+        torch.set_num_threads(int(args.threads))
 
     # Named outright, never guessed. A demonstration set carries the policy that generated it,
     # so which checkpoints were used is part of what the dataset is -- falling back to whichever
@@ -273,6 +331,8 @@ def main() -> None:
         total_games=args.total_games,
         batch_size=args.batch_size,
         device_str=args.device,
+        temperature=args.temperature,
+        seed=args.seed,
     )
 
 

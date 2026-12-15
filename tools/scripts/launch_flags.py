@@ -178,6 +178,11 @@ UNCHECKED_BY_DESIGN = frozenset({
     # --mode q-fit's inputs: ai/training/q_fit.py records them in its own metadata.json
     "q_dataset", "q_target", "q_head", "q_train_trunk", "q_weighting", "q_se_floor", "q_baseline", "q_judge",
     "q_epochs", "q_lr", "q_batch", "q_eval_every", "q_patience", "q_train_fraction",
+    # --mode history-fit's inputs (P65 step 3): ai/training/history_fit.py records them in each student's metadata.json
+    "history_dataset", "history_candidate", "history_rows", "history_batch", "history_warmup_frac",
+    "history_final_lr_frac", "history_eval_every", "history_eval_split", "history_eval_games", "history_final_split",
+    "history_final_games", "history_workers", "history_envs", "history_buffer_rows", "history_data_seed",
+    "history_train_games", "history_output_root", "history_references",
 })
 
 

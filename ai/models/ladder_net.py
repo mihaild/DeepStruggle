@@ -42,7 +42,8 @@ import ts_engine as ts
 
 from ai.models.coldwar_net_v2 import (STATIC_BOARD_SLOTS, STATIC_CARD_SLOTS,
                                       ColdWarNetV2, pad_mask, static_input_mask)
-from ai.models.token_transformer import TokenTransformer
+from ai.models.token_transformer import RMSNorm, TokenTransformer
+from ai.models.record_encoder import RECORD_WIDTH, Block, CrossRead, RecordEncoder
 from ai.models.head_registry import HEAD_NORMS, NORM_HEADS, SIDE_HEAD_MODULES, SIDE_HEADS_COPY, SIDE_NET_COPY
 from ai.models.hyperspherical import SphereTrunk
 from bindings.action_encoder import ActionEncoder
@@ -117,7 +118,7 @@ OBS_FEATURE_WIDTHS: Dict[int, int] = {1 << 1: 3, 1 << 2: 0,   # OPS_BUDGET, HEAD
                                       1 << 14: 176,          # LAST_PLAY (P59: 84 + 84 per country, 8 global)
                                       1 << 15: 0,            # OWN_KNOWN (P60: card slot 2 on my public cards; no width)
                                       1 << 16: 0,            # COUP_LOSS_SLOT (board slot 7 as the coup plays it; no width)
-                                      1 << 17: 192 * 14 + 2}  # TURN_RECORD (P65; no network reads it yet)
+                                      1 << 17: 192 * 14 + 2}  # TURN_RECORD (P65: read by the record encoder only)
 
 #: P59 (owner, 2026-11-29): the LAST_PLAY block (ts.OBS_FEATURE_LAST_PLAY), the opponent's last completed card play.
 #: Its two per-country parts -- the change of the opponent's Influence and of the decider's, / 4 -- join each country's
@@ -136,9 +137,18 @@ def _obs_extra(features: int) -> int:
     return sum(w for bit, w in OBS_FEATURE_WIDTHS.items() if int(features) & bit)
 
 
+#: P65 (owner, 2026-12-14): the TURN_RECORD block (ts.OBS_FEATURE_TURN_RECORD), the turn's public micro-actions. Its
+#: identities are embedded by the record encoder (`ai/models/record_encoder.py`), never read as numbers, so it is not in
+#: the global group: a network reads it only through `--ladder-record-layers` (the modest form) or
+#: `--ladder-summary-tokens` (the bounded form), and a network given the bit without either is refused.
+TURN_RECORD_BIT = 1 << 17
+
+
 def _obs_global_extra(features: int) -> int:
-    """The appended floats the global group reads: every block's, less LAST_PLAY's per-country part (the rows')."""
-    return _obs_extra(features) - (84 * LAST_PLAY_COUNTRY if int(features) & LAST_PLAY_BIT else 0)
+    """The appended floats the global group reads: every block's, less LAST_PLAY's per-country part (the rows') and
+    TURN_RECORD (the record encoder's)."""
+    return (_obs_extra(features) - (84 * LAST_PLAY_COUNTRY if int(features) & LAST_PLAY_BIT else 0)
+            - (RECORD_WIDTH if int(features) & TURN_RECORD_BIT else 0))
 
 
 AUX_OWN_COUNTRIES = 84
@@ -389,6 +399,14 @@ class LadderNet(ColdWarNetV2):
                  opp_card_aux: bool = False,
                  opp_hand_aux: bool = False,
                  value_temp_inputs: bool = False,
+                 record_layers: int = 0,
+                 record_dim: int = 0,
+                 record_heads: int = 4,
+                 record_queries: int = 0,
+                 record_country_read: bool = False,
+                 summary_tokens: int = 0,
+                 summary_reads: int = 1,
+                 summary_rounds: int = 0,
                  **kwargs: Any) -> None:
         if input_mode not in INPUT_MODES:
             raise ValueError(f"input_mode must be one of {INPUT_MODES}; got {input_mode!r}")
@@ -413,6 +431,32 @@ class LadderNet(ColdWarNetV2):
                              "the per-entity heads that read the tokens")
         if token_card_memory and not token_main:
             raise ValueError("token_card_memory is a layout of the main token path; it needs token_main")
+        # P65: the turn record's readers (ai/models/record_encoder.py). The modest form (--ladder-record-layers) is an
+        # encoder over the entries beside the grouped trunk, read into the trunk by learned queries and into each
+        # country's head by cross-attention, every read-in through a zero-initialised Linear ADDED to an existing
+        # pre-activation -- so a trained network grown into it computes exactly what it did (ai/models/grow.py
+        # grow_record_state_dict). The bounded form (--ladder-summary-tokens) is the main path: learned summary tokens
+        # read every input (countries, cards, the globals, the record's entries), attend among themselves, and are read
+        # by the trunk (flattened, no pooling) and by each country's and card's head.
+        has_record = bool(int(obs_features) & TURN_RECORD_BIT)
+        if (record_layers or summary_tokens) and not has_record:
+            raise ValueError("the record readers read the TURN_RECORD block: give the turn_record observation feature")
+        if has_record and not (record_layers or summary_tokens):
+            raise ValueError("the TURN_RECORD block holds identities a network must embed: it is read only by the "
+                             "record encoder (--ladder-record-layers) or the summary path (--ladder-summary-tokens); "
+                             "refused rather than read as numbers")
+        if (record_layers or summary_tokens) and record_dim <= 0:
+            raise ValueError("the record readers need a positive --ladder-record-dim")
+        if record_layers or summary_tokens:
+            if input_mode != "grouped" or token_layers or token_main or side_heads:
+                raise ValueError("the record readers are built on the grouped input without token layers or "
+                                 "--ladder-side-heads (use --ladder-side-nets)")
+        if summary_tokens and (entity_proj_dim or not per_entity_heads or record_queries or record_country_read):
+            raise ValueError("the summary path is the main path: --ladder-entity-proj-dim 0, per-entity heads on, and no "
+                             "modest-form read-ins (--ladder-record-queries / --ladder-record-country-read)")
+        if record_layers and not summary_tokens and not (record_queries or record_country_read):
+            raise ValueError("a record encoder nothing reads: give --ladder-record-queries and/or "
+                             "--ladder-record-country-read")
         if token_card_memory < 0:
             raise ValueError(f"token_card_memory is a count of hand slots, got {token_card_memory}")
         if token_main and entity_proj_dim:
@@ -487,6 +531,10 @@ class LadderNet(ColdWarNetV2):
             #: Where the block starts in the engine's observation: after the 100 globals and any OPS_BUDGET block.
             self.LAST_PLAY_OFFSET = (self.GLOBAL_OFFSET + ColdWarNetV2.GLOBAL_SIZE
                                      + _obs_global_extra(int(obs_features) & ~LAST_PLAY_BIT))
+        # P65: the TURN_RECORD block is the engine's last, after every other appended block.
+        self.RECORD_OFFSET = self.TOTAL_OBS_SIZE
+        if has_record:
+            self.TOTAL_OBS_SIZE += RECORD_WIDTH
 
         self.input_mode = str(input_mode)
         self.aggregation = str(aggregation)
@@ -496,7 +544,9 @@ class LadderNet(ColdWarNetV2):
         self.entity_dim = 0 if tokenless else int(entity_dim)
         self.card_self_attention = bool(card_self_attention)
         self.cross_attention = bool(cross_attention)
-        self.drop_static = bool(drop_static)
+        # Canonical False on the summary path, which reads no grouped projection the flag could shape: so the
+        # configuration is recovered from the weights exactly.
+        self.drop_static = bool(drop_static) and not summary_tokens
         self.raw_tokens = bool(raw_tokens)
         self.head_context = bool(head_context)
         self.head_static = bool(head_static)
@@ -532,7 +582,13 @@ class LadderNet(ColdWarNetV2):
         self.macro_influence = bool(macro_influence)
         self.pe_macro: nn.Sequential | None = None
         self.tok_empty_slot: nn.Parameter | None = None
-        if self.token_main:
+        self.record_layers = int(record_layers)
+        self.record_dim = int(record_dim) if (record_layers or summary_tokens) else 0
+        self.record_heads = int(record_heads)
+        self.summary_tokens = int(summary_tokens)
+        self.summary_reads = int(summary_reads) if self.summary_tokens else 0
+        self.summary_rounds = int(summary_rounds) if self.summary_tokens else 0
+        if self.token_main or self.summary_tokens:
             setattr(self, "global_proj", None)
 
         d = int(entity_dim)
@@ -561,7 +617,7 @@ class LadderNet(ColdWarNetV2):
             c_keep = torch.nonzero(keep[rows:rows + self.CARD_SIZE]).squeeze(-1)
             self.register_buffer("board_keep_idx", b_keep, persistent=False)
             self.register_buffer("card_keep_idx", c_keep, persistent=False)
-            if self.token_main:
+            if self.token_main or self.summary_tokens:
                 fused_width = 0
             else:
                 self.lad_board = _mlp(int(b_keep.numel()), p)
@@ -676,8 +732,36 @@ class LadderNet(ColdWarNetV2):
                 self.tok_norm = nn.LayerNorm(t)
                 fused_width += t
 
+        self.record_enc: RecordEncoder | None = None
+        self.rec_queries: nn.Parameter | None = None
+        self.rec_trunk_read: CrossRead | None = None
+        self.rec_trunk_out: nn.Linear | None = None
+        if self.record_dim:
+            r = self.record_dim
+            self.record_enc = RecordEncoder(r, self.record_layers, self.record_heads)
+        if self.summary_tokens:
+            r = self.record_dim
+            self.sum_country_in = nn.Linear(self.row_features, r)
+            self.sum_card_in = nn.Linear(self.card_features, r)
+            self.sum_global_in = nn.Linear(self.GLOBAL_SIZE, r)
+            self.sum_tokens = nn.Parameter(torch.randn(self.summary_tokens, r) * 0.02)
+            self.sum_reads = nn.ModuleList(CrossRead(r, self.record_heads) for _ in range(self.summary_reads))
+            self.sum_blocks = nn.ModuleList(Block(r, self.record_heads) for _ in range(self.summary_rounds))
+            self.sum_norm = RMSNorm(r)
+            self.sum_country_read = CrossRead(r, self.record_heads)
+            self.sum_card_read = CrossRead(r, self.record_heads)
+            # The trunk reads every summary token in its place (flattened): nothing is averaged.
+            fused_width = self.summary_tokens * r
         self.fusion_in = nn.Sequential(
             nn.Linear(fused_width, hidden_dim), nn.LayerNorm(hidden_dim), nn.GELU())
+        if self.record_layers and record_queries:
+            r = self.record_dim
+            self.rec_queries = nn.Parameter(torch.randn(int(record_queries), r) * 0.02)
+            self.rec_trunk_read = CrossRead(r, self.record_heads)
+            # Added to the fusion layer's pre-activation; zero, so the network without the record is unchanged.
+            self.rec_trunk_out = nn.Linear(int(record_queries) * r, hidden_dim)
+            nn.init.zeros_(self.rec_trunk_out.weight)
+            nn.init.zeros_(self.rec_trunk_out.bias)
 
         # Per-entity heads at *this* token width. v2 hard-codes 64, which would silently build
         # the wrong shape for any other entity_dim.
@@ -690,7 +774,8 @@ class LadderNet(ColdWarNetV2):
             self.pe_trunk = nn.Linear(hidden_dim, k) if self.head_context else None
             # With raw tokens the raw slots arrive in the `raw` slot, so the token slot carries
             # the identity vector instead -- width 0 when there is no identity.
-            tok_w = (self.identity_dim + self.token_dim) if self.raw_tokens else d
+            tok_w = ((self.identity_dim + self.token_dim + (self.record_dim if self.summary_tokens else 0))
+                     if self.raw_tokens else d)
             # Dropping the constant slots leaves the dynamic ones, which is where the mechanism's
             # content has to be: constants alone would be a fixed per-TYPE bias (arm M2b).
             b_raw = board_in - (0 if self.head_static else len(STATIC_BOARD_SLOTS))
@@ -734,6 +819,23 @@ class LadderNet(ColdWarNetV2):
         self.head_center = bool(head_center)
         if self.head_center:
             self.register_buffer("pe_center", torch.ones(()))
+
+        # P65: each country's head reads the record -- a query from the country's own row and its identity (the record
+        # encoder's table, shared with the entries' country field) attends over the entries; the result enters the
+        # head's first layer through a zero-initialised Linear added to its pre-activation.
+        self.rec_country_q: nn.Linear | None = None
+        self.rec_country_read: CrossRead | None = None
+        self.rec_country_out: nn.Linear | None = None
+        if record_country_read:
+            if self.pe_country_or_none() is None:
+                raise ValueError("--ladder-record-country-read feeds the per-country head; this network has none")
+            r = self.record_dim
+            self.rec_country_q = nn.Linear(self.row_features, r)
+            self.rec_country_read = CrossRead(r, self.record_heads)
+            out = nn.Linear(r, self.per_entity_heads)
+            nn.init.zeros_(out.weight)
+            nn.init.zeros_(out.bias)
+            self.rec_country_out = out
 
         # P29 bet 2: auxiliary targets read off the trunk, trained from each game's end -- who
         # controls every country (mine / the opponent's / neither, in the mover's frame) and the
@@ -842,7 +944,8 @@ class LadderNet(ColdWarNetV2):
             if input_mode == "flat":
                 raise ValueError("branch_head reads the card nodes; the flat input mode has none")
             self.branch_head_net = nn.Sequential(
-                nn.Linear(hidden_dim + 110 + (self.token_dim if self.token_main else 0), 128), nn.GELU(),
+                nn.Linear(hidden_dim + 110 + (self.token_dim if self.token_main else 0)
+                          + (self.record_dim if self.summary_tokens else 0), 128), nn.GELU(),
                 nn.Linear(128, BRANCH_BLOCK))
             out = self.branch_head_net[-1]
             assert isinstance(out, nn.Linear)
@@ -859,7 +962,8 @@ class LadderNet(ColdWarNetV2):
             if input_mode == "flat":
                 raise ValueError("play_mode_head reads the card nodes; the flat input mode has none")
             self.play_mode_head_net = nn.Sequential(
-                nn.Linear(hidden_dim + 110 + (self.token_dim if self.token_main else 0), 128), nn.GELU(),
+                nn.Linear(hidden_dim + 110 + (self.token_dim if self.token_main else 0)
+                          + (self.record_dim if self.summary_tokens else 0), 128), nn.GELU(),
                 nn.Linear(128, PLAY_MODE_BLOCK))
             out = self.play_mode_head_net[-1]
             assert isinstance(out, nn.Linear)
@@ -986,6 +1090,10 @@ class LadderNet(ColdWarNetV2):
                 twin = LadderNet(**self.ladder_config())
             twin.load_state_dict(self.state_dict())
             self.ussr_net = twin
+
+    def pe_country_or_none(self) -> nn.Module | None:
+        """The per-country head, or None (a network without per-entity heads never sets it)."""
+        return getattr(self, "pe_country", None) if self.per_entity_heads else None
 
     # ------------------------------------------------------------------ per side
 
@@ -1265,7 +1373,8 @@ class LadderNet(ColdWarNetV2):
     # ------------------------------------------------------------------ config
 
     def _entity_out(self, head: nn.Module, x: torch.Tensor,
-                    ctx: torch.Tensor | None = None, norm: nn.Module | None = None) -> torch.Tensor:
+                    ctx: torch.Tensor | None = None, norm: nn.Module | None = None,
+                    add: torch.Tensor | None = None) -> torch.Tensor:
         """A per-entity head over [batch, entities, features] -> [batch, entities]; under
         head_center the hidden features are centred across entities before the last layer.
 
@@ -1287,6 +1396,8 @@ class LadderNet(ColdWarNetV2):
             kx = x.shape[-1]
             pre = (F.linear(x, first.weight[:, :kx])
                    + F.linear(ctx, first.weight[:, kx:], first.bias).unsqueeze(1))
+        if add is not None:                        # P65: the record's read-in, (B, entities, k)
+            pre = pre + add
         if norm is not None:                       # --ladder-head-norm, per entity over the hidden features
             pre = norm(pre)
         f = head[1:-1](pre)
@@ -1357,6 +1468,14 @@ class LadderNet(ColdWarNetV2):
             **({"opp_card_aux": True} if self.opp_card_aux else {}),
             **({"opp_hand_aux": True} if self.opp_hand_aux else {}),
             **({"value_temp_inputs": True} if self.value_temp is not None else {}),
+            **({"record_layers": self.record_layers, "record_dim": self.record_dim, "record_heads": self.record_heads,
+                "record_queries": 0 if self.rec_queries is None else int(self.rec_queries.shape[0]),
+                "record_country_read": self.rec_country_read is not None}
+               if self.record_layers and not self.summary_tokens else {}),
+            **({"summary_tokens": self.summary_tokens, "summary_reads": self.summary_reads,
+                "summary_rounds": self.summary_rounds, "record_dim": self.record_dim,
+                "record_heads": self.record_heads, "record_layers": self.record_layers}
+               if self.summary_tokens else {}),
         )
 
 
@@ -1402,6 +1521,9 @@ class LadderNet(ColdWarNetV2):
         if self.token_main:
             # "Event or Ops for this card" reads this card's own token (zero when no card is active).
             x = torch.cat([x, (tokens[2] * active.unsqueeze(-1)).sum(dim=1)], dim=-1)
+        elif self.summary_tokens:
+            # The bounded form: the active card's read of the summary tokens (its slice after the identity).
+            x = torch.cat([x, (tokens[2][..., self.identity_dim:] * active.unsqueeze(-1)).sum(dim=1)], dim=-1)
         zero = logits.new_zeros(())
         pm = (self._mlp_head("play_mode_head_net", x, s).to(logits.dtype) if self.play_mode_head
               else zero.expand(logits.shape[0], PLAY_MODE_BLOCK))
@@ -1423,7 +1545,8 @@ class LadderNet(ColdWarNetV2):
         if not self.per_entity_heads or tokens is None:
             return base
 
-        h_board, board_nodes, h_cards, card_nodes = tokens
+        h_board, board_nodes, h_cards, card_nodes = tokens[:4]
+        country_add = self._record_country_term(tokens)
         if not self.head_static:
             board_nodes = self._dynamic_slice(board_nodes, STATIC_BOARD_SLOTS)
             card_nodes = self._dynamic_slice(card_nodes, STATIC_CARD_SLOTS)
@@ -1451,8 +1574,13 @@ class LadderNet(ColdWarNetV2):
         country_in = torch.cat([h_board, board_nodes], dim=-1)
         if region_attn is not None:
             country_in = region_attn(country_in)
-        country_corr = (self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s))
-                        if pe_country is not None else country_block * 0.0)
+        if pe_country is None:
+            country_corr = country_block * 0.0
+        elif country_add is None:
+            country_corr = self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s))
+        else:
+            country_corr = self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s),
+                                            add=country_add)
         parts = [card_corr, gap_mid, country_corr, gap_end]
         if base.shape[-1] > _A.BASE_ACTION_SIZE:      # P42's until-control slots
             macro_block = base[:, _A.BASE_ACTION_SIZE:]
@@ -1518,7 +1646,12 @@ class LadderNet(ColdWarNetV2):
         elif self.input_mode == "grouped":
             board_raw, card_raw, glob = self._split_input(obs)
             tok_country = tok_cards = None
-            if self.token_main:
+            rec = self._record_tokens(obs) if self.record_enc is not None else None
+            if self.summary_tokens:
+                assert rec is not None
+                summ, tok_country, tok_cards = self._summary_path(board_raw, card_raw, glob, rec, b)
+                pre = summ.reshape(b, -1)
+            elif self.token_main:
                 t_out = self._token_path(board_raw, card_raw, glob, b)
                 tok_country, tok_cards = t_out[:, 1:85], t_out[:, 85:]
                 pre = torch.cat([t_out[:, 0], tok_country.mean(dim=1), tok_cards.mean(dim=1)], dim=-1)
@@ -1534,7 +1667,16 @@ class LadderNet(ColdWarNetV2):
                     t_out = self._token_path(board_raw, card_raw, glob, b)
                     tok_country, tok_cards = t_out[:, 1:85], t_out[:, 85:]
                     pre = torch.cat([pre, t_out[:, 0]], dim=-1)
-            h = self.fusion_in(pre)
+            if self.rec_trunk_read is not None and self.rec_queries is not None and self.rec_trunk_out is not None:
+                assert rec is not None
+                with self._record_autocast(obs):
+                    q = self.rec_queries.unsqueeze(0).expand(b, -1, -1).to(rec[0].dtype)
+                    read = self.rec_trunk_read(q, rec[0], rec[1]).reshape(b, -1)
+                # The read-in is added to the fusion's pre-activation: zero, and the network is the one without it.
+                first, norm, act = self.fusion_in[0], self.fusion_in[1], self.fusion_in[2]
+                h = act(norm(first(pre) + self.rec_trunk_out(read.to(pre.dtype))))
+            else:
+                h = self.fusion_in(pre)
             if self.raw_tokens:
                 # The tokens are the raw slots themselves. `_policy_logits` concatenates
                 # (token, raw, trunk context); with raw tokens the first two would be the same
@@ -1551,6 +1693,9 @@ class LadderNet(ColdWarNetV2):
                     tok_b = torch.cat([tok_b, tok_country], dim=-1)
                     tok_c = torch.cat([tok_c, tok_cards], dim=-1)
                 tokens = (tok_b, b_nodes, tok_c, c_nodes)
+                if rec is not None:
+                    # The record's tokens and their validity ride after the four the heads always read.
+                    tokens = tokens + (rec[0], rec[1].to(rec[0].dtype))
 
         else:  # entity
             board_nodes = obs[:, :self.BOARD_SIZE].view(b, 84, self.board_features)
@@ -1591,6 +1736,57 @@ class LadderNet(ColdWarNetV2):
         if self.sphere is not None:
             h = self.sphere(h)
         return h, attn_weights, tokens
+
+    # ------------------------------------------------------------------ P65: the turn record
+
+    def _record_autocast(self, obs: torch.Tensor) -> Any:
+        """bf16 on the GPU for the record's attention, as the token path (its outputs re-enter fp32); fp32 elsewhere."""
+        return torch.autocast(device_type=obs.device.type, dtype=torch.bfloat16, enabled=obs.is_cuda)
+
+    def _record_tokens(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """The record's tokens (B, 1 + L, record_dim), float32, and their validity (B, 1 + L) bool."""
+        assert self.record_enc is not None
+        block = obs[:, self.RECORD_OFFSET:self.RECORD_OFFSET + RECORD_WIDTH]
+        with self._record_autocast(obs):
+            x, valid = self.record_enc(block, static_routing())
+        return x.to(obs.dtype), valid
+
+    def _summary_path(self, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor,
+                      rec: tuple[torch.Tensor, torch.Tensor], b: int
+                      ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The bounded form: (the summary tokens (B, S, r), each country's read of them (B, 84, r), each card's
+        (B, 110, r)). Inputs: a token per country (its row and identity), per card, the globals, and the record's."""
+        enc = self.record_enc
+        assert enc is not None
+        with self._record_autocast(board_raw):
+            countries = self.sum_country_in(board_raw.view(b, 84, self.row_features)) + enc.country_id[:84]
+            cards = self.sum_card_in(card_raw.view(b, 110, self.card_features)) + enc.card_id[1:]
+            inputs = torch.cat([countries, cards, self.sum_global_in(glob).unsqueeze(1), rec[0].to(countries.dtype)],
+                               dim=1)
+            valid = torch.cat([rec[1].new_ones(b, 84 + 110 + 1), rec[1]], dim=1)
+            summ = self.sum_tokens.unsqueeze(0).expand(b, -1, -1).to(inputs.dtype)
+            for read in self.sum_reads:
+                summ = read(summ, inputs, valid)
+            every = summ.new_ones(b, summ.shape[1], dtype=torch.bool)
+            for blk in self.sum_blocks:
+                summ = blk(summ, every)
+            summ = self.sum_norm(summ)
+            tok_country = self.sum_country_read(countries, summ, every)
+            tok_cards = self.sum_card_read(cards, summ, every)
+        dt = board_raw.dtype
+        return summ.to(dt), tok_country.to(dt), tok_cards.to(dt)
+
+    def _record_country_term(self, tokens: tuple[torch.Tensor, ...]) -> torch.Tensor | None:
+        """The per-country head's record read-in (B, 84, k), added to its first layer's pre-activation, or None."""
+        if self.rec_country_read is None or self.rec_country_q is None or self.rec_country_out is None:
+            return None
+        enc = self.record_enc
+        assert enc is not None and len(tokens) > 5
+        rows = tokens[1]
+        with self._record_autocast(rows):
+            q = self.rec_country_q(rows) + enc.country_id[:84]
+            r = self.rec_country_read(q, tokens[4].to(q.dtype), tokens[5] > 0.5)
+        return self.rec_country_out(r.to(rows.dtype))
 
     @torch.no_grad()
     def project_weights(self) -> None:
@@ -1675,11 +1871,12 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         input_mode = "flat"
     elif "lad_board_enc.0.weight" in sd:
         input_mode = "entity"
-    elif "lad_board.0.weight" in sd or "tok_main.heads_buf" in sd:
+    elif "lad_board.0.weight" in sd or "tok_main.heads_buf" in sd or "sum_tokens" in sd:
         input_mode = "grouped"
     else:
         return None
     token_main = "tok_main.heads_buf" in sd
+    summary = "sum_tokens" in sd
 
     fusion = sd["fusion_in.0.weight"]
     hidden_dim = int(fusion.shape[0])
@@ -1691,7 +1888,7 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         proj = sd["lad_in.0.weight"]
         in_width = int(proj.shape[1])
         entity_dim, aggregation = 0, "flatten"
-    elif token_main:
+    elif token_main or summary:
         proj = None
         in_width = 0
         entity_dim, aggregation = 0, "flatten"
@@ -1768,7 +1965,8 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         # The identity embedding is in the head's input in every mode: beside the token in flat / grouped, and in the
         # entity encoder's input -- which the head reads raw -- in entity mode (audit M-3.1: leaving it out there
         # misdetected head_static on every entity checkpoint with an identity, and the reload failed).
-        tok_w = (identity_dim + token_dim) if input_mode != "entity" else (entity_dim + identity_dim)
+        tok_w = ((identity_dim + token_dim + (int(sd["sum_tokens"].shape[1]) if summary else 0))
+                 if input_mode != "entity" else (entity_dim + identity_dim))
         ctx_w = per_entity_heads if head_context else 0
         if has_country:
             raw_w = int(sd["pe_country.0.weight"].shape[1]) - tok_w - ctx_w
@@ -1832,7 +2030,25 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         **({"opp_card_aux": True} if any(k.startswith("opp_card_head.") for k in sd) else {}),
         **({"opp_hand_aux": True} if any(k.startswith("opp_hand_head.") for k in sd) else {}),
         **({"value_temp_inputs": True} if "value_temp.win" in sd else {}),
+        **_record_config_from_state_dict(sd),
     )
+
+
+def _record_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any]:
+    """P65's record readers, from their weights (the head count from `record_enc.heads_buf`)."""
+    if "record_enc.heads_buf" not in sd:
+        return {}
+    layers = len({k.split(".")[2] for k in sd if k.startswith("record_enc.blocks.")})
+    out: Dict[str, Any] = {"record_layers": layers, "record_dim": int(sd["record_enc.turn_token"].shape[0]),
+                           "record_heads": int(sd["record_enc.heads_buf"])}
+    if "sum_tokens" in sd:
+        out.update(summary_tokens=int(sd["sum_tokens"].shape[0]),
+                   summary_reads=len({k.split(".")[1] for k in sd if k.startswith("sum_reads.")}),
+                   summary_rounds=len({k.split(".")[1] for k in sd if k.startswith("sum_blocks.")}))
+    else:
+        out.update(record_queries=int(sd["rec_queries"].shape[0]) if "rec_queries" in sd else 0,
+                   record_country_read="rec_country_out.weight" in sd)
+    return out
 
 def create_ladder_net(device: torch.device | str, **config: Any) -> LadderNet:
     """Build a rung. Every structural axis must be named; see `LadderNet`."""

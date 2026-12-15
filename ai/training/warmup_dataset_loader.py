@@ -7,6 +7,7 @@ import numpy as np
 import torch
 
 import ts_engine as ts
+from ai.training.history_rows import HistoryRowStream
 from bindings.ts_env import legal_mask, observe
 from tools.lib.game_step import drain_chance
 
@@ -128,6 +129,14 @@ class WarmupDataset:
         sign = 1.0 if player == ts.Player.US else -1.0
         win_ret = (1.0 if winner == "US" else (-1.0 if winner == "USSR" else 0.0)) * sign
         return win_ret, (final_vp / 20.0) * sign
+
+    def stream_history_rows(self, split: Optional[str], *, workers: int, envs: int, epochs: int = 1, seed: int = 0,
+                            limit: Optional[int] = None) -> HistoryRowStream:
+        """P65 step 3's rows of this dataset's `split` games (`ai/training/history_rows.py`): every decision from its
+        decider's side and the opponent's card plays and play modes from the other side, in the superset observation,
+        replayed in `workers` processes with `envs` games in flight each -- bounded, as every stream here
+        (`HistoryRowStream.batches` / `.chunks`). Tested bit for bit against `replay_games`."""
+        return HistoryRowStream(self.filepath, split, workers=workers, envs=envs, epochs=epochs, seed=seed, limit=limit)
 
     def stream_transitions(self, *, features: int, max_games: Optional[int] = None
                            ) -> Iterator[Tuple[np.ndarray, np.ndarray, int, float, float]]:
