@@ -909,8 +909,8 @@ checkpoints, the engine fingerprint, the temperature, the seeds, the counts.
 Rows (`ai/training/history_rows.py`, entered through `WarmupDataset.stream_history_rows`): a `--temperature 1` set of
 one network's self-play (R226), replayed on the batch runner in the superset observation (R226's set + `last_play` +
 `turn_record`) -- every decision from its decider's side, and every card-play opening and play-mode choice of the
-opponent from the side not deciding (global 86, HONEST_CONTEXT's ALLOW_EARLY_STOP, zeroed there: it is the decider's
-mask whatever the perspective). Games split 85 / 5 / 10 train / dev / test by seed (`split_of`). Replay workers write
+opponent from the side not deciding (in the engine's own view: global 86 is the decider's alone since the stop
+gate). Games split 85 / 5 / 10 train / dev / test by seed (`split_of`). Replay workers write
 into memory-mapped slabs under the shared data tree's `cache/history_slabs/` (not /dev/shm).
 
 ```bash

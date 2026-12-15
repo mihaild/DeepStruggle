@@ -38,7 +38,7 @@ from ai.eval.belief_probe import fit_probe, prior_logit
 from ai.eval.loading import load_for_eval
 from ai.search.belief import (DECK, UNKNOWN, Decision, Now, card_locations, consistent_any, log_weights, posterior,
                               record, sample_hands)
-from ai.training.history_rows import ALLOW_EARLY_STOP, BASE_WIDTH, FEATURES_A48, split_of
+from ai.training.history_rows import BASE_WIDTH, FEATURES_A48, split_of
 from ai.training.warmup_dataset_loader import WarmupDataset, replay_games
 from bindings.ts_env import observe
 from tools.lib.engine_fingerprint import require_fresh
@@ -99,9 +99,7 @@ class Position:
         self.game = game
         self.step = step
         self.bucket = bucket_of(st)
-        o = observe(st, ts.Player.US if me == 1 else ts.Player.USSR, FEATURES_A48)
-        o[ALLOW_EARLY_STOP] = 0.0
-        self.obs = o[:BASE_WIDTH]
+        self.obs = observe(st, ts.Player.US if me == 1 else ts.Player.USSR, FEATURES_A48)[:BASE_WIDTH]
         locs = card_locations(st)
         self.locs = locs
         opp = 3 - me
