@@ -114,8 +114,9 @@ graph TD
 │   │                           # head L2, the head reset, head norms and grow all read, and the
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR
 │   │                           # copy under ussr_heads. / ussr_net., rows routed by I_AM_US)
-│   │                           # record_encoder.py (P65: the turn record's tokens and attention -- the
-│   │                           # modest form's encoder and read-ins, the bounded form's summary path)
+│   │                           # record_encoder.py (P65: the turn record's readers -- the modest form's
+│   │                           # attention encoder, the bounded form's summary path, the entity scatter
+│   │                           # and the GRU; one static record bucket, set_record_bucket)
 │   ├── training/               # train.py (CLI behind tools/train.py), nash_pg.py, rollout_buffer.py,
 │   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
 │   │                           # host, read back a chunk at a time by ChunkLoader),

@@ -13,11 +13,13 @@ The RL trainer's iteration on R226's recipe is a rollout (1,024 envs x 128 steps
 * the peak GPU memory of the update step;
 * the runner's step with and without the record's observation block (CPU, 1,024 envs).
 
-A record form is timed at each static record length of `--record-bucket` (default 96, 128 and 192 entries: the trainer's
-graphs and compiled update see static shapes, and a record is 30 entries at the median, 72 at p99, 112 at most in the
-P65 set); a longer record is cut with the overflow flag set (`ai.models.record_encoder.set_record_bucket`). The share of
-the bench's rows a bucket cuts is printed. If no record form reaches half of A48's predicted steps/s at any bucket, the
-bench says so: the plan stops before the learning-rate grid.
+A record form is timed at each static record length of `--record-bucket` (default 96 and 128 entries: the trainer's
+graphs and compiled update see static shapes; a record is 30 entries at the median, 72 at p99, 114 at most in the P65
+set's 134.8M rows, and 1.05e-5 of them are longer than 96); a longer record is cut with the overflow flag set
+(`ai.models.record_encoder.set_record_bucket`). The decision is at `--decision-bucket` (128, the one static length every
+record form uses, owner's plan 2026-12-15); other buckets are for the cost table only. The share of the bench's rows a
+bucket cuts is printed. If no record form reaches half of A48's predicted steps/s at the decision bucket, the bench says
+so: the plan stops before the learning-rate grid.
 
 The predicted trainer time per iteration scales R226's measured parts by each part's ratio to A48's own:
 rollout_s x (engine + forward of the candidate) / (engine + forward of A48) + update_s x (update of the candidate) /
@@ -157,8 +159,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--repeats", type=int, default=10)
     ap.add_argument("--no-compile", action="store_true", help="eager only (a CPU smoke)")
     ap.add_argument("--compile-mode", default="max-autotune", help="the update's torch.compile mode (the trainer's)")
-    ap.add_argument("--record-bucket", type=int, nargs="+", default=[96, 128, 192],
-                    help="static record lengths a record form is timed at")
+    ap.add_argument("--record-bucket", type=int, nargs="+", default=[96, 128],
+                    help="static record lengths a record form is timed at (the cost table)")
+    ap.add_argument("--decision-bucket", type=int, default=128,
+                    help="the static record length the forms are judged at (every record form trains and plays at it)")
     ap.add_argument("--rows", type=int, default=UPDATE_BATCH)
     ap.add_argument("--a48-rollout-s", type=float, default=0.547, help="R226's measured rollout per iteration")
     ap.add_argument("--a48-update-s", type=float, default=0.563, help="R226's measured update per iteration")
@@ -205,15 +209,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for key, r in results.items():
         print(f"{key:28} {r['parameters'] / 1e6:6.2f}M  predicted {r['predicted_steps_per_s'] / 1e3:6.1f}k "
               f"steps/s ({100 * r['predicted_vs_first']:.0f}% of {cands[0].run_name})")
-    passing = sorted(k for k, r in results.items() if label[k][1] and r["predicted_vs_first"] >= 0.5)
-    if not any(label[k][1] for k in results):
-        print("VERDICT: no record form was benched")
+    judged = [k for k in results if label[k][1] and int(results[k]["bucket"]) == a.decision_bucket]
+    passing = sorted(k for k in judged if results[k]["predicted_vs_first"] >= 0.5)
+    if not judged:
+        print(f"VERDICT: no record form was benched at the decision bucket {a.decision_bucket}")
     elif passing:
-        print(f"VERDICT: record forms at >= 50% of {cands[0].run_name}'s predicted steps/s: {', '.join(passing)} "
-              "-- the plan goes on to the learning-rate grid with these")
+        print(f"VERDICT: record forms at >= 50% of {cands[0].run_name}'s predicted steps/s at bucket "
+              f"{a.decision_bucket}: {', '.join(passing)} -- the plan goes on to the learning-rate grid with these")
     else:
-        print(f"VERDICT: NO record form reaches 50% of {cands[0].run_name}'s predicted trainer steps/s at any bucket "
-              f"({', '.join(str(b) for b in a.record_bucket)}) -- the plan STOPS before the learning-rate grid (G2)")
+        print(f"VERDICT: NO record form reaches 50% of {cands[0].run_name}'s predicted trainer steps/s at bucket "
+              f"{a.decision_bucket} -- the plan STOPS before the learning-rate grid (G2)")
     return 0
 
 

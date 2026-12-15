@@ -17,7 +17,7 @@ from ai.eval.history_references import conditional_bernoulli_log_prob as cb_nump
 from ai.models import ladder_net
 from ai.models.grow import RECORD_READ_INS, grow_record_state_dict
 from ai.models.ladder_net import LadderNet, ladder_config_from_state_dict
-from ai.models.record_encoder import RECORD_ROWS, record_length, set_record_bucket
+from ai.models.record_encoder import RECORD_ROWS, RecordGRU, record_length, set_record_bucket
 from ai.training import history_fit as HF
 from ai.training import history_rows as H
 from tests.training.test_history_rows import write_random_dataset
@@ -31,6 +31,12 @@ SMALL: Dict[str, Any] = dict(
     categorical_value=False, branch_head=True, play_mode_head=True, side_nets=True, obs_features=H.FEATURES_A48)
 RECORD = dict(record_layers=2, record_dim=32, record_queries=4, record_country_read=True)
 SUMMARY = dict(summary_tokens=8, record_dim=32, summary_reads=1, summary_rounds=1, entity_proj_dim=0)
+SCATTER = dict(record_scatter_dim=8, record_scatter_proj=16)
+GRU = dict(record_gru_dim=16, record_gru_scatter=True)
+GROWN = [RECORD, SCATTER, GRU]
+GROWN_IDS = ["modest", "scatter", "gru"]
+ALL = [RECORD, SUMMARY, SCATTER, GRU]
+ALL_IDS = ["modest", "bounded", "scatter", "gru"]
 
 
 @pytest.fixture(scope="module")
@@ -60,10 +66,12 @@ def randomised(cfg: Dict[str, Any], dtype: torch.dtype, seed: int) -> LadderNet:
     return net.eval()
 
 
+@pytest.mark.parametrize("extra", GROWN, ids=GROWN_IDS)
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_the_grown_record_form_is_a48_exactly(rows: Dict[str, torch.Tensor], dtype: torch.dtype) -> None:
+def test_the_grown_record_form_is_a48_exactly(rows: Dict[str, torch.Tensor], dtype: torch.dtype,
+                                              extra: Dict[str, Any]) -> None:
     a = randomised(SMALL, dtype, 1)
-    grown_cfg = {**SMALL, **RECORD, "obs_features": H.FEATURES_A48 | H.TURN_RECORD}
+    grown_cfg = {**SMALL, **extra, "obs_features": H.FEATURES_A48 | H.TURN_RECORD}
     torch.manual_seed(2)
     b = LadderNet(**cast(Dict[str, Any], grown_cfg)).to(dtype).eval()
     b.load_state_dict(grow_record_state_dict(a.state_dict(), b.state_dict()), strict=True)
@@ -97,7 +105,7 @@ def test_growing_refuses_what_is_not_the_record() -> None:
         grow_record_state_dict(a.state_dict(), wider.state_dict())
 
 
-@pytest.mark.parametrize("extra", [RECORD, SUMMARY], ids=["modest", "bounded"])
+@pytest.mark.parametrize("extra", ALL, ids=ALL_IDS)
 def test_configuration_from_the_weights(extra: Dict[str, Any]) -> None:
     net = make(**{**extra, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
     cfg = ladder_config_from_state_dict(net.state_dict())
@@ -112,9 +120,13 @@ def test_the_record_is_read_only_by_its_encoder() -> None:
         make(**{**RECORD})
     with pytest.raises(ValueError):
         make(**{"record_layers": 2, "record_dim": 32, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+    with pytest.raises(ValueError):                                        # one reader at a time
+        make(**{**SCATTER, **GRU, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
+    with pytest.raises(ValueError):
+        make(**{"record_gru_scatter": True, "obs_features": H.FEATURES_A48 | H.TURN_RECORD})
 
 
-@pytest.mark.parametrize("extra", [RECORD, SUMMARY], ids=["modest", "bounded"])
+@pytest.mark.parametrize("extra", ALL, ids=ALL_IDS)
 def test_padding_does_not_change_the_result(rows: Dict[str, torch.Tensor], extra: Dict[str, Any],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     feats = H.FEATURES_A48 | H.TURN_RECORD
@@ -133,7 +145,7 @@ def test_padding_does_not_change_the_result(rows: Dict[str, torch.Tensor], extra
 def test_an_empty_record_is_read(rows: Dict[str, torch.Tensor]) -> None:
     """The record zeroed (a turn's start): every reader still has the turn token, and nothing is NaN."""
     feats = H.FEATURES_A48 | H.TURN_RECORD
-    for extra in (RECORD, SUMMARY):
+    for extra in ALL:
         net = randomised({**SMALL, **extra, "obs_features": feats}, torch.float32, 4)
         obs = rows["obs"].index_select(1, torch.from_numpy(H.candidate_columns(feats))).clone()
         obs[:, -H.RECORD_WIDTH:] = 0.0
@@ -206,7 +218,7 @@ def test_candidates_and_schedule() -> None:
     assert lrs[0] < 0.1 and abs(max(lrs) - 1.0) < 0.06 and abs(HF.lr_at(1.0, total, total, 0.02, 0.1) - 0.1) < 1e-9
 
 
-@pytest.mark.parametrize("extra", [RECORD, SUMMARY], ids=["modest", "bounded"])
+@pytest.mark.parametrize("extra", ALL, ids=ALL_IDS)
 def test_a_record_bucket_is_the_same_function_or_the_engines_overflow(rows: Dict[str, torch.Tensor],
                                                                      extra: Dict[str, Any]) -> None:
     """A fixed record length (P65 G1's static buckets): a record that fits reads as without it; a longer one reads as
@@ -242,3 +254,36 @@ def test_a_record_bucket_is_the_same_function_or_the_engines_overflow(rows: Dict
         assert torch.allclose(a[legal], d[legal], atol=1e-9)
     with pytest.raises(ValueError):
         set_record_bucket(net, RECORD_ROWS + 1)
+
+
+def test_the_gru_ignores_trailing_padding_and_its_two_forms_agree(rows: Dict[str, torch.Tensor]) -> None:
+    """(vi)'s masking: a record with trailing padding gives the state of the same record unpadded, and the GRU kernel
+    and the cell loop (what a graph capture and torch.compile run) are one function."""
+    torch.manual_seed(8)
+    gru = RecordGRU(16).double().eval()
+    feats = H.FEATURES_A48 | H.TURN_RECORD
+    block = rows["obs"].double().index_select(1, torch.from_numpy(H.candidate_columns(feats)))[:, -H.RECORD_WIDTH:]
+    count = torch.round(block[:, -2] * RECORD_ROWS).long()
+    with torch.no_grad():
+        kernel_short = gru(block, False)                       # cut to the batch's longest, rounded up to 16
+        full = gru(block, True)                                 # all 192 entries: the loop (static)
+        gru.loop = True
+        loop_short = gru(block, False)
+        gru.loop = False
+        set_record_bucket(gru, 128)
+        padded = gru(block, False)                              # 128 entries through the kernel
+        set_record_bucket(gru, 0)
+        # One row alone: its record exactly as long as it is (no padding at all) against the padded batch.
+        i = int(torch.argmax(count))
+        alone = gru.kernel(gru.embed(gru.entries(block[i:i + 1], False)[0][:, :int(count[i])])[0])[:, -1]
+    assert int(count.max()) <= 128
+    for other in (full, loop_short, padded):
+        assert torch.allclose(kernel_short[0], other[0], atol=1e-10)
+    assert torch.allclose(kernel_short[0][i] - gru.tail(block[i:i + 1, -2:])[0], alone[0], atol=1e-10)
+    empty = block.clone()
+    empty[:] = 0.0
+    with torch.no_grad():
+        f, steps, present, _ = gru(empty, False)
+    assert not bool(present.any()) and torch.equal(steps, torch.zeros_like(steps))
+    assert torch.allclose(f, gru.tail(empty[:, -2:]))
+
