@@ -126,6 +126,25 @@ little (the top choice changes in 1.9% of positions when it is zeroed); the wide
 speed for 2.3 times the parameters ([`../log/P63_clean_base.md`](../log/P63_clean_base.md)). A settled network
 takes up neither in place, so step 4 is expected to show little and the weight rests on steps 3 and 5.
 
+**Step 1 done (2026-12-15):** the short cuts deleted and the record merged, the engine rebuilt, the K1 bank
+rewritten (1,991 of 2,000 start rows identical to the old bank's).
+
+**Step 3 as briefed** (built on the CPU while step 2 has the GPU; the fits run after it):
+
+* **Data:** about 50,000 sampled self-play games of R226's last network on the merged engine, stored as
+  `(seed, actions)` and streamed with the record's block rebuilt on the fly; a tenth of the games held out.
+* **Targets, each from one side's view:** the game's outcome; the opponent's hidden hand; the opponent's next
+  play (card and use), seen from the other seat just before it. Not the mover's own next move: the network that
+  played the data chose it without history, so history cannot help there by construction.
+* **Candidates, each from scratch on the same rows and budget:** the present network; the present network at
+  twice the width, the control for capacity; the modest form (an encoder over the entries beside the trunk); the
+  bounded form (about 32 summary tokens reading every input) at two sizes.
+* **Measures:** held-out loss by target as a learning curve; the cost of a forward and of a training step; for
+  the two history forms, the same with the record zeroed.
+* **Rule:** a form goes forward only if it beats both the present network and the capacity control on the
+  hidden hand and the opponent's next play by more than the spread between two seeds, at no less than half the
+  base's speed.
+
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
 
