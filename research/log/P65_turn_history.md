@@ -180,6 +180,24 @@ The record at a decision holds 29 entries on average, so most of the 192 rows ar
 1,730 a row against 10,760 as floats: a byte side channel expanded on the GPU would cut the added transfer about
 six times. That is the transport question, to be settled before a training run reads the block.
 
+**Found on the way (2026-12-15): the early-stop global showed the non-decider the mover's hand; gated by the
+owner's decision, built and passing, not merged.** Global 86 (whether the mover may stop early) copied the
+decider's mask into every perspective. Redealing the hidden cards at 72,409 decisions finds that slot and no
+other: 48 times at UN Intervention's card choice, 3 at an action-round card choice where a pass is legal only
+with no playable card. With the gate the non-decider reads 0 there (4.95% of decisions differ, at that slot
+only) and the redeal changes nothing in either view.
+
+* **In play it changed nothing.** A raw network reads the decider's view; the deployed search reads every leaf
+  at the root mover's own next decision (0 non-decider leaves of 67,251 in six games); 1,024 seed-matched games
+  identical. So the matches the owner asked for would be identical by construction, and the existing networks
+  stay a valid baseline for play and search. No stored leaderboard game played the leak.
+* **Where it acted: the afterstate critic's rows in training.** Zeroing the slot where it was 1 changes 1.8% of
+  R226's afterstate rows (913 of 50,331 from 300 sampled games); the win value moves by 0.030 on average, 0.065
+  at the 90th percentile, 0.161 at the 99th, at most 0.966, on a scale of -1 to 1.
+* **The gate is the engine's default;** a feature bit, `leaky_stop`, restores the old view bit for bit (checked
+  on 488,045 decisions against the build before). Only the form of the slot that reads the mask is gated; older
+  networks' form of it is a public flag that a redeal never moves.
+
 **A context stamp fits** (owner: the state when the action was performed matters -- a point that changes a
 region's score is not a point that over-controls). Four bytes an entry: both sides' influence in the country
 before (6 bits each), who controls it after, the region's scoring status for each side before and after, DEFCON,
