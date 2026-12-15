@@ -765,6 +765,11 @@ class LadderNet(ColdWarNetV2):
         #: held. The path is per-sample, so the function is unchanged; 0 = one pass. Set by the
         #: trainer, not part of the configuration.
         self.token_chunk = 0
+        #: Rows per pass of the record readers when a batch is larger (P65 G1: an attention reader at the update's
+        #: 32,768 rows x 128 entries), each pass checkpointed under autograd -- its activations recomputed in the
+        #: backward instead of held -- as `token_chunk` does for the token path. The readers are per-row, so the function
+        #: is unchanged; 0 = one pass. Set by whoever runs the network (`set_record_chunk`), not configuration.
+        self.record_chunk = 0
         self.token_dim = int(token_dim) if self.token_layers else 0
         if self.token_layers:
             t = self.token_dim
@@ -1781,10 +1786,9 @@ class LadderNet(ColdWarNetV2):
         elif self.input_mode == "grouped":
             board_raw, card_raw, glob = self._split_input(obs)
             tok_country = tok_cards = None
-            rec = self._record_tokens(obs) if self.record_enc is not None else None
             if self.summary_tokens:
-                assert rec is not None
-                summ, tok_country, tok_cards = self._summary_path(board_raw, card_raw, glob, rec, b)
+                summ, tok_country, tok_cards = self._record_chunked(self._summary_part, obs, board_raw, card_raw, glob)
+                assert summ is not None
                 pre = summ.reshape(b, -1)
             elif self.token_main:
                 t_out = self._token_path(board_raw, card_raw, glob, b)
@@ -1806,7 +1810,10 @@ class LadderNet(ColdWarNetV2):
                     t_out = self._token_path(board_raw, card_raw, glob, b)
                     tok_country, tok_cards = t_out[:, 1:85], t_out[:, 85:]
                     pre = torch.cat([pre, t_out[:, 0]], dim=-1)
-            trunk_add, country_add = self._record_read_ins(obs, board_raw, rec, b)
+            trunk_add = country_add = None
+            if self.record_enc is not None or self.rec_scatter is not None or self.rec_gru is not None:
+                if not self.summary_tokens:
+                    trunk_add, country_add = self._record_chunked(self._read_in_part, obs, board_raw)
             if kept is not None:                       # P67; a network with level 1 has no record reader
                 hid = self.ladder_hidden_dim
                 assert self.level1 is not None and age is not None
@@ -1880,6 +1887,35 @@ class LadderNet(ColdWarNetV2):
         return h, attn_weights, tokens
 
     # ------------------------------------------------------------------ P65: the turn record
+
+    def _record_chunked(self, fn: Callable[..., tuple[torch.Tensor | None, ...]], *xs: torch.Tensor
+                        ) -> tuple[torch.Tensor | None, ...]:
+        """`fn(*xs)` over the batch, or -- with `record_chunk` and a larger batch -- over `record_chunk` rows at a time,
+        each pass checkpointed under autograd, the outputs joined (None stays None)."""
+        b = xs[0].shape[0]
+        n = self.record_chunk
+        if n <= 0 or b <= n:
+            return fn(*xs)
+        parts: list[tuple[torch.Tensor | None, ...]] = []
+        for i in range(0, b, n):
+            sl = tuple(x[i:i + n] for x in xs)
+            if torch.is_grad_enabled():
+                out = checkpoint(fn, *sl, use_reentrant=False)
+                parts.append(cast(tuple[torch.Tensor | None, ...], out))
+            else:
+                parts.append(fn(*sl))
+        return tuple(None if p[0] is None else torch.cat([cast(torch.Tensor, q[k]) for q in parts])
+                     for k, p in enumerate(zip(*parts)))
+
+    def _summary_part(self, obs: torch.Tensor, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor
+                      ) -> tuple[torch.Tensor | None, ...]:
+        """The bounded form's main path on these rows (`_summary_path`), its record tokens included."""
+        return self._summary_path(board_raw, card_raw, glob, self._record_tokens(obs), obs.shape[0])
+
+    def _read_in_part(self, obs: torch.Tensor, board_raw: torch.Tensor) -> tuple[torch.Tensor | None, ...]:
+        """The record's read-ins on these rows (`_record_read_ins`), the modest form's tokens included."""
+        rec = self._record_tokens(obs) if self.record_enc is not None else None
+        return self._record_read_ins(obs, board_raw, rec, obs.shape[0])
 
     def _record_autocast(self, obs: torch.Tensor) -> Any:
         """bf16 on the GPU for the record's attention, as the token path (its outputs re-enter fp32); fp32 elsewhere."""
