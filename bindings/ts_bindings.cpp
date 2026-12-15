@@ -1753,6 +1753,14 @@ NB_MODULE(ts_engine, m) {
                      nb::capsule owner(data, [](void* p) noexcept { delete[] static_cast<float*>(p); });
                      return nb::ndarray<nb::numpy, float, nb::ndim<1>>(data, 1, shape, owner);
                  }, "Every row's value from its mover's side; NaN while live or unvalued.")
+            .def("leaf_stop_counts", [](const RB& self) {
+                     uint64_t c[3];
+                     self.leaf_stop_counts(c);
+                     return nb::make_tuple(c[0], c[1], c[2]);
+                 }, "(leaves, non_decider, parts) over the rows valued as leaves so far: the leaves, those read from "
+                    "a side that is not the leaf's decider, and those of them whose global 86 (ALLOW_EARLY_STOP) the "
+                    "decider reads as 1 -- the leaves whose observation OBS_FEATURE_LEAKY_STOP changes (owner, "
+                    "2026-12-15). A diagnostic.")
             .def("row_position", [](const RB& self) { std::vector<int> v; for (size_t r = 0; r < self.rows(); ++r) v.push_back(static_cast<int>(self.row(r).position)); return v; })
             .def("row_world", [](const RB& self) { std::vector<int> v; for (size_t r = 0; r < self.rows(); ++r) v.push_back(self.row(r).world); return v; })
             .def("row_candidate", [](const RB& self) { std::vector<int> v; for (size_t r = 0; r < self.rows(); ++r) v.push_back(self.row(r).candidate); return v; })
@@ -1895,6 +1903,7 @@ NB_MODULE(ts_engine, m) {
     m.attr("OBS_FEATURE_OWN_KNOWN") = static_cast<uint32_t>(ts::obs_features::OWN_KNOWN);
     m.attr("OBS_FEATURE_COUP_LOSS_SLOT") = static_cast<uint32_t>(ts::obs_features::COUP_LOSS_SLOT);
     m.attr("OBS_FEATURE_TURN_RECORD") = static_cast<uint32_t>(ts::obs_features::TURN_RECORD);
+    m.attr("OBS_FEATURE_LEAKY_STOP") = static_cast<uint32_t>(ts::obs_features::LEAKY_STOP);
     m.attr("OBS_TURN_RECORD_WIDTH") = static_cast<int>(ts::obs_features::TURN_RECORD_WIDTH);
     m.attr("OBS_TURN_RECORD_FIELDS") = static_cast<int>(ts::obs_features::TURN_RECORD_FIELDS);
     m.attr("TURN_RECORD_CAPACITY") = static_cast<int>(ts::TurnRecord::CAPACITY);
@@ -2885,7 +2894,10 @@ NB_MODULE(ts_engine, m) {
         .def("set_merged_influence_env", &VectorizedBatchRunner::set_merged_influence_env,
              nb::arg("env_index"), nb::arg("us"), nb::arg("ussr"),
              "P23 / E4.1: the same for one env; rebuilds only that env's cached mask.")
-        .def("step_flat_all", &VectorizedBatchRunner::step_flat_all, nb::arg("actions"), nb::arg("auto_advance") = false)
+        // The GIL is released while the envs step (pure C++: the arguments are converted before, the result after), so
+        // a Python thread beside the rollout -- the trainer's --overlap-rollout update -- keeps running meanwhile.
+        .def("step_flat_all", &VectorizedBatchRunner::step_flat_all, nb::arg("actions"), nb::arg("auto_advance") = false,
+             nb::call_guard<nb::gil_scoped_release>())
         .def("get_afterstate_faces", [](VectorizedBatchRunner& self) {
                  if (!self.capture_roll_faces) throw std::runtime_error("get_afterstate_faces: roll faces are off (set_capture_afterstates(on, roll_faces=True))");
                  const size_t w = self.obs_width;

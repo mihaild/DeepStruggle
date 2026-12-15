@@ -1224,6 +1224,11 @@ class RolloutBatch:
     def values(self) -> Annotated[NDArray[numpy.float32], dict(shape=(None,))]:
         """Every row's value from its mover's side; NaN while live or unvalued."""
 
+    def leaf_stop_counts(self) -> tuple:
+        """
+        (leaves, non_decider, parts) over the rows valued as leaves so far: the leaves, those read from a side that is not the leaf's decider, and those of them whose global 86 (ALLOW_EARLY_STOP) the decider reads as 1 -- the leaves whose observation OBS_FEATURE_LEAKY_STOP changes (owner, 2026-12-15). A diagnostic.
+        """
+
     def row_position(self) -> list[int]: ...
 
     def row_world(self) -> list[int]: ...
@@ -1322,6 +1327,8 @@ OBS_FEATURE_COUP_LOSS_SLOT: int = 65536
 
 OBS_FEATURE_TURN_RECORD: int = 131072
 
+OBS_FEATURE_LEAKY_STOP: int = 262144
+
 OBS_TURN_RECORD_WIDTH: int = 2690
 
 OBS_TURN_RECORD_FIELDS: int = 14
@@ -1371,7 +1378,7 @@ PLAY_USE_SPACE: int = 5
 
 OBS_FEATURES_PERSON_RULES: int = 520
 
-OBS_FEATURES_ALL: int = 262142
+OBS_FEATURES_ALL: int = 524286
 
 OBS_FLAG_STAGED_CARDS: int = 1
 

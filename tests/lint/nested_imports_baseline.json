@@ -49,7 +49,7 @@
  "tests/training/test_p25_loop_levers.py": 5,
  "tests/training/test_packed_tournament.py": 1,
  "tests/training/test_parallel_tournament.py": 9,
- "tests/training/test_pfsp.py": 2,
+ "tests/training/test_pfsp.py": 1,
  "tests/training/test_pimcts.py": 3,
  "tests/training/test_position_diagnostics.py": 12,
  "tests/training/test_probe_observation_layout.py": 3,

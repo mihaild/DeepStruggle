@@ -648,7 +648,10 @@ def zero_obs_block(agent: NeuralAgent, block: str) -> NeuralAgent:
 #: changes no rule, so the network loads and runs unchanged and reads the bit's version of the slots it edits.
 #: relative_effects is not among them: it moves the effect bits between slots, which a branch matches by permuting the
 #: network's input columns (ai/training/feature_branch.py), so added bare it would misread rather than read the fix.
-OBS_BITS_ADDABLE: Tuple[str, ...] = ("uncapped_deficit", "honest_context", "own_known", "coup_loss_slot")
+#: leaky_stop (2026-12-15) is the OFF switch of the engine's gate on global 86: `obsbits:+leaky_stop:<spec>` plays a
+#: network, or a rollout root and every one of its leaves, in the view every engine before then wrote (the decider's
+#: stop slot in every view) -- the comparison side of the gate's matches.
+OBS_BITS_ADDABLE: Tuple[str, ...] = ("uncapped_deficit", "honest_context", "own_known", "coup_loss_slot", "leaky_stop")
 
 
 def _networks_of(agent: Any) -> List[nn.Module]:

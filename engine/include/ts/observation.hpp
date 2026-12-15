@@ -27,4 +27,17 @@ void extract_observation(const GameState& state, Player perspective,
 size_t extract_observation_features(const GameState& state, Player perspective, uint32_t features,
                                     float* out) noexcept;
 
+// Global 86 (ctx_slots::ALLOW_EARLY_STOP) as the decider reads it: with `honest_context`
+// (obs_features::HONEST_CONTEXT) whether the flat mask offers CONFIRM_DONE, else the base's value (the
+// context's allow_early_stop, or 1 in any influence Ops play: the frame's own flag, public, and the same in
+// every view). HONEST_CONTEXT's form can turn on the mover's hidden hand, so every other view reads 0 there
+// unless obs_features::LEAKY_STOP is set (the view every engine before 2026-12-15 wrote: the decider's value
+// in every view). One statement for the observation and for anything that counts where the two views part.
+float allow_early_stop_slot(const GameState& state, bool honest_context) noexcept;
+
+// Whether `perspective` reads HONEST_CONTEXT's global 86 as the decider does: it is ctx().decision_player
+// (NONE, the observation's default, resolves to it), or nobody decides -- a chance node, where the slot is 0
+// in every view.
+bool reads_stop_slot(const GameState& state, Player perspective) noexcept;
+
 } // namespace ts

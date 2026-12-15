@@ -24,6 +24,7 @@ from bindings.ts_env import agent_view, model_obs_features, observe
 from tests.training.test_resume_add_features import A40, _a39, _a40
 from tools.lib.batch_tournament import _agent_features
 from tools.lib.player_agent import NeuralAgent, load_agent
+from tools.tournament import _leaf_stop_counts
 
 BIT = int(ts.OBS_FEATURE_COUP_LOSS_SLOT)
 SLOT7 = np.zeros(int(ts.OBS_SIZE), dtype=bool)
@@ -147,3 +148,24 @@ def test_the_wrapper_refuses_what_it_cannot_add(tmp_path: Path) -> None:
     two = load_agent(f"obsbits:+coup_loss_slot+own_known:{_save(copy.deepcopy(_a39(A40)), tmp_path / 'b.pt')}",
                      device="cpu")
     assert two.obs_features == A40 | BIT | int(ts.OBS_FEATURE_OWN_KNOWN)  # type: ignore[attr-defined]
+
+
+def test_leaky_stop_plays_a_rollout_root_in_the_earlier_view_and_counts_where_it_parts(tmp_path: Path) -> None:
+    """2026-12-15: the engine gates honest_context's global 86 to the decider; `obsbits:+leaky_stop:` plays a root (its
+    root, playouts and leaves) in the view before the gate, for the owner's matches of one side gated and one not. Each
+    root counts the leaves where the two views part (RolloutRoot.leaf_stop), the same whichever it reads, and a
+    tournament reports them (`leaf_stop`)."""
+    leaky_bit = int(ts.OBS_FEATURE_LEAKY_STOP)
+    path = _save(_a40(A40), tmp_path / "a40.pt")
+    spec = f"rollout:{path}:3:4:2:z2"
+    plain = load_agent(spec, device="cpu")
+    leaky = load_agent(f"obsbits:+leaky_stop:{spec}", device="cpu")
+    assert isinstance(plain, RolloutRootAgent) and isinstance(leaky, RolloutRootAgent)
+    assert leaky.root.features == A40 | leaky_bit and plain.root.features == A40 and A40 & int(ts.OBS_FEATURE_HONEST_CONTEXT)
+    assert _agent_features(leaky) == A40 | leaky_bit and leaky.name == f"{plain.name}+leaky_stop"
+    states = [_us_to_move(False)]
+    plain.select_actions_batch([s.clone() for s in states])
+    leaky.select_actions_batch([s.clone() for s in states])
+    assert plain.root.leaf_stop[0] > 0 and plain.root.leaf_stop == leaky.root.leaf_stop
+    report = _leaf_stop_counts([plain, leaky])["leaf_stop"]
+    assert report[leaky.name]["leaves"] == leaky.root.leaf_stop[0] and set(report) == {plain.name, leaky.name}

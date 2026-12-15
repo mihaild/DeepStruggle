@@ -762,6 +762,16 @@ namespace obs_features {
     constexpr size_t TURN_RECORD_FIELDS = 14;
     constexpr size_t TURN_RECORD_WIDTH = TURN_RECORD_ROWS * TURN_RECORD_FIELDS + 2;
     constexpr float TURN_RECORD_INFLUENCE_SCALE = 10.0f;
+    // No width, an OFF switch (owner, 2026-12-15: "we should actually do fix regardless, as current model essentially
+    // cheats"): HONEST_CONTEXT's global 86 (ctx_slots::ALLOW_EARLY_STOP, the flat mask's CONFIRM_DONE) is the
+    // decider's alone. In every view other than the decider's (ctx().decision_player) the engine writes 0 there, since
+    // whether the mover may stop or pass can turn on its hidden hand (an action-round pass legal only with no playable
+    // card, UN Intervention's card choice). The decider's own view is unchanged, and so is every view of a node nobody
+    // decides (0 there) and every view without HONEST_CONTEXT (the base's slot is the frame's own flag, public and the
+    // same in both views). Set, the slot is the decider's value in every view, as every engine before 2026-12-15 wrote
+    // it ("the old leaky view"): kept only to reproduce that view for comparisons and old records; no run names it by
+    // default.
+    constexpr uint32_t LEAKY_STOP = 1u << 18;
     constexpr std::array<std::pair<uint8_t, uint8_t>, 5> RELATIVE_EFFECT_PAIRS{{
         {6, 18},    // CONTAINMENT_ACTIVE / BREZHNEV_DOCTRINE_ACTIVE: +1 Ops this turn
         {7, 8},     // PURGE_US_ACTIVE / PURGE_USSR_ACTIVE (Red Scare/Purge): -1 Ops this turn
@@ -784,7 +794,7 @@ namespace obs_features {
     constexpr uint32_t ALL         = OPS_BUDGET | HEADLINE_REVEAL | OPP_EVENT_GATED | CANONICAL | PLACEMENT_LEGAL |
                                      PLACEMENT_ORDER | OWN_EVENT_GATED | ALWAYS_ASK_DISCARD | UNCAPPED_DEFICIT |
                                      HONEST_CONTEXT | RELATIVE_EFFECTS | LAST_PLAY | OWN_KNOWN | COUP_LOSS_SLOT |
-                                     TURN_RECORD;
+                                     TURN_RECORD | LEAKY_STOP;
 
     constexpr size_t OPS_BUDGET_WIDTH = 3;
 

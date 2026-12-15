@@ -3,6 +3,7 @@
 from typing import Any, Dict, Generator, List, Tuple, Optional
 import torch
 
+from ai.training.graphed_forward import check_capture_allowed
 from bindings.ts_env import obs_size
 import numpy as np
 import ts_engine as ts
@@ -530,6 +531,7 @@ class RolloutBuffer:
         with the host) and per-player GAE run eagerly afterwards, as they do without a graph."""
         st = self._gae_static
         if self._gae_graph is None or self._gae_graph_key != key:
+            check_capture_allowed("RolloutBuffer's GAE graph")
             st.clear()
             st["last_v_win"] = last_v_win.detach().clone()
             st["last_v_vp"] = last_v_vp.detach().clone()

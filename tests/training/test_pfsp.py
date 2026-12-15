@@ -21,6 +21,7 @@ from typing import Any, List
 import pytest
 
 from ai.training.opponent_pool import OpponentPool
+from tests.training.source_text import source_of
 
 
 class _Net:
@@ -204,11 +205,9 @@ def test_every_pool_metric_reaches_the_log() -> None:
     correct and its unit test passed; only the forwarding was wrong, which is why a smoke run
     caught it and the suite did not. Forwarding is now by prefix, and this pins that.
     """
-    import inspect
-
     from ai.training import generic_trainer
 
-    src = inspect.getsource(generic_trainer.train_pipeline)
+    src = source_of(generic_trainer.train_pipeline)
     assert 'startswith("opp_")' in src, (
         "pool metrics are no longer forwarded by prefix; a named list goes stale silently")
 

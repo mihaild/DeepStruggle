@@ -44,14 +44,43 @@ re-captures. `stale()` walks every parameter and buffer, which on M2d cost ~50 m
 rollout when `GraphCache.get` ran it on every step (research/log/P26_quick_screen.md). Nothing
 replaces a tensor in the middle of a rollout -- snapshots, pool admissions and resumes all happen
 between iterations -- so `GraphCache` checks each network once per `begin_rollout()`.
+
+**No capture while another thread runs CUDA work** (`forbid_captures`, the trainer's --overlap-rollout window). A
+capture in the default "global" mode makes every potentially unsafe CUDA call of every OTHER thread an error and
+invalidates the capture -- a host sync, a pageable copy, a `cudaMalloc` of the caching allocator -- and
+`torch.cuda.graph` itself starts with a device-wide synchronize and `empty_cache()`. The first overlapped rollout
+(branch `wip/overlap-rollout`, 104d464) died this way intermittently: its second rollout buffer captured its GAE graph
+in the rollout thread while the update ran (ai/training/overlap.py). Every capture site of the training loop calls
+`check_capture_allowed` first, so a capture inside such a window is an error naming it, never a race.
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Dict, Iterator, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
+
+#: Why captures are forbidden right now (innermost last); empty: they are allowed. Process-wide, as the hazard is.
+_NO_CAPTURE: List[str] = []
+
+
+@contextmanager
+def forbid_captures(why: str) -> Iterator[None]:
+    """Within: any CUDA-graph capture of the training loop raises (`check_capture_allowed`)."""
+    _NO_CAPTURE.append(why)
+    try:
+        yield
+    finally:
+        _NO_CAPTURE.remove(why)
+
+
+def check_capture_allowed(what: str) -> None:
+    """Raise if a capture is forbidden now (see the module docstring); called before every capture of the loop."""
+    if _NO_CAPTURE:
+        raise RuntimeError(f"{what}: a CUDA-graph capture is forbidden while {_NO_CAPTURE[-1]} -- another thread's "
+                           "CUDA work would break it (graphed_forward.py). Capture it before the window opens.")
 
 
 class GraphedForward:
@@ -69,6 +98,7 @@ class GraphedForward:
             raise ValueError("GraphedForward needs a CUDA device")
         if net.training:
             raise ValueError("capture the network in eval mode")
+        check_capture_allowed("GraphedForward")
         self.net = net
         self.batch = int(batch)
         self.static_obs = torch.zeros((batch, obs_dim), dtype=torch.float32, device=device)

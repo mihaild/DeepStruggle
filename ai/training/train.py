@@ -448,7 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume-add-features", nargs="+", default=None, metavar="FEATURE",
                         help="With --resume: observation bits the branch reads that its resume state was "
                              "not trained with (owner 2026-11-26: uncapped_deficit, honest_context, relative_effects; "
-                             "2026-11-29: last_play; 2026-11-30: own_known; 2026-12-09: coup_loss_slot). The bits are added to the network, pi_ref and the restored pool, "
+                             "2026-11-29: last_play; 2026-11-30: own_known; 2026-12-09: coup_loss_slot; 2026-12-15: leaky_stop, the view before the engine's gate on global 86, for a "
+                             "control continued exactly as it trained). The bits are added to the network, pi_ref and the restored pool, "
                              "which then read the new view; the weights are unchanged, except that relative_effects "
                              "permutes the USSR network's global input columns (and their Adam moments) so it computes "
                              "what it did -- for a --ladder-side-nets state or one side's network only -- and "
@@ -1295,7 +1296,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "2026-12-09): board slot 7 is 1 exactly where a coup I may make now would lose the game "
                              "as the coup plays it (at my own coup-target choice, only its targets) -- any coup under a Cuban Missile Crisis I cannot pay off, else a coup that "
                              "lowers DEFCON at DEFCON 2 (not the US's under Nuclear Subs); without it the slot marks "
-                             "every battleground coup at DEFCON 2, as every earlier network read it. The list replaces the "
+                             "every battleground coup at DEFCON 2, as every earlier network read it. leaky_stop (no "
+                             "width, 2026-12-15; an OFF switch, never a default): since then global 86 (may the mover "
+                             "stop or pass) is the decider's alone and reads 0 in every other view -- the afterstate and "
+                             "pre-deal critic rows, a searcher's leaves -- since it can turn on the mover's hidden hand; "
+                             "the bit puts back the decider's value in every view, as every network before then read "
+                             "it. The list replaces the "
                              "default, headline_reveal opp_event_gated uncapped_deficit honest_context relative_effects "
                              "coup_loss_slot (since 2026-12-09; a run from 2026-11-26 to then is the same without "
                              "coup_loss_slot, an earlier E9 / E8.1 run headline_reveal opp_event_gated, an E8 run "
@@ -1436,6 +1442,16 @@ def build_parser() -> argparse.ArgumentParser:
                              "arrays in one staged copy and the actions and values in one read back "
                              "(ai/training/host_copies.py). The stored rows are the same bit for bit; this is a "
                              "fallback for debugging.")
+    parser.add_argument("--overlap-rollout", action="store_true", default=False,
+                        help="B1 (owner, 2026-12-14): collect the next rollout while the update trains on the last "
+                             "one -- the rollout on the main thread (its own CUDA stream and sampling generator), "
+                             "every update on one worker thread -- so an iteration costs about the longer of the two "
+                             "instead of their sum. A recipe change: each update trains on data one update stale "
+                             "(collected by the weights from before the previous update; the PPO ratio against the "
+                             "stored behaviour log-probabilities, GAE from that rollout's critic). The first update "
+                             "runs alone (compile); step counters count steps trained on. Checked for the base "
+                             "recipe's options only and refused with any other (ai/training/overlap.py); takes the "
+                             "plain host-copy path. Off: today's iteration exactly.")
     parser.add_argument("--no-cuda-graphs", action="store_true", default=False,
                         help="Run the rollout forwards eagerly instead of as CUDA-graph replays. The "
                              "replays execute the same kernels (bitwise-identical outputs per network); "
@@ -2164,6 +2180,7 @@ def main():
             token_compile=args.ladder_token_compile,
             cuda_graphs=not args.no_cuda_graphs,
             fast_host_copies=not args.no_fast_host_copies,
+            overlap_rollout=args.overlap_rollout,
             gamma=args.gamma,
             priority_alpha=args.priority_alpha,
             tensorboard=args.tensorboard,

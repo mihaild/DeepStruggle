@@ -119,6 +119,16 @@ are cited from elsewhere; keep them.
     mover marks every one, otherwise a DEFCON-lowering coup at DEFCON <= 2 (Nuclear Subs spares the US's); clear, the slot
     every network before 2026-12-07 read ([`engine/AGENTS.md`](../engine/AGENTS.md) §28). The wasm page exports it by
     name with the other bits and observes each model in its own recorded set.
+    **HONEST_CONTEXT's global 86 is the decider's alone** (owner, 2026-12-15; [`engine/AGENTS.md`](../engine/AGENTS.md)
+    §30): every path here that reads a side that is not deciding -- the runner's afterstate rows (`keep_afterstate`) and roll-outcome
+    faces, `RolloutBatch::fill_leaves` / `fill_leaves_codes` (the leaf side is the root mover), `BatchedSearch`'s
+    searcher rows, `hypothesis_rows` -- reads 0 there, through `extract_observation_features`, with no change of its
+    own (without HONEST_CONTEXT the slot is the frame's own flag, the same in every view, and unchanged).
+    `OBS_FEATURE_LEAKY_STOP` (bit 18, no width) is the OFF switch: the decider's value in every view, as before the
+    gate. `RolloutBatch.leaf_stop_counts()` -> `(leaves, non_decider, parts)` counts, over the rows valued as
+    leaves, those read from a side not deciding and those of them whose global 86 the decider reads as 1 -- the leaves
+    the switch changes, whichever way the batch is set (`RolloutRoot.leaf_stop` sums them; `tools/tournament.py`
+    prints and records them as `leaf_stop`).
     `OBS_FEATURE_LAST_PLAY` (bit 14, P59, owner 2026-11-29) is a block of 176 floats, the opponent's last completed
     card play ([`engine/AGENTS.md`](../engine/AGENTS.md) §6a, §25), with its offsets `OBS_LAST_PLAY_*` (inside the block)
     and `OBS_LAST_PLAY_WIDTH`. `GameState.last_play_record(player)` reads a side's record (card, use as
@@ -507,6 +517,10 @@ are cited from elsewhere; keep them.
     `ENDING_REASON_KEYS`: `20vp`, `europe_control`, `final_scoring`, `defcon1_self`,
     `defcon1_provoked`, `defcon1_headline`, `held_scoring`, `wargames`). The same values are per-env in
     `info["terminal_turns"]` / `["terminal_plies"]` / `["ending_reasons"]`.
+  - **`step_flat_all` releases the GIL** while the envs step (2026-12-14, for the trainer's `--overlap-rollout`, whose
+    update thread runs Python beside the rollout): the step is pure C++ -- the actions are converted before and the
+    results after -- so nothing changes for a single-threaded caller; one runner must still be stepped by one thread at
+    a time, and its numpy views (observations, masks) are read only between steps by that thread.
   - **The runner's cached observation and mask**: `step_flat_all` rebuilds each env it steps,
     `reset_game` the env it resets, and `set_state` nothing — whoever calls it must refresh.
     `TsVectorizedEnv` refreshes only after `_apply_start_position` actually injects a start position

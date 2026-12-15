@@ -603,6 +603,11 @@ class RolloutRoot:
         self.last_stats: List[Dict[str, Any]] = []
         #: Network rows of the last `choose`: the root plus every playout ply and leaf.
         self.rows = 0
+        #: Since construction, over every leaf this root valued: [leaves, read from a side that is not the leaf's
+        #: decider, of those whose global 86 the decider reads as 1] (RolloutBatch.leaf_stop_counts) -- the leaves
+        #: whose observation the engine's gate on global 86 changes (2026-12-15; obs_features LEAKY_STOP), counted
+        #: the same whichever view this root reads.
+        self.leaf_stop: List[int] = [0, 0, 0]
         #: The root forward of the last `choose` -- logits, masks, each position's value for its
         #: mover -- so a caller that needs the network's own reading (RolloutTeacher's targets) reuses
         #: it rather than running the same batch through the network twice.
@@ -744,7 +749,12 @@ class RolloutRoot:
             if self.cfg.race:
                 stats["dropped"] = [a for c, a in enumerate(cands[i]) if not batch.in_race(p, c)]
             self.last_stats.append(stats)
+        self._count_leaf_stop(batch)
         return picks
+
+    def _count_leaf_stop(self, batch: Any) -> None:
+        for k, c in enumerate(batch.leaf_stop_counts()):
+            self.leaf_stop[k] += int(c)
 
 
 class ContinuationValues:

@@ -20,7 +20,8 @@ import ts_engine as ts
 
 from ai.models.ladder_net import LadderNet, create_ladder_net, ladder_config_from_state_dict
 from ai.training.feature_branch import swapped_columns
-from ai.training.generic_trainer import (ADDABLE_OBS_FEATURES, OBS_FEATURE_BITS, add_feature_bits, add_rule_bits_to,
+from ai.training.generic_trainer import (ADDABLE_OBS_FEATURES, DEFAULT_OBS_FEATURES, OBS_FEATURE_BITS, add_feature_bits,
+                                         add_rule_bits_to,
                                          load_resume_state, save_resume_state)
 from ai.training.nash_pg import NashPGTrainer
 from bindings.ts_env import TsVectorizedEnv, model_obs_features
@@ -75,6 +76,22 @@ def test_coup_loss_slot_is_a_zero_width_bit_a_trained_network_can_be_branched_in
     assert model_obs_features(net) == E9 | b
     for k, v in net.state_dict().items():
         assert torch.equal(v, before[k]) or (k.endswith("obs_features") and int(v) == E9 | b)   # the weights unchanged
+
+
+def test_leaky_stop_is_an_off_switch_a_run_can_continue_in_and_no_default() -> None:
+    """2026-12-15: the engine gates honest_context's global 86 to the decider; leaky_stop, of no width, puts back the view
+    before the gate, so a run can be continued exactly as it trained (added like own_known, the weights unchanged). No
+    default names it."""
+    b = int(ts.OBS_FEATURE_LEAKY_STOP)
+    assert OBS_FEATURE_BITS["leaky_stop"] == b == 1 << 18 and "leaky_stop" in ADDABLE_OBS_FEATURES
+    assert "leaky_stop" not in DEFAULT_OBS_FEATURES and not b & int(ts.OBS_FEATURES_RULES)
+    assert ts.obs_size_for(E9 | b) == ts.OBS_SIZE
+    net = _a39(E9)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    add_rule_bits_to(net, b)
+    assert model_obs_features(net) == E9 | b
+    for k, v in net.state_dict().items():
+        assert torch.equal(v, before[k]) or (k.endswith("obs_features") and int(v) == E9 | b)
 
 
 def test_a_state_branched_into_uncapped_deficit_keeps_its_weights(tmp_path: Any) -> None:

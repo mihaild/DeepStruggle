@@ -159,6 +159,8 @@ def test_the_first_headline_alone_stands_on_no_decision(tmp_path) -> None:
 FEATURE_SETS = [int(ts.OBS_FEATURE_OPS_BUDGET), int(ts.OBS_FEATURE_HEADLINE_REVEAL), int(ts.OBS_FEATURE_UNCAPPED_DEFICIT),
                 int(ts.OBS_FEATURE_HONEST_CONTEXT), int(ts.OBS_FEATURE_RELATIVE_EFFECTS), int(ts.OBS_FEATURE_LAST_PLAY),
                 int(ts.OBS_FEATURE_OWN_KNOWN), int(ts.OBS_FEATURE_COUP_LOSS_SLOT),
+                # 2026-12-15: HONEST_CONTEXT's global 86 is the decider's alone, and LEAKY_STOP its OFF switch.
+                int(ts.OBS_FEATURE_HONEST_CONTEXT) | int(ts.OBS_FEATURE_LEAKY_STOP),
                 int(ts.OBS_FEATURES_ALL)]
 
 

@@ -450,8 +450,9 @@ void extract_into(const GameState& state, Player perspective, float* board, floa
     // as it did when it could stop with points unspent, although CONFIRM_DONE is no longer
     // offered in it. Every checkpoint so far saw 1 there; the mask is what tells a model the stop
     // is gone. The engine's own flag is truthful -- it is only this slot that keeps the old value.
-    globals[ctx_slots::ALLOW_EARLY_STOP]   =
-        (ctx.allow_early_stop || ctx.is_ops_influence_play()) ? 1.0f : 0.0f;
+    // The frame's own flag, the same in every view (HONEST_CONTEXT's form, the mask's CONFIRM_DONE, is the decider's
+    // alone: allow_early_stop_slot).
+    globals[ctx_slots::ALLOW_EARLY_STOP]   = allow_early_stop_slot(state, false);
     // 255 means "no branch chosen", which is neither of these.
     globals[ctx_slots::TIMING_OPS_FIRST]   = (ctx.timing_branch == 0) ? 1.0f : 0.0f;
     globals[ctx_slots::TIMING_EVENT_FIRST] = (ctx.timing_branch == 1) ? 1.0f : 0.0f;
@@ -504,6 +505,20 @@ float ops_modifier(const GameState& state, Player p) noexcept {
 }
 
 }  // namespace
+
+float allow_early_stop_slot(const GameState& state, bool honest_context) noexcept {
+    const auto& ctx = state.ctx();
+    if (!honest_context) return (ctx.allow_early_stop || ctx.is_ops_influence_play()) ? 1.0f : 0.0f;
+    if (ctx.decision_type == DecisionType::NONE) return 0.0f;
+    uint8_t mask[FLAT_ACTION_SPACE_SIZE];
+    ActionMask::generate_flat_mask_212(state, mask);
+    return mask[flat_slots::CONFIRM_DONE] ? 1.0f : 0.0f;
+}
+
+bool reads_stop_slot(const GameState& state, Player perspective) noexcept {
+    const Player decider = state.ctx().decision_player;
+    return decider == Player::NONE || perspective == Player::NONE || perspective == decider;
+}
 
 size_t extract_observation_features(const GameState& state, Player perspective, uint32_t features,
                                     float* out) noexcept {
@@ -651,13 +666,11 @@ size_t extract_observation_features(const GameState& state, Player perspective, 
             (spending && spender != Player::NONE && !ctx.suppress_op_card_event &&
              ctx.timing_branch == static_cast<uint8_t>(TimingBranch::OPS_FIRST) &&
              CardData::is_opponent_card(ctx.pending_op_card, spender)) ? 1.0f : 0.0f;
-        float stop = 0.0f;
-        if (dt != DecisionType::NONE) {
-            uint8_t mask[FLAT_ACTION_SPACE_SIZE];
-            ActionMask::generate_flat_mask_212(state, mask);
-            stop = mask[flat_slots::CONFIRM_DONE] ? 1.0f : 0.0f;
-        }
-        g[ctx_slots::ALLOW_EARLY_STOP] = stop;
+        // The decider's alone (owner, 2026-12-15): whether the mover may stop or pass can turn on its hidden hand, so
+        // every other view reads 0 here; obs_features::LEAKY_STOP puts the decider's value back in every view.
+        g[ctx_slots::ALLOW_EARLY_STOP] =
+            (features & obs_features::LEAKY_STOP) || reads_stop_slot(state, perspective)
+                ? allow_early_stop_slot(state, true) : 0.0f;
     }
     if (features & obs_features::RELATIVE_EFFECTS) {
         float* g = out + 84 * V23_BOARD_FEATURES + 110 * card_slots::V23_FEATURES + obs_features::GLOBAL_EFFECT_BITS;

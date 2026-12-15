@@ -384,7 +384,8 @@ def run_massive_tournament(
     return report_tournament(
         model_names, results, games_per_side, temperature, time.time() - t_start,
         anchor_model=anchor_model, anchor_elo=anchor_elo,
-        output_report=output_report, output_json=output_json, extra=_headline_samples(agents))
+        output_report=output_report, output_json=output_json,
+        extra={**_headline_samples(agents), **_leaf_stop_counts(agents)})
 
 
 def _headline_samples(agents: Sequence[Any]) -> Dict[str, Any]:
@@ -400,6 +401,23 @@ def _headline_samples(agents: Sequence[Any]) -> Dict[str, Any]:
                   f"from the root's pick")
             out[a.name] = {**summary, "log": inner.headline_log}
     return {"headline_samples": out} if out else {}
+
+
+def _leaf_stop_counts(agents: Sequence[Any]) -> Dict[str, Any]:
+    """`{"leaf_stop": {agent: {leaves, non_decider, parts}}}` for every rollout root of this process
+    (RolloutRoot.leaf_stop, 2026-12-15): its leaves, those read from a side that is not the leaf's decider, and those of
+    them whose global 86 the decider reads as 1 -- where the engine's gated view and the leaky one (obs_features
+    LEAKY_STOP) part, counted the same whichever the root reads. Workers' agents live in their own processes and are
+    not collected."""
+    out: Dict[str, Any] = {}
+    for a in agents:
+        inner = getattr(a, "inner", a)
+        if isinstance(inner, RolloutRootAgent) and inner.root.leaf_stop[0]:
+            leaves, other, parts = inner.root.leaf_stop
+            print(f"[leaf stop] {a.name}: {parts:,} of {leaves:,} leaves ({100.0 * parts / leaves:.2f}%) read global 86 "
+                  f"differently in the gated and the leaky view ({other:,} read from a side not deciding)")
+            out[a.name] = {"leaves": leaves, "non_decider": other, "parts": parts}
+    return {"leaf_stop": out} if out else {}
 
 
 def play_tournament_part(

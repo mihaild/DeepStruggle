@@ -256,6 +256,14 @@ public:
     // Every row's value from the mover's side, NaN while a row is live or an unvalued leaf.
     void values(float* out) const noexcept;
 
+    // Where the leaky and the gated view of global 86 part (owner, 2026-12-15; obs_features::LEAKY_STOP): over the
+    // rows valued as leaves so far, out[0] the leaves, out[1] those read from a side that is not the leaf's decider
+    // (leaf_side; at the turn-end park nobody decides), out[2] those of them whose HONEST_CONTEXT global 86 the decider
+    // reads as 1 (allow_early_stop_slot; 0 for a batch without HONEST_CONTEXT, whose slot is the same in every view)
+    // -- the leaves whose observation the bit changes, whichever way the batch is set. A diagnostic, computed when
+    // asked; nothing else reads it.
+    void leaf_stop_counts(uint64_t out[3]) const noexcept;
+
 private:
     Config cfg_;
     uint64_t rng_;

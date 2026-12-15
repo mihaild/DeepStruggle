@@ -1,7 +1,8 @@
 // obs_features::UNCAPPED_DEFICIT (owner, 2026-11-26): board slots 24 and 25, the influence each side lacks to
 // control a country / 5, written without the base's cap of 2.0 (10 points). Clear, the observation is the
 // capped base, bit for bit; set, only slots 24 and 25 of the countries past the cap move. Also every later no-width
-// view bit (HONEST_CONTEXT, RELATIVE_EFFECTS, OWN_KNOWN, COUP_LOSS_SLOT).
+// view bit (HONEST_CONTEXT, RELATIVE_EFFECTS, OWN_KNOWN, COUP_LOSS_SLOT), and the gate on global 86 with its OFF
+// switch LEAKY_STOP.
 #include "test_framework.hpp"
 #include "ts/action_mask.hpp"
 #include "ts/card_data.hpp"
@@ -186,7 +187,12 @@ TEST(ObservationFeatures, HonestContextSaysWhatTheStateSays) {
                 }
                 const bool owed = spending && owed_card[d] == ctx.pending_op_card;
                 ASSERT_EQ(glob(honest, ts::ctx_slots::TIMING_OPS_FIRST), owed ? 1.0f : 0.0f);
-                ASSERT_EQ(glob(honest, ts::ctx_slots::ALLOW_EARLY_STOP), mask[ts::flat_slots::CONFIRM_DONE] ? 1.0f : 0.0f);
+                // The decider's alone (2026-12-15): another view reads 0 there (StopSlotIsTheDecidersAlone).
+                const bool reads = p == ts::Player::NONE || view == p;
+                ASSERT_EQ(glob(honest, ts::ctx_slots::ALLOW_EARLY_STOP),
+                          reads && mask[ts::flat_slots::CONFIRM_DONE] ? 1.0f : 0.0f);
+                ASSERT_EQ(glob(obs(s, view, of::HONEST_CONTEXT | of::LEAKY_STOP), ts::ctx_slots::ALLOW_EARLY_STOP),
+                          mask[ts::flat_slots::CONFIRM_DONE] ? 1.0f : 0.0f);
                 if (view == ts::Player::US) {
                     const size_t dt = static_cast<size_t>(ctx.decision_type);
                     seen[dt][glob(base, ts::ctx_slots::TIMING_OPS_FIRST) != glob(honest, ts::ctx_slots::TIMING_OPS_FIRST)]++;
@@ -217,6 +223,55 @@ TEST(ObservationFeatures, HonestContextSaysWhatTheStateSays) {
     ASSERT_TRUE(seen[static_cast<size_t>(ts::DecisionType::SELECT_PLAY_MODE)][1] > 0);
     ASSERT_TRUE(ops_first > 0 && stop_differs > 0 && mode_differs > 0);
     for (size_t m = 0; m < 3; ++m) ASSERT_TRUE(chosen_modes[m] > 0);
+}
+
+TEST(ObservationFeatures, StopSlotIsTheDecidersAlone) {
+    // Owner, 2026-12-15: HONEST_CONTEXT's global 86 (ALLOW_EARLY_STOP, the mask's CONFIRM_DONE) can turn on the mover's
+    // hidden hand, so only the decider reads it. Over random games, at every state (chance nodes and forced steps too),
+    // both views, under the base and with every no-width view bit set: the decider's view is the LEAKY_STOP view bit
+    // for bit; under HONEST_CONTEXT the other view is it except at global 86, which reads 0; at a node nobody decides,
+    // and in every view without HONEST_CONTEXT (the frame's own flag), every view is the LEAKY_STOP one; the
+    // LEAKY_STOP slot is allow_early_stop_slot in every view, the value every engine before the gate wrote.
+    const size_t g86 = 84 * ts::V23_BOARD_FEATURES + 110 * ts::card_slots::V23_FEATURES + ts::ctx_slots::ALLOW_EARLY_STOP;
+    size_t gated = 0, base_ones = 0, other_views = 0, chance = 0;
+    for (uint64_t seed = 101; seed <= 160; ++seed) {
+        random_game(seed, [&](const ts::GameState& s, const uint8_t*, uint16_t) {
+            const ts::Player d = s.ctx().decision_player;
+            chance += d == ts::Player::NONE;
+            for (uint32_t extra : {0u, of::HONEST_CONTEXT, of::HONEST_CONTEXT | of::OPS_BUDGET | of::UNCAPPED_DEFICIT |
+                                   of::RELATIVE_EFFECTS | of::OWN_KNOWN | of::COUP_LOSS_SLOT | of::HEADLINE_REVEAL}) {
+                const bool honest = (extra & of::HONEST_CONTEXT) != 0;
+                for (ts::Player view : {ts::Player::US, ts::Player::USSR}) {
+                    const auto g = obs(s, view, extra);
+                    const auto leaky = obs(s, view, extra | of::LEAKY_STOP);
+                    ASSERT_EQ(g.size(), leaky.size());                                 // no width
+                    ASSERT_EQ(leaky[g86], ts::allow_early_stop_slot(s, honest));
+                    if (d == ts::Player::NONE || view == d || !honest) {
+                        ASSERT_TRUE(g == leaky);
+                        base_ones += !honest && view != d && d != ts::Player::NONE && g[g86] != 0.0f;
+                        continue;
+                    }
+                    ++other_views;
+                    ASSERT_EQ(g[g86], 0.0f);
+                    gated += leaky[g86] != 0.0f;
+                    for (size_t k = 0; k < g.size(); ++k) {
+                        if (k != g86) ASSERT_EQ(g[k], leaky[k]);
+                    }
+                }
+            }
+        });
+    }
+    // The gate acted, the base's slot was 1 in a view not deciding and kept, and the games reached nodes nobody decides.
+    ASSERT_TRUE(gated > 0 && base_ones > 0 && other_views > 0 && chance > 0);
+    // The base layout's own extractor (no feature set) is the base, the same slot.
+    ts::GameState s{};
+    ts::Engine::init_game(s, 7);
+    ts::ObservationBufferV23 buf{};
+    for (ts::Player view : {ts::Player::US, ts::Player::USSR}) {
+        ts::Observation::extract(s, view, &buf);
+        const auto g = obs(s, view, 0);
+        ASSERT_EQ(buf.global_features[ts::ctx_slots::ALLOW_EARLY_STOP], g[g86]);
+    }
 }
 
 TEST(ObservationFeatures, RelativeEffectsAreTheObserversOwn) {

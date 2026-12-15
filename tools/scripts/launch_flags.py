@@ -85,6 +85,9 @@ def _split_rules(flags: dict) -> dict:
 #: read as E8's headline_reveal and a run reading any of the three names it in its A code (_EPOCH_DEFAULTS still gives
 #: [] before E8). coup_loss_slot joined it on 2026-12-09 (owner) the same way: the baseline is unchanged, so every
 #: earlier run keeps its code and a run reading the bit names it in its A code.
+#: The engine's gate on honest_context's global 86 (2026-12-15) is no flag: every run, old and new, records the same
+#: names and reads the gated view from that build on, so nothing here moves; only a run continued in the earlier view
+#: names leaky_stop, which then shows as a difference (and, in no A code, as a mismatch to run_codes).
 _CODE_BASELINE = {"reward_scheme": "blunder_aware", "no_blunder_window": False, "side_independent_update": False,
                   "obs_features": ["headline_reveal"]}
 

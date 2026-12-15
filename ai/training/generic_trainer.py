@@ -2241,6 +2241,8 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
 #: a rule bit (ENG-9): no width, the rule the network's seat plays. So are `canonical_first` / `canonical_last`
 #: (P43): every placement run placed in non-decreasing country rank, most important first or last, one action
 #: sequence per board (at most one of the two).
+#: leaky_stop (2026-12-15) is the OFF switch of the engine's gate on global 86 (engine/AGENTS.md section 30): never a
+#: default, named only to reproduce the view every network before then read.
 #: The bit of each feature a network can be trained with, read from the engine (ts.OBS_FEATURE_<NAME>) rather than
 #: kept as a second copy of engine/include/ts/game_state.hpp's numbers. own_event_gated is a rule bit a person
 #: plays and no network does, and always_ask_discard is retired (2026-12-14: every seat is asked), so neither has a
@@ -2249,7 +2251,7 @@ OBS_FEATURE_BITS: Dict[str, int] = {
     name: int(getattr(ts, f"OBS_FEATURE_{name.upper()}"))
     for name in ("ops_budget", "headline_reveal", "opp_event_gated", "canonical_first", "canonical_last",
                  "canonical_learned", "placement_legal", "placement_order", "uncapped_deficit", "honest_context",
-                 "relative_effects", "last_play", "own_known", "coup_loss_slot")}
+                 "relative_effects", "last_play", "own_known", "coup_loss_slot", "leaky_stop")}
 #: A new network's set when `--obs-features` is not given: headline_reveal since E8 (owner, 2026-10-20),
 #: plus opp_event_gated since 2026-11-06 (E8.1), plus three view fixes since 2026-11-26 (owner): uncapped_deficit
 #: (board slots 24-25 without their cap of 10 points), honest_context (the decision-context slots 80-82, 86 and 87 say
@@ -2278,8 +2280,12 @@ VIEW_RULE_FEATURES: List[str] = ["canonical_first", "canonical_last", "canonical
 #: network it reads the new marks through its unchanged weights (the plan is a from-scratch arm).
 #: coup_loss_slot (owner 2026-12-09) rewrites board slot 7 under Nuclear Subs and the Cuban Missile Crisis; added like
 #: own_known, the weights unchanged.
+#: leaky_stop (2026-12-15) is an OFF switch, never a default: since then global 86 (ALLOW_EARLY_STOP) is the decider's
+#: alone and reads 0 in every other view (the afterstate critic's rows, a searcher's leaves); the bit puts back the view
+#: every engine before then wrote, the decider's value in every view. A state branched into it with the weights unchanged
+#: continues exactly as it trained before the change (the control for a resume in the gated view).
 ADDABLE_OBS_FEATURES: List[str] = ["uncapped_deficit", "honest_context", "relative_effects", "last_play", "own_known",
-                                   "coup_loss_slot"]
+                                   "coup_loss_slot", "leaky_stop"]
 
 
 def _obs_feature_names(bits: int) -> List[str]:
@@ -2567,6 +2573,7 @@ def train_pipeline(
     inject_setup_only: bool = False,
     cuda_graphs: bool = True,
     fast_host_copies: bool = True,
+    overlap_rollout: bool = False,
     start_pool_frac: float = 0.0,
     start_pool_capacity: int = 512,
     start_pool_episodes: int = 600,
@@ -3173,6 +3180,7 @@ def train_pipeline(
         "inject_setup_only": bool(inject_setup_only),
         "cuda_graphs": bool(cuda_graphs),
         "fast_host_copies": bool(fast_host_copies),
+        "overlap_rollout": bool(overlap_rollout),
         # P28 step 2. lr_schedule_start None means "where this run starts", i.e. the resume point.
         "lr_schedule": str(lr_schedule),
         "lr_schedule_start": None if lr_schedule_start is None else int(lr_schedule_start),
@@ -3659,6 +3667,7 @@ def train_pipeline(
         explore=_explore,
         policy_temp1_only=bool(policy_temp1_only),
         explore_cut=bool(explore_cut),
+        overlap_rollout=bool(overlap_rollout),
         cuda_graphs=cuda_graphs,
         device=dev,
     )
@@ -4241,6 +4250,13 @@ def train_pipeline(
         next_pool_steps = ((state["total_env_steps"] // pool_every) + 1) * pool_every
         print(f"Resumed from {src}: {state['total_env_steps']:,} steps, iteration {it}, "
               f"{resumed_elapsed:.0f}s of training already done", flush=True)
+        if not model_obs_features(model) & OBS_FEATURE_BITS["leaky_stop"]:
+            # 2026-12-15 (owner): the engine gates global 86 to the decider's view. A state trained before then read the
+            # decider's value in every view, so where this run reads a non-decider's side its rows now differ there.
+            print("[obs] global 86 (ALLOW_EARLY_STOP) is the decider's alone since 2026-12-15: rows read from a side "
+                  "that is not deciding (the afterstate and pre-deal critic rows, a searcher's leaves) read 0 there, where "
+                  "a state trained before then read the decider's value; --obs-features <the run's set> leaky_stop "
+                  "--resume-add-features leaky_stop continues in that earlier view", flush=True)
         if resume_weights:
             # Continue a run's training state (step count, optimizer, opponent pool, RNG) from other
             # weights of the same architecture -- e.g. RL resumed from a soup, which has no state of its own.

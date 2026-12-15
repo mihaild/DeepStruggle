@@ -34,15 +34,20 @@ SAFE: Dict[str, Any] = {
     "value_selfplay_only": False, "value_learner_only": False, "explore_cut": False, "aux_targets": False,
     "aux_card_coef": 0.0, "aux_opp_legality": 0.0, "search_value_beta": 0.0, "_record_rngs": False,
     "rollouts_per_update": 1, "merged_influence": False, "macro_influence": False, "action_view": 0,
+    # --overlap-rollout (2026-12-14) is NOT a SAFE entry: either value may take the fast path. Every fast-path copy, event
+    # and read back is issued on the rollout's own stream (the current one while it collects), the runner and its pinned
+    # buffers are touched by the main thread alone, and the update thread never reads them; checked bit for bit against
+    # the serial plain path with the update running beside it (tests/training/test_overlap_rollout_gpu.py).
 }
 
-#: Every attribute of a base-recipe trainer (E9-A48-R219-S45's flags, after a rollout and an update, 2026-12-11).
+#: Every attribute of a base-recipe trainer (E9-A48-R219-S45's flags, after a rollout and an update, 2026-12-11), and
+#: --overlap-rollout's two (`overlap_rollout`, `_overlap`: None with the flag off; 2026-12-14).
 REVIEWED: FrozenSet[str] = frozenset({
     '_as_kind', '_as_obs', '_as_prior', '_as_prior_stats', '_as_rows', '_as_tgt', '_aux_pending', '_aux_ready',
     '_behaviour_w', '_card_label_seconds', '_card_labelled', '_card_ready', '_cf_adv', '_cf_has', '_cf_stats',
     '_compiled_methods', '_cut_keep', '_cut_rows', '_cut_vp', '_cut_win', '_dones_np', '_fast_host_noted', '_env_pair', '_ep_decisions',
     '_floor_stats', '_gain_stats', '_graphs', '_head_l2_pairs', '_info', '_learner_seat_rows', '_loader',
-    '_masks_np', '_obs_np', '_ol_npend', '_ol_pending', '_ol_ready', '_openings_started', '_opp_targets',
+    '_masks_np', '_obs_np', '_ol_npend', '_overlap', '_ol_pending', '_ol_ready', '_openings_started', '_opp_targets',
     '_pair_table', '_pairs_checked', '_pairs_started', '_pd_gather', '_pd_obs', '_pd_prior', '_pd_tgt', '_pins',
     '_predeal_on', '_predeal_rows', '_prior_base_rows', '_prior_beta_rows', '_prior_rows', '_prior_step_beta',
     '_prior_step_seat', '_prior_step_turn', '_prior_turn_rows', '_readback', '_record_rngs', '_restart_judge',
@@ -63,7 +68,7 @@ REVIEWED: FrozenSet[str] = frozenset({
     'floor_rows_kind', 'floor_scope', 'force_event_credit', 'gae_lambda', 'gain_learned', 'gamma', 'head_init',
     'head_l2_init_coef', 'learner_rule', 'logit_gap', 'logit_gap_coef', 'lr', 'macro_influence', 'max_grad_norm',
     'merged_influence', 'mode_cf', 'mode_cf_coef', 'mode_cf_from', 'num_envs', 'num_epochs', 'obs_features',
-    'opening_seeder', 'opponent_pool', 'opponent_temperature', 'optimizer', 'per_player_gae', 'phase_lock_path',
+    'opening_seeder', 'opponent_pool', 'overlap_rollout', 'opponent_temperature', 'optimizer', 'per_player_gae', 'phase_lock_path',
     'play_mode_floor', 'play_mode_temp', 'policy_temp1_only', 'predeal_value_coef', 'priority_alpha',
     'ref_update_freq', 'reference_net', 'restart_pool', 'rollouts_per_update', 'same_perspective_bootstrap',
     'search_ce_coef', 'search_gumbel_k', 'search_rollout_horizon', 'search_saturated_frac', 'search_teacher_policy',

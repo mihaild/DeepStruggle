@@ -17,6 +17,7 @@ import copy
 import fcntl
 import os
 import time
+from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterator, List, Mapping, Optional, Any, Sequence, Tuple, cast
 import numpy as np
@@ -68,9 +69,11 @@ from .searched_games import SearchedGames  # noqa: E402
 from .forced_openings import OpeningSeeder  # noqa: E402
 from .head_l2 import head_init_params, head_l2_to_init, head_pairs  # noqa: E402
 from .critic_tracker import CriticTracker
-from .graphed_forward import GraphCache
+from .graphed_forward import GraphCache, forbid_captures
 from .host_copies import PinnedGather, PinnedHostArrays, ReadBack, StagedCopy
 from .fast_host_allowlist import blockers as fast_host_blockers
+from .overlap import Handoff, OverlapState, PhaseScoped, snapshot_buffer, tensors_in
+from .overlap import blockers as overlap_blockers
 from .side_split import SplitForward
 
 # Fixed-probe entropy: number of (observation, mask) pairs frozen at the start of
@@ -533,6 +536,13 @@ def regroup_optimizer_state(saved: Dict[str, Any], optimizer: torch.optim.Optimi
 class BaseNashPGTrainer:
     """Abstract base class for Nash Policy Gradient self-play trainers."""
 
+    # --overlap-rollout: the attributes through which the rollout and the update exchange data, each of which a thread
+    # may hold its own value of while the two run side by side (ai/training/overlap.py). Off, plain attributes.
+    active_net: PhaseScoped[nn.Module] = PhaseScoped()
+    buffer: PhaseScoped[RolloutBuffer] = PhaseScoped()
+    _as_rows: PhaseScoped[List[AfterstateRows]] = PhaseScoped()
+    _predeal_rows: PhaseScoped[List[PredealRows]] = PhaseScoped()
+
     def __init__(
         self,
         active_net: nn.Module,
@@ -705,6 +715,7 @@ class BaseNashPGTrainer:
         explore: Optional[ExploreWindows] = None,  # P64 3c --explore-windows: each turn's explorer, redrawn at the park
         policy_temp1_only: bool = False,  # P64 3c: the policy terms on the rows sampled at temperature 1 only
         explore_cut: bool = False,  # P64 3c part 2: every return cut at the turn boundary, nobody's pre-deal value
+        overlap_rollout: bool = False,  # B1 (2026-12-14): the next rollout collected while the update runs
         device: torch.device | str = "cuda",
     ):
         #: Two arms on one machine take turns: the rollout under `<path>.rollout`, the update under
@@ -712,6 +723,11 @@ class BaseNashPGTrainer:
         #: update GPU-bound) instead of both doing the same at once. Each arm stays exactly serial
         #: -- the same data, order and numbers -- only the wall clock changes.
         self.phase_lock_path = phase_lock_path
+        #: B1, --overlap-rollout (owner, 2026-12-14): iteration k's update trains on the rollout collected during
+        #: iteration k-1, by the weights from before update k-1, while rollout k+1 is collected (ai/training/overlap.py).
+        #: `_overlap` holds its state from the first overlapped iteration on; None with the flag off.
+        self.overlap_rollout = bool(overlap_rollout)
+        self._overlap: Optional[OverlapState] = None
         self.device = torch.device(device if (torch.cuda.is_available() and device == "cuda") else ("cuda" if torch.cuda.is_available() and str(device).startswith("cuda") else "cpu"))
         self.active_net = active_net.to(self.device)
         #: P64 3c (--explore-windows, owner 2026-12-08): sharp play by default, exploration in windows. Each turn draws
@@ -935,12 +951,12 @@ class BaseNashPGTrainer:
         if self.bf16_fp32_heads and not self.update_bf16:
             raise ValueError("--bf16-fp32-heads needs --update-bf16")
         self.afterstate: Optional[AfterstateCapture] = None
-        self._as_rows: List[AfterstateRows] = []
+        self._as_rows = []
         self._as_obs: Optional[torch.Tensor] = None
         self._as_tgt: Optional[torch.Tensor] = None
         self._as_kind: Optional[torch.Tensor] = None
         self._predeal_on = False
-        self._predeal_rows: List[PredealRows] = []
+        self._predeal_rows = []
         self._pd_obs: Optional[torch.Tensor] = None
         self._pd_tgt: Optional[torch.Tensor] = None
         #: P33, the critic on searched games (ai/training/searched_games.py): workers playing whole games
@@ -1694,6 +1710,17 @@ class BaseNashPGTrainer:
             ) if on]
             if refused:
                 raise ValueError("--explore-cut (P64) is not defined with " + "; ".join(refused))
+        if self.overlap_rollout:
+            self._check_overlap()
+
+    def _check_overlap(self) -> None:
+        """--overlap-rollout runs only where nothing but the buffer, the afterstate / pre-deal rows and the network
+        passes between the rollout and the update (ai/training/overlap.py's allow-list). Checked at construction and
+        before every iteration (the pipeline sets some options after construction)."""
+        why = overlap_blockers(self)
+        if why:
+            raise ValueError("--overlap-rollout is checked for the base recipe's options only (ai/training/overlap.py); "
+                             "not with " + "; ".join(why))
 
     def _cut_stats(self) -> Dict[str, float]:
         """--explore-cut, this rollout: the turn boundaries cut (explore_cut_boundaries), their share of the buffer's
@@ -2942,6 +2969,9 @@ class BaseNashPGTrainer:
         if _fast:
             self._host_io_init()
         _v_win_np: Optional[np.ndarray] = None
+        # --overlap-rollout: the moves are drawn from the rollout's own stream, so the update beside it (which draws from
+        # torch's global one) cannot shift them; None (torch's global stream) otherwise.
+        _sample_gen: Optional[torch.Generator] = self._overlap.generator if self._overlap is not None else None
 
         for _ in range(self.buffer_size):
             # copy=True is load-bearing. The env's observation and mask arrays are views into
@@ -3061,9 +3091,10 @@ class BaseNashPGTrainer:
                     row_temps = _t_row.unsqueeze(1)
                 if (self.temperature_schedule and self.num_envs > 1) or self.play_mode_temp != 1.0 \
                         or _t_row is not None:
-                    actions_t = torch.multinomial(F.softmax(logits / row_temps, dim=-1), 1).squeeze(1)
+                    actions_t = torch.multinomial(F.softmax(logits / row_temps, dim=-1), 1,
+                                                  generator=_sample_gen).squeeze(1)
                 else:
-                    actions_t = torch.multinomial(F.softmax(logits, dim=-1), 1).squeeze(1)
+                    actions_t = torch.multinomial(F.softmax(logits, dim=-1), 1, generator=_sample_gen).squeeze(1)
 
                 # NOTE (Design Choice): Store canonical (tau=1.0) log-probabilities rather than
                 # temperature-scaled log-probs log(beta(a|s)). This ensures the PPO importance ratio
@@ -4079,12 +4110,105 @@ class BaseNashPGTrainer:
         self.search_dropped_row_frac = dropped_rows / max(1, len(queue))
         self.search_targets_produced = getattr(self, "search_targets_produced", 0) + len(flag_t)
 
+    def _overlap_state(self) -> OverlapState:
+        """--overlap-rollout's state, made at the first overlapped iteration (after a resume has loaded the weights);
+        the allow-list is checked again every iteration."""
+        self._check_overlap()
+        if self._overlap is None:
+            self._overlap = OverlapState(self.active_net, self.device)
+        return self._overlap
+
+    def _overlap_collect(self, ov: OverlapState) -> Tuple[Dict[str, Any], int]:
+        """One rollout by the actor, into the trainer's own buffer, on the rollout's stream and generator: (its
+        metrics, its env steps). Its steps are not counted yet -- they are when the update takes the rollout
+        (`_overlap_iteration`), so every step counter means steps trained on, as in a serial run."""
+        n0, r0 = self.total_env_steps, self.steps_since_ref_update
+        with ov.scope(active_net=ov.actor), ov.on_rollout_stream():
+            metrics = self.collect_rollouts()
+        steps = int(self.total_env_steps - n0)
+        self.total_env_steps, self.steps_since_ref_update = n0, r0
+        return metrics, steps
+
+    def _overlap_take(self, ov: OverlapState, metrics: Dict[str, Any], steps: int) -> Handoff:
+        """The rollout just collected, handed to its update: the buffer copied (the next rollout refills it) and the
+        afterstate / pre-deal rows moved out of the trainer (the next rollout files its own)."""
+        ov.after_rollout()
+        as_rows, self._as_rows = self._as_rows, []
+        pd_rows, self._predeal_rows = self._predeal_rows, []
+        keep: List[torch.Tensor] = []
+        tensors_in(as_rows, keep)
+        tensors_in(pd_rows, keep)
+        return Handoff(buffer=snapshot_buffer(self.buffer), as_rows=as_rows, predeal_rows=pd_rows, steps=steps,
+                       metrics=metrics, version=ov.actor_version, keep=keep)
+
+    def _overlap_update(self, ov: OverlapState, h: Handoff) -> Dict[str, float]:
+        """The update on a handed-off rollout (on the worker thread): the trainer's buffer and rows as the update
+        reads them are the rollout's, on this thread only."""
+        with ov.scope(buffer=h.buffer, _as_rows=list(h.as_rows), _predeal_rows=list(h.predeal_rows)):
+            t0 = time.time()
+            m = self.train_step()
+            m["update_time"] = time.time() - t0
+        return m
+
+    def _overlap_iteration(self) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """(rollout metrics, update metrics) of one overlapped iteration (ai/training/overlap.py): the update trains on
+        the rollout collected during the previous iteration while the actor -- the learner's weights from before this
+        update -- collects the next one. The first iteration of a process, or one with nothing collected ahead,
+        collects first; the first update runs alone."""
+        ov = self._overlap_state()
+        t0 = time.time()
+        h, ov.ready = ov.ready, None
+        if h is None:
+            ov.sync_actor(self.active_net)
+            h = self._overlap_take(ov, *self._overlap_collect(ov))
+        stale = ov.updates - h.version
+        if stale not in (0, 1):
+            raise RuntimeError(f"--overlap-rollout: a rollout {stale} updates old reached the update")
+        self.total_env_steps += h.steps
+        self.steps_since_ref_update += h.steps
+        t_wait = 0.0
+        t_roll = 0.0
+        nxt: Optional[Tuple[Dict[str, Any], int]] = None
+        if not ov.warm:
+            # Alone: the first update compiles and autotunes, which must time an idle GPU.
+            train_metrics = ov.submit(self._overlap_update, ov, h).result()
+            ov.warm = True
+        else:
+            # Before the update is issued: the actor's copies precede its kernels on the same stream.
+            ov.sync_actor(self.active_net)
+            fut = ov.submit(self._overlap_update, ov, h)
+            t1 = time.time()
+            try:
+                with forbid_captures("the rollout and the update run side by side (--overlap-rollout)"):
+                    nxt = self._overlap_collect(ov)
+            except BaseException:
+                wait_futures([fut])           # never leave the update running behind an error
+                raise
+            t_roll = time.time() - t1
+            t2 = time.time()
+            train_metrics = fut.result()
+            t_wait = time.time() - t2
+        ov.quiesce()
+        ov.updates += 1
+        rollout_metrics = dict(h.metrics)
+        # The trained rollout's copy and rows released before the next copy is made: one copy on the device at a time.
+        del h
+        if nxt is not None:
+            ov.ready = self._overlap_take(ov, *nxt)
+        rollout_metrics["overlap_staleness"] = float(stale)
+        rollout_metrics["overlap_concurrent_rollout_time"] = t_roll
+        rollout_metrics["overlap_wait_update_time"] = t_wait
+        rollout_metrics["overlap_iteration_time"] = time.time() - t0
+        return rollout_metrics, train_metrics
+
     def train_iteration(self) -> Dict[str, Any]:
         """Runs one full training iteration (rollout collection + inner SGD epochs + reference check). Under
         --rollouts-per-update K > 1 the collection is K rollouts and the iteration one update on all of them."""
         self.total_iterations += 1
         _collect = self._collect_rollouts_k if self.rollouts_per_update > 1 else self.collect_rollouts
-        if self.phase_lock_path:
+        if self.overlap_rollout:
+            rollout_metrics, train_metrics = self._overlap_iteration()
+        elif self.phase_lock_path:
             with phase_lock(self.phase_lock_path + ".rollout") as wait_rollout:
                 rollout_metrics = _collect()
             with phase_lock(self.phase_lock_path + ".update") as wait_update:

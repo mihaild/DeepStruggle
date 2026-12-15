@@ -284,12 +284,13 @@ and is mirrored in `ai/models/ladder_net.OBS_FEATURE_WIDTHS` (a test compares th
 |:---|:---|---:|:---|
 | 1<<1 | `OPS_BUDGET` | 3 | at SELECT_PLAY_MODE, `Operations::grant_ops_for_card(pending_op_card, decider)/5`, else 0; my per-card Ops modifier; the opponent's (Containment/Brezhnev +1, Red Scare/Purge −1, summed) |
 | 1<<11 | `UNCAPPED_DEFICIT` | 0 | **no block: edits base board slots 24 and 25** (owner, 2026-11-26): the influence each side lacks to control the country, / 5 (`influence_deficit`), written without the base's cap of 2.0 (`BOARD_DEFICIT_CAP`, 10 points). Under the cap a margin past 10 froze the slot while slot 0 (my influence / 10) kept rising, and every network's placement probability climbed back to ~1 at 40-80 influence (runaway stacking). Clear, the base bit for bit (`ObservationFeatures.*` in `tests/test_observation_features.cpp`). In the default `--obs-features` of every new run since 2026-11-26; a trained state is branched into it with `--resume-add-features uncapped_deficit` |
-| 1<<12 | `HONEST_CONTEXT` | 0 | **no block: edits base globals 80-82, 86, 87** (owner, 2026-11-26). OP_MODE (80-82) is the op mode's one-hot only in a frame spending Ops (`pending_op_card` set, no `resolving_card`, at a POINT_NODE or a coup/realignment die), 0 before the mode is chosen (SELECT_CARD, SELECT_PLAY_MODE, SELECT_OP_MODE) and in an Event's own placements; TIMING_OPS_FIRST (87) is 1 only there and only while `fire_owed_event`'s test holds (ops first on an opponent's card, not suppressed; the spender is the decider, or the roller at a die) -- the base reads `DecisionContext`'s default 0 as "ops first" on every fresh frame; ALLOW_EARLY_STOP (86) is the flat mask's CONFIRM_DONE (the base keeps a compatibility 1 in every influence Ops play). The engine's `DecisionContext` is unchanged. Tests: `ObservationFeatures.HonestContextSaysWhatTheStateSays` tracks every choice of 60 random games and checks the three at every decision type |
+| 1<<12 | `HONEST_CONTEXT` | 0 | **no block: edits base globals 80-82, 86, 87** (owner, 2026-11-26). OP_MODE (80-82) is the op mode's one-hot only in a frame spending Ops (`pending_op_card` set, no `resolving_card`, at a POINT_NODE or a coup/realignment die), 0 before the mode is chosen (SELECT_CARD, SELECT_PLAY_MODE, SELECT_OP_MODE) and in an Event's own placements; TIMING_OPS_FIRST (87) is 1 only there and only while `fire_owed_event`'s test holds (ops first on an opponent's card, not suppressed; the spender is the decider, or the roller at a die) -- the base reads `DecisionContext`'s default 0 as "ops first" on every fresh frame; ALLOW_EARLY_STOP (86) is the flat mask's CONFIRM_DONE (the base keeps a compatibility 1 in every influence Ops play), in the decider's view only since 2026-12-15 (section 30: 0 in the other view unless `LEAKY_STOP`). The engine's `DecisionContext` is unchanged. Tests: `ObservationFeatures.HonestContextSaysWhatTheStateSays` tracks every choice of 60 random games and checks the three at every decision type |
 | 1<<13 | `RELATIVE_EFFECTS` | 0 | **no block: edits base globals 12-56** (owner, 2026-11-26): the effect bits in the observer's frame. The mirrored pairs `RELATIVE_EFFECT_PAIRS` (US's bit, USSR's): Containment / Brezhnev (6, 18), Red Scare/Purge (7, 8), CMC (11, 12), Quagmire / Bear Trap (14, 15), Death Squads (22, 23) read mine in the US's slot, so a USSR observer's are swapped; slots 12+43 / 12+44 read the observer's own first / second space attempt (the base shows the US's, and the USSR's 45/46 never). A US observer's view is unchanged. `--resume-add-features relative_effects` permutes an A39 state's USSR network's global input columns to match (`ai/training/feature_branch.py`) |
 | 1<<14 | `LAST_PLAY` | 176 | **the opponent's last completed card play** (owner, 2026-11-29, P59; opt-in, not a default): for the perspective D with opponent O, read from `GameState::last_play[seat_index(O)]` (section 25): 84 floats, the change of O's Influence in each country during that play / 4, signed, uncapped; 84, the change of D's Influence during it, the same way; 5, how the card was used, one-hot (`PlayUse` EVENT, INFLUENCE, COUP, REALIGN, SPACE; an opponent's card played for Ops counts as its Ops mode, either order); the card's printed Ops / 4; whose Event it carries from D's side (+1 D's, -1 O's, 0 neutral); 1 if the play was made this turn. All zero before O's first play; a play in progress is not shown (the record holds the one before). Offsets `LAST_PLAY_*`. LadderNet joins the per-country parts to each country's row (26 -> 28 slots) and the 8 to the global group (`ai/models/ladder_net.py`, `_split_input`); `--resume-add-features last_play` widens a trained state by zero columns. Tests: `LastPlay.*` (`tests/test_last_play.cpp`) |
 | 1<<15 | `OWN_KNOWN` | 0 | **no block: edits base card slot 2** (`KNOWN_OPPONENT_HAND`; owner, 2026-11-30, P60 form A; opt-in, not a default): slot 2 reads "a hand card whose holder is public" on both sides, so a side sees which of its own cards the opponent knows. Mine and known carries `MY_HAND` and slot 2, mine and hidden `MY_HAND` alone, the opponent's and known slot 2 alone (as in the base). Section 26 |
 | 1<<16 | `COUP_LOSS_SLOT` | 0 | **no block: edits base board slot 7** (`BOARD_COUP_LOSES`, "a coup here loses the game"; owner, 2026-12-09): 1 exactly where a coup the perspective may make now would end the game in its loss as the coup plays it, `Operations::coup_loses_game` (at its own choice of a coup target only the targets that choice offers, `ActionMask::coup_choice_targets`; else `can_coup`) -- every country it can coup under a Cuban Missile Crisis it cannot pay off, otherwise a coup that lowers DEFCON (`coup_lowers_defcon`: Nuclear Subs spares the US's) at DEFCON <= 2. Clear, the slot every network before 2026-12-07 read: 1 for every battleground the mover can coup at DEFCON <= 2. In the default `--obs-features` of every new run since 2026-12-09; `--resume-add-features coup_loss_slot` branches a trained state into it. Section 28 |
 | 1<<17 | `TURN_RECORD` | 2690 | **the turn record** (owner, 2026-12-14, P65 "Level 1"; opt-in, not a default, no training name yet; **the layout is a proposal for the owner**): `GameState::turn_record` (section 29) from the perspective D, 192 rows of 14 floats, then 2. A row per entry: present; who (+1 D, -1 the opponent, 0 nobody); the decision type, primary, secondary, flags and card being resolved as raw integers (identities an encoder embeds, unscaled); the country (raw, -1 none); D's influence there before, the opponent's before, D's after, the opponent's after (/ 10); DEFCON after / 5; VP after from D's side / 20. Rows past the count are 0; then the count / 192 and the overflow flag. Clear, nothing is appended. `ai/models/ladder_net.py` reads it only through its record encoder (`--ladder-record-*`, `--ladder-summary-tokens`: P65 step 3's offline forms, `ai/models/record_encoder.py`), never as numbers, and refuses the bit without one |
+| 1<<18 | `LEAKY_STOP` | 0 | **an OFF switch** (owner, 2026-12-15; section 30): since then `HONEST_CONTEXT`'s global 86 (ALLOW_EARLY_STOP, the mask's CONFIRM_DONE) is the decider's alone and reads 0 in every other view, since whether the mover may stop or pass can turn on its hidden hand. Set, global 86 is the decider's value in every view, as every engine before then wrote it: only to reproduce that view (comparisons, old records). Training name `leaky_stop`, never a default |
 | 1<<2 | `HEADLINE_REVEAL` | 0 | **no block: edits the base's card rows** (owner, 2026-10-20). While the side holding Man in Earth Orbit alone chooses its headline, the opponent's -- chosen first and revealed (`SpaceRace::revealed_headline`) -- shows as `KNOWN_OPPONENT_HAND` with `ACTIVE_CARD` = `ACTIVE_NEXT`, as the second headline does while the first resolves; the base layout leaves it hidden. The one bit that changes base slots, so a model reads it only if trained with it and every other model's view is unchanged. A new network reads it by default since E8 (`tools/train.py --obs-features`) |
 
 **The extractor computes each country's control once** (2026-10-06) and reads it everywhere —
@@ -1008,3 +1009,59 @@ unchanged, and the behaviour digest is the same.
 Tests: `tests/engine_logic/test_turn_record.py` (the record against the decision stream of 150 random games stepped
 one micro-action at a time, dice and draws included; the headline only at the reveal; a failed coup and a realignment
 that moved nothing on their dice; overflow; the save round trip; the block), `tests/replayer/test_turn_record_converted.py`.
+
+## 30. Global 86 is the decider's alone -- the gate and its OFF switch `LEAKY_STOP` (owner 2026-12-15)
+
+Under `HONEST_CONTEXT` global 86 (`ctx_slots::ALLOW_EARLY_STOP`) is whether the flat mask offers CONFIRM_DONE: may the
+mover stop or pass. That can turn on the mover's **hidden hand** -- UN Intervention's card choice (pass when no card
+qualifies), an action-round card choice where passing is legal only with no playable card -- and the slot was written
+the same in every view, so a view from the side not deciding showed it. Such views are read by the afterstate critic's
+rows (`VectorizedBatchRunner::keep_afterstate`, the roll-outcome faces), the rollout root's leaves (`leaf_side`, the
+root mover), a tree search's nodes valued by the searcher (`BatchedSearch` searcher rows, `batched_mcts.py`,
+`pimcts.py`, `critic_argmax.py`), the belief's hypothesis rows and the evaluations (`critic_consistency`,
+`replay_critic`, `value_residual`). Found by a redeal test (`ts.determinize(keep_revealed=True)` of the cards a side
+cannot see): in R226's own games the non-decider's view changed at global 86 alone, at those two choices. Owner: "we
+should actually do fix regardless, as current model essentially cheats"; then "this feature bit should be turned on by
+default".
+
+**The gate is the engine's behaviour, everywhere** (`extract_observation_features`, `src/observation.cpp`): under
+`HONEST_CONTEXT` every view but the decider's (`ctx().decision_player`; `reads_stop_slot`) reads 0 there. The decider's
+own view is unchanged, so **no game a network plays changes** (play reads only the decider's rows); a node nobody
+decides reads 0 in every view as before. **Without `HONEST_CONTEXT` nothing changes**: the base slot is the frame's own
+flag (`allow_early_stop || is_ops_influence_play()`), the same in both views and public -- a redeal of 75,360 decisions
+never moved it -- so networks trained before 2026-11-26 (B6, the E7/E8 soups) read exactly what they did.
+`allow_early_stop_slot(state, honest)` is the one statement of the slot's value (`include/ts/observation.hpp`).
+
+**`obs_features::LEAKY_STOP` (bit 18, training name `leaky_stop`, no width) is the OFF switch**: global 86 is the
+decider's value in every view again, bit for bit the view every engine before the gate wrote. It exists only to
+reproduce that view: `obsbits:+leaky_stop:<spec>` plays a network or a rollout root (its root, playouts and leaves) in
+it, `--obs-features <set> leaky_stop --resume-add-features leaky_stop` continues a run in it (weights unchanged). No
+default names it. Since an existing network's recorded set lacks the bit, every existing network reads the gated view
+from this build on -- its searches' leaves, the afterstate rows of a resumed run (which prints an `[obs]` line saying
+so), the page at its next deploy.
+
+Proofs (R226's 39,920-40,000M SWA, greedy, 1,024 seeds from 640000, both views hashed at every one of 488,045 decisions,
+against a 3b3e834 build): with `LEAKY_STOP` every view is the earlier engine's; with the gate the decider's views, the
+games and the results are the earlier engine's, and the non-decider's view differs only at global 86 (24,170 decisions,
+4.95%), where it reads 0; with one seat in `LEAKY_STOP` (either) the games are the same. With the gate a redeal of
+72,409 decisions of R226's sampled games moves no observation of either side, in four feature sets (the turn record and
+last play included); in the leaky view it moves global 86 alone (51 times). The behaviour digest is unchanged (it
+observes no `HONEST_CONTEXT` set), so E9 keeps its digest.
+
+**The deployed rollout root never reads a non-decider's view.** Under `leaf=own` (`Leaf::kOwn`, every leaderboard
+root's and `rollout:<net>:4:64:4:z2:earlier:own:keyed:aligned:box4:race16`) a playout reaching its stop plays on to the
+root mover's own next decision and is read there, from the decider's side; its root and playout rows are deciders'
+too. So such a root plays the same games gated and leaky (measured: 0 non-decider leaves of 2,052 on K1 bank
+positions and of 67,251 in six whole games of R226's root gated against leaky (8 worlds), and on the bank
+positions, picks identical), and none of the stored leaderboard games played the leak: every E9 searched player is a
+`leaf=own` root, and the E7/E8 `leaf=mover` roots and Gumbel players read networks without `HONEST_CONTEXT`. The gate
+matters where a non-decider's row is read: `leaf=mover` / `decider` roots, the tree searches, the afterstate critic,
+the belief and the evaluations.
+
+`RolloutBatch::leaf_stop_counts` (`ts.RolloutBatch.leaf_stop_counts()`, summed in `RolloutRoot.leaf_stop`, printed and
+recorded as `leaf_stop` by `tools/tournament.py`) counts, over the leaves a batch valued, those read from a side that
+is not deciding and those of them whose decider reads global 86 as 1 -- the leaves the switch changes, the same count
+whichever view the batch reads.
+Tests: `ObservationFeatures.StopSlotIsTheDecidersAlone`, `ObservationFeatures.HonestContextSaysWhatTheStateSays`
+(`tests/test_observation_features.cpp`), `tests/bindings/test_observation_stop_gate.py`,
+`tests/training/test_obs_bits_wrapper.py`, `tests/web/test_wasm_engine.py`.

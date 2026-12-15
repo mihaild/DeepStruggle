@@ -13,7 +13,6 @@ break silently:
 
 from __future__ import annotations
 
-import inspect
 import math
 
 import numpy as np
@@ -27,6 +26,7 @@ from ai.training import generic_trainer, nash_pg
 from ai.training.nash_pg import BaseNashPGTrainer, NashPGTrainer, filter_search_visits
 from ai.training.rollout_buffer import RolloutBuffer
 from bindings.ts_env import TsVectorizedEnv
+from tests.training.source_text import source_of
 
 OBS, ACT, N, T = 8, 12, 4, 6
 
@@ -153,7 +153,7 @@ def test_the_ce_metrics_are_registered_for_logging() -> None:
     """
 
 
-    src = inspect.getsource(generic_trainer.train_pipeline)
+    src = source_of(generic_trainer.train_pipeline)
     block = src[src.index("active_aux_losses: List[str] = []"):]
     block = block[:block.index("prev_steps")]
 
@@ -196,7 +196,7 @@ def test_the_ppo_ratio_cannot_overflow_to_nan() -> None:
     """
 
 
-    src = inspect.getsource(NashPGTrainer._train_step)
+    src = source_of(NashPGTrainer._train_step)
     line = next((l for l in src.splitlines() if "ratio = torch.exp(" in l), None)
     assert line is not None, "the PPO ratio is no longer computed with torch.exp"
     assert "clamp" in line, (
@@ -213,7 +213,7 @@ def test_forced_setup_actions_are_stored_with_their_own_log_prob() -> None:
     """
 
 
-    src = inspect.getsource(BaseNashPGTrainer.collect_rollouts)
+    src = source_of(BaseNashPGTrainer.collect_rollouts)
     force = src.index("_force_setup_exploration")
     gather = src.index("log_probs_t = _lp_drawn.gather")
     assert force < gather, (
@@ -265,11 +265,11 @@ def test_mass_outside_the_legal_mask_is_measured_not_inferred() -> None:
     assert float((legal_wrong * (~mask).to(legal_wrong.dtype)).sum()) == 0.0
 
     # 3. the metrics exist and are registered, or none of the above reaches the log
-    src = inspect.getsource(nash_pg.NashPGTrainer._train_step)
+    src = source_of(nash_pg.NashPGTrainer._train_step)
     assert "search_target_illegal_mass_max" in src
     assert "search_target_illegal_row_frac" in src
 
-    block = inspect.getsource(generic_trainer.train_pipeline)
+    block = source_of(generic_trainer.train_pipeline)
     block = block[block.index("active_aux_losses: List[str] = []"):]
     block = block[:block.index("prev_steps")]
     for key in ("search_target_illegal_mass_max", "search_target_illegal_row_frac"):
@@ -389,10 +389,10 @@ def test_search_target_entropy_is_the_targets_own_entropy_and_is_logged() -> Non
     # 0 * -inf would be NaN, which would silently poison the mean for a whole iteration
     assert not torch.isnan(ent).any()
 
-    src = inspect.getsource(nash_pg.NashPGTrainer._train_step)
+    src = source_of(nash_pg.NashPGTrainer._train_step)
     assert "search_target_entropy" in src
 
-    block = inspect.getsource(generic_trainer.train_pipeline)
+    block = source_of(generic_trainer.train_pipeline)
     block = block[block.index("active_aux_losses: List[str] = []"):]
     block = block[:block.index("prev_steps")]
     assert '"search_target_entropy"' in block, (

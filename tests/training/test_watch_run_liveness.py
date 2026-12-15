@@ -12,7 +12,6 @@ survives only as a fallback for runs started before the file existed.
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
 import pathlib
@@ -20,6 +19,7 @@ import subprocess
 import sys
 
 from ai.training import generic_trainer
+from tests.training.source_text import source_of
 
 WATCHER = "tools/scripts/watch_run.py"
 
@@ -107,5 +107,5 @@ def test_a_run_without_a_pid_file_still_falls_back(tmp_path: pathlib.Path) -> No
 
 def test_the_trainer_records_its_pid() -> None:
     """The producer side: the file the watcher depends on is actually written."""
-    src = inspect.getsource(generic_trainer.train_pipeline)
+    src = source_of(generic_trainer.train_pipeline)
     assert '"run.pid"' in src, "train_pipeline no longer records its PID for the watcher"

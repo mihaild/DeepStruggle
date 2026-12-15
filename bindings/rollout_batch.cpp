@@ -5,6 +5,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -633,6 +634,22 @@ void RolloutBatch::set_leaf_values(const float* values) {
         r.leaf_valued = true;
     }
     leaf_order_.clear();
+}
+
+void RolloutBatch::leaf_stop_counts(uint64_t out[3]) const noexcept {
+    std::atomic<uint64_t> leaves{0}, other{0}, parts{0};
+    const bool honest = (cfg_.features & obs_features::HONEST_CONTEXT) != 0;
+    for_rows(static_cast<int64_t>(rows_.size()), [&](int64_t i) {
+        const Row& r = rows_[static_cast<size_t>(i)];
+        if (!r.leaf_valued || r.terminal) return;
+        leaves.fetch_add(1, std::memory_order_relaxed);
+        if (reads_stop_slot(r.state, leaf_side(r))) return;
+        other.fetch_add(1, std::memory_order_relaxed);
+        if (honest && allow_early_stop_slot(r.state, true) != 0.0f) parts.fetch_add(1, std::memory_order_relaxed);
+    });
+    out[0] = leaves.load();
+    out[1] = other.load();
+    out[2] = parts.load();
 }
 
 void RolloutBatch::values(float* out) const noexcept {
