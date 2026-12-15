@@ -232,6 +232,12 @@ training number equals R226's over the same steps, speed included (113.3k agains
 |:---|---:|---:|---:|---:|---:|
 | 36,800M (+800M) | 50.2% | 49.7% / 50.3% | 72.0% / 72.8% | 66.9% / 67.2% | 50.5% / 50.7% |
 | 37,600M (+1,600M) | 50.9% | 48.5% / 49.2% | 73.2% / 73.5% | 67.8% / 67.2% | 50.1% / 49.5% |
+| 38,400M (+2,400M, the end) | 50.6% | 50.7% / 49.8% | 72.1% / 72.9% | 67.0% / 66.9% | 49.9% / 50.1% |
+
+**Level: 50.2%, 50.9%, 50.6% against R226's same window, each with a standard error near 0.8.** With the block
+zeroed at 38,400M, on 8,257 positions: mean KL 0.0012 (median 0.0002), the top choice changes in 1.9%, the value
+moves by 0.0062 on average. The network has begun to read the block a little in 2,400M and nothing measurable
+came of it: one play of memory does not move the plateau at this learning rate.
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
