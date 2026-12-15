@@ -179,6 +179,10 @@ rewritten (1,991 of 2,000 start rows identical to the old bank's).
   last network under the same search). Raw-network play reads only the decider's view and cannot change.
   **Clarified the same day: the gate is on by default everywhere, existing networks included;** the matches
   decide only whether those networks remain a valid baseline with it on or a baseline trained with it is needed.
+  **Where the true hand shows:** in training only. The search redeals the hidden cards in every world before
+  its leaves are read, so there the slot reflects a sampled hand; the afterstate critic's rows are real
+  self-play states, so there it reflects the real one. In play it is a mismatch between what the critic was
+  trained on and what the search shows it, not hidden information.
 
 Between runs, when the GPU has a gap: the search dealing only hands the rules allow (a match of about 35
 minutes), and a Europe specialist switched to the plain reward against the frozen base (about an hour).
