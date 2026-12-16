@@ -66,6 +66,12 @@ It exits 0 when the built module matches the `engine/`/`bindings/` sources, and 
 stream with no Python change: `(seed, actions)` datasets then truncate silently, and old checkpoints
 keep loading and running, so nothing announces the problem.
 
+**Any change to `GameState`'s bytes** (a member added, moved or resized, even one nothing reads) is
+checked against the build before it: the behaviour digest (`tools/lib/engine_behaviour.py`),
+seed-matched network games, `tests/training/test_trainer_identity.py` and
+`tools/scripts/trainer_identity.py pair <worktree before> <worktree after>` (`engine/AGENTS.md` §5,
+`tools/README.md` §8). P65's turn record moved no game yet split every roll's outcome states.
+
 Sanitizer build (AddressSanitizer + UBSan), for engine work:
 ```bash
 cmake -B build_san -S . -DCMAKE_BUILD_TYPE=Debug -DPython_EXECUTABLE=$(pwd)/.venv/bin/python3 \
@@ -226,8 +232,13 @@ TRITON_CACHE_DIR=.triton_cache PYTHONPATH=.:build/release .venv/bin/python tools
   --eval-opponents heuristic random --eval-games-per-side 50
 #   OPTIONAL BC warmup: --mode warmup --warmup-dataset <dataset.jsonl.gz> --bc-epochs 2 --output-dir <warmup.pt>,
 #   then --warmup-checkpoint <warmup.pt> ONLY for a deliberately warm-started arm
+#   --overlap-rollout (B1: the next rollout collected during the update, one update stale) is off by
+#   default and was not adopted (R227)
 
-# Standalone tournament / Elo evaluation over a checkpoint directory
+# Standalone tournament / Elo evaluation over a checkpoint directory. --chance keyedev (the default,
+# also of leaderboard_play.py) keys each deal's dice and cards so both seatings meet the same ones;
+# --chance plain is every match before 2026-12-16. The report gives A's score with the paired
+# standard error over deals (a deal's two games one observation) beside the independent-games one.
 PYTHONPATH=.:build/release .venv/bin/python tools/tournament.py \
   --checkpoint-dir <run-dir> --games-per-side 500 \
   --anchor-model HeuristicBot --anchor-elo 1500.0 \
@@ -277,18 +288,25 @@ guessed — a decision the log does not determine is a bug to diagnose (invarian
 
 ## Architecture
 
-**Engine (`engine/`, C++20):** `ts::GameState` is trivially copyable and capped at 4 KB. Turns and
+**Engine (`engine/`, C++20):** `ts::GameState` is trivially copyable and capped at 4 KB (3,904
+bytes since the turn record). Turns and
 events are a stream of 4-byte `MicroAction`s (`DecisionType`, target/card/country id, sub-choice,
 flags) processed by one state machine (`state_machine.cpp`) across `Phase::HEADLINE` and
 `Phase::ACTION_ROUND`. Card event handlers live in `src/events/{early,mid,late}_war.cpp`.
 `ActionMask::generate_flat_mask_212` / `decode_flat_action_212` define the canonical **flat action
 space** (220 wide since P17; the names are historical). All randomness goes through the SplitMix64
-PRNG in `state.rng_state` (`ts::Prng`), so replays are bit-for-bit reproducible from a seed.
+PRNG in `state.rng_state` (`ts::Prng`), so replays are bit-for-bit reproducible from a seed. An
+Event's random card pick (`chance::pick`, `ts/chance.hpp`) always draws from it; only a harness hook,
+set by the scoped guard `ScopedPickHook` around one step, may name the index instead (keyedev's; the
+deal is not a pick site, keyed chance drives it through the forced-deal slots).
 
 **Bindings (`bindings/`):** `ts_bindings.cpp` exports `ts_engine`, the vectorized batch runner, the
 C++ MCTS tree (`BatchedSearch`) and the rollout root's batch (`RolloutBatch`, shared with the
 WebAssembly build). `action_encoder.py` is the Python codec for the flat action space; `ts_env.py`
-wraps single and vectorized environments for RL.
+wraps single and vectorized environments for RL. Keyed chance (`keyed_chance.hpp`) ties a world's
+draws to a key: a rollout player's `chance=keyed` is kept bit for bit, so every recorded keyed player
+stays one searcher; `keyedev` (each chance event keyed by itself) is the page's default search and
+the matches' default `--chance`.
 
 **Never change the observation without asking.** The layout is a representation decision and it is
 the owner's: adding a feature, removing one, changing a slot's meaning or the width. Why it is worse
@@ -344,9 +362,10 @@ non-decreasing country rank, most important first or last, one sequence per boar
 points releases its floor (`engine/AGENTS.md` §21); a branch adds one with `--resume-add-rules`, and a person
 plays neither. Two observation bits of no width let a network see its run's order: `PLACEMENT_LEGAL` (bit 7,
 the mask in the "I can place here" slot, made V1 worse) and `PLACEMENT_ORDER` (bit 8, that slot keeps access and
-marks only order-blocked countries 0.5). `OWN_EVENT_GATED` (bit 9) and `ALWAYS_ASK_DISCARD` (bit 10, 2026-11-11) are
-rule bits a person plays and no network does (no training name): no Event offered that would do nothing, and Blockade
-/ Latin American Debt Crisis always ask the US, Missile Envy its giver (`engine/AGENTS.md` §22). `LAST_PLAY` (bit 14,
+marks only order-blocked countries 0.5). `OWN_EVENT_GATED` (bit 9) is a rule bit a person plays and no network does
+(no training name): no Event offered that would do nothing. `ALWAYS_ASK_DISCARD` (bit 10) is retired and reserved
+(2026-12-14): the shortcuts are deleted, so every seat is asked -- Blockade / Latin American Debt Crisis the US, Missile
+Envy its giver (`engine/AGENTS.md` §22). `LAST_PLAY` (bit 14,
 `last_play`, 176 floats, owner 2026-11-29, P59; opt-in, not a default) is the opponent's last completed card play: per
 country the change of its Influence and of the decider's / 4 (LadderNet joins them to each country's row), how the card
 was used, its Ops, whose Event, whether this turn; the engine keeps each side's record in the state (`engine/AGENTS.md`
@@ -362,9 +381,12 @@ under a Cuban Missile Crisis the mover cannot pay off, otherwise a DEFCON-loweri
 DEFCON <= 2 (a3ca5c9 had changed the base in place; `engine/AGENTS.md` §28). **It joined the default `--obs-features`
 of new runs on 2026-12-09**; an A code names it, so earlier runs keep their codes, and `--resume-add-features
 coup_loss_slot` branches a trained state into it. An evaluation adds it to a trained network's view with the player
-spec `obsbits:+coup_loss_slot:<spec>` (`tools/lib/player_agent.py`). A seat plays the rule bits of the feature set it is observed in, a
-search both sides of its tree under its own network's, and a person in the web page every rule bit; an
-unseated side plays the rule from before every bit, so the unseated engine is E8's.
+spec `obsbits:+coup_loss_slot:<spec>` (`tools/lib/player_agent.py`). `TURN_RECORD` (bit 17, 2,690 floats: 192 rows of 14,
+then 2; owner 2026-12-14, P65; opt-in, no training name yet, so `--obs-features` does not take it) is the turn's public
+micro-actions, `GameState::turn_record`, which no rule reads (`engine/AGENTS.md` §29). A seat plays the rule bits of the
+feature set it is observed in, a search both sides of its tree under its own network's, and a person in the web page
+every rule bit but the canonical orders (`PERSON_RULES`); an unseated side plays the rule from before every bit, so the
+unseated engine is E8's.
 Three observation bits of no width fix the base view (owner, 2026-11-26): `UNCAPPED_DEFICIT` (bit 11,
 `uncapped_deficit`: board slots 24-25 without their cap of 2.0, whose freeze past a 10-point margin let every network's
 placement probability climb back to ~1 at 40-80 influence), `HONEST_CONTEXT` (bit 12, `honest_context`: op mode 80-82
@@ -377,7 +399,9 @@ earlier E9 run needs `--obs-features headline_reveal opp_event_gated` (or the ru
 `--resume-add-features uncapped_deficit honest_context relative_effects`: the network, pi_ref and the restored pool
 gain the bits, and for relative_effects an A39 state's USSR network's global input columns (and Adam moments) are
 permuted so it computes what it did (`ai/training/feature_branch.py`; refused for a network reading both sides).
-Adding a block still needs the owner.
+Since 2026-12-15 `HONEST_CONTEXT`'s global 86 is the decider's alone (0 in every other view: whether the mover may stop
+can turn on its hidden hand); `LEAKY_STOP` (bit 18, `leaky_stop`, no width, never a default) puts back the old view,
+the decider's value in every view (`engine/AGENTS.md` §30). Adding a block still needs the owner.
 
 **AI (`ai/`):** the current lineage is LadderNet (`models/ladder_net.py`, `--arch ladder`), the
 configurable P21 backbone whose required structural flags make up the A codes;
@@ -418,7 +442,7 @@ testing.
 1. `ts::GameState` must stay trivially copyable and ≤ 4 KB — no heap allocation in the engine core.
 2. Action space is always the flat space (`ActionEncoder` / `generate_flat_mask_212`; 220 wide since P17, the name is historical) — don't introduce parallel encodings. The E4.1 merged-influence view (P23) is not one: same 220 slots, and its composed actions are *defined* as the E4 steps they name. A checkpoint's view is read from its run directory (`tools/lib/action_view.py`); every harness must build masks in the deciding agent's view.
 3. NashPG regularizes the active policy against a frozen `π_ref` snapshot with fixed η; don't couple the reference update to the active policy's gradient step.
-4. All simulation randomness must go through `state.rng_state` (SplitMix64) for reproducibility.
+4. All simulation randomness must go through `state.rng_state` (SplitMix64) for reproducibility. An Event's random pick draws through `chance::pick`; a harness may name its index only through `ScopedPickHook`, around one step.
 5. All Python must be fully type-annotated (`TypedDict`s in `web/server/replay_types.py` for serialized JSON); run `pyrefly check` with explicit paths after any Python change and keep it at 0 errors.
 6. All self-play/replay generation must go through `tools.lib.self_play.generate_self_play_replay` to keep `.tslog.json` schema consistent — don't hand-roll replay writers.
 7. A checkpoint directory is named from the run's name plus its start timestamp, via `tools/train.py --run-name` — no ad-hoc names. A name is `E<n>-A<n>-R<n>[-V<n>]-S<n>` (engine, architecture code, recipe code, view code -- optional, V0 never written -- seed) plus its branch points, `@<step>M+<changes>` (`research/method/run_nomenclature.md`); the A, R and V codes are flag sets in `research/architectures_and_recipes.md`, and `tools/scripts/run_codes.py --run <dir>` checks a launched run's name against its recorded flags.

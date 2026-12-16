@@ -394,7 +394,9 @@ Numbered as in `CLAUDE.md`.
    π_ref with fixed η; the reference update is never coupled to the active policy's gradient step,
    which is what keeps the dynamics from cycling.
 4. **Deterministic PRNG.** All simulation randomness uses `state.rng_state` with SplitMix64
-   (`ts::Prng`), so any game replays bit for bit from its seed.
+   (`ts::Prng`), so any game replays bit for bit from its seed. An Event's random card pick goes through
+   `chance::pick` (`engine/include/ts/chance.hpp`), which always draws from it; a harness may name the
+   index only through `ScopedPickHook`, a guard around one step (keyedev's; `engine/AGENTS.md` §31).
 5. **Strict type annotations.** All Python is annotated (`TypedDict`s in
    `web/server/replay_types.py` for every serialized structure), and after any Python change
    `.venv/bin/pyrefly check ai tools tests web bindings` returns 0 errors — with explicit paths,

@@ -10,7 +10,7 @@ Edition of **Twilight Struggle** (110 cards). Section numbers are cited from els
 1. **Zero heap allocation in the simulation core**: `GameState`, `DecisionContext` and `MicroAction` are fixed-size; `GameState` is trivially copyable and `sizeof(GameState) <= 4096`.
 2. **Micro-decision state machine**: every multi-step action (Ops, multi-target events, headlines, space race) is a sequence of atomic steps (`DecisionType`).
 3. **Throughput**: over 2,000,000 steps/second on one desktop core (`ts_benchmark` reports the machine at hand), which is what makes RL-scale self-play affordable.
-4. **Bit-for-bit determinism**: all randomness comes from the SplitMix64 `Prng` in `state.rng_state`.
+4. **Bit-for-bit determinism**: all randomness comes from the SplitMix64 `Prng` in `state.rng_state`; only a pick hook set by `ScopedPickHook` around one step may name a random pick's index (§31).
 5. **Uniform sub-decisions**: `SELECT_OP_MODE`, `POINT_NODE`, `CHOOSE_BRANCH`, ... are handled the same way in `Phase::HEADLINE` and `Phase::ACTION_ROUND`.
 
 ---
@@ -173,7 +173,7 @@ merges outcomes that differ only in the record (b70d6c5).
 ## 6. Guidelines for Extending the Engine
 
 1. **Never allocate heap memory in state types**: `static_assert(std::is_trivially_copyable_v<GameState>)` must pass.
-2. **Deterministic PRNG**: dice and shuffles use `Prng::roll_d6(state.rng_state)` / `Prng::random_index(state.rng_state, n)`.
+2. **Deterministic PRNG**: dice and shuffles use `Prng::roll_d6(state.rng_state)` / `Prng::random_index(state.rng_state, n)`; an Event's random card pick uses `chance::pick(state, site, cands, cnt)` (§31), never `random_index` directly (the deal is not a pick site).
 3. **Pass / confirm**: multi-step cards (*Suez Crisis*, *Muslim Revolution*, *Independent Reds*, *Special Relationship*, ...) must accept an early pass (`primary_id == 0` or `CONFIRM_DONE`) when no eligible target remains.
 4. **Influence Ops are spent in full** (2026-09-26): an influence play opens with
    `allow_early_stop = 0`, and the mask offers `CONFIRM_DONE` (`DecisionContext::is_ops_influence_play`)
