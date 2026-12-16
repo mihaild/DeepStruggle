@@ -268,5 +268,13 @@ merged engine (three short cuts deleted, the early-stop global gated). Under `--
 the wider trunk step at 0.50 to 0.56 of the base's rate and the grouped projections at the full rate. Reads are
 its 80M SWA against the base's at the same step, greedy, 2,000 deals a side.
 
+At +45M the training numbers match the base's over the same steps (approximate KL 0.0024 against 0.0022, clip
+fraction 0.120 against 0.113, explained variance 0.715 against 0.713), with self-play's US win rate at 51.8%
+against the base's 47.1%.
+
+| step | against the base's same window | J1's best: width / base | B6's soup: width / base | steps a second: width / base |
+|:---|---:|---:|---:|---:|
+| 800M | 48.2% | 25.0% / 27.6% | 21.3% / 22.2% | 98.7k / 98.3k |
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
