@@ -276,6 +276,13 @@ against the base's 47.1%.
 |:---|---:|---:|---:|---:|
 | 800M | 48.2% | 25.0% / 27.6% | 21.3% / 22.2% | 98.7k / 98.3k |
 | 1,600M | 50.4% | 38.0% / 36.4% | 31.3% / 30.6% | 99.5k / 106.7k |
+| 3,200M | 52.4% ± 0.65 | 47.4% / 47.8% | 42.9% / 40.5% | 97.0k / 106.4k |
+
+From 3,200M the matches are played with keyed chance for a deal's two seatings (the tournament tool's default
+since 2026-12-16; the same expectation, a smaller error) and carry the paired standard error; the reads at 800M
+and 1,600M were plain. At 3,200M: ahead by 3.7 standard errors head to head (US 50.0% / USSR 54.9% against the
+base window's own 47.9% / 52.1%), 51.4% ± 0.43 from the K1 positions against the base's same SWA, 2.4 points
+up on B6's soup, level on J1. The window's speed includes 100 minutes of a searched match on the same GPU.
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
