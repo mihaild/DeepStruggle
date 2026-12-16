@@ -124,6 +124,15 @@ set.
 
 Merged behind its flag, the K1 bank rewritten on the new build identical row for row; no player changes mode.
 
+### The match on Ames: the new mode in the search is level with the old (2026-12-16)
+
+The owner's check. Ames as the site plays it (R185's root, 64 worlds, `keyed`) against the same player with
+`keyedev` as the only difference, each deal from both seats, 2,000 deals a side: **50.3% ± 0.8** for the new
+mode (1,989 wins, 1,963 losses, 48 draws; as US 51.2%, as USSR 49.5%, against a self-play balance of about 50
+a seat). Endings are the usual mix (20 VP 1,637, final scoring 1,472, Wargames 604, DEFCON 1 174, Europe
+Control 64, a held scoring card 49). It agrees with the offline measure, 1.1 times the worlds and picks not
+told apart: no reason of strength to change the deployed mode, and none against.
+
 ### Keyed chance for the real games of a match (owner's go, 2026-12-16; built, not merged)
 
 `tools/tournament.py --chance {plain, keyedev, keyedsym}`: a deal's two seatings share one world key, held in
