@@ -161,5 +161,17 @@ game for game to the build before.
   game under the mode has the plain law by test, so the two expectations should be equal; a replicate on another
   seed would settle whether this is noise.
 
+### Decided by the owner (2026-12-16)
+
+The tournament option is merged with plain as the default, and the close match is replicated on a fresh seed
+under both seedings. "If we see that new keying is on par with old one, lets switch to it for purity": in the
+search it is on par (50.3% ± 0.8), so `keyedev` becomes the rollout root's default mode; for matches it becomes
+the default if the replicate shows the two seedings agree. The search's old asymmetry between the sides goes
+with the switch: under `keyed` the USSR's player value hides the turn, the action round, the decision and the
+pending roll from the key, so the USSR's draws can reuse one die across turns in a world and the US's cannot
+(the 2026-11-22 audit's S-5, [`audit_2026-11-22_verification.md`](audit_2026-11-22_verification.md)). The new
+mode is to be shown to treat the two sides alike, and the old notes searched for any other difference between
+the sides in the search.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
