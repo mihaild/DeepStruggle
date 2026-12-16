@@ -102,5 +102,27 @@ another pick's step.
 * My expectation that a greedy pair would stay close enough to cancel most of the deal's luck was wrong: a
   keyed match saves 15 to 20% of the deals, no more.
 
+### Every pick coupled through a hook in the engine; merged (owner's go, 2026-12-16)
+
+The owner asked for the uncoupled picks to be coupled too, as the cleaner solution, if it carried no risk. The
+one hazard is that a hook is state outside `GameState`, held per thread, and the runner's loops reuse threads;
+it was built with guards for exactly that. At the five pick sites (Five Year Plan, Terrorism, Grain Sales, Our
+Man in Tehran's five draws, Ask Not's replacements) the engine always makes today's draw first, so the random
+stream advances as before, and returns it unless a hook is set; a hook can be set only by a scoped guard around
+one step on the calling thread, cannot write the state, and the ordinary batch step refuses to run with one
+set.
+
+* **With no hook the engine is today's bit for bit:** the behaviour digest's four sections, 20,000 fuzzed games
+  (3,642,880 steps), 400 seed-matched network games hashed at every observation, mask, action and result, and
+  the older keyed modes' values.
+* **The guards hold:** cleared after a throw; 400 keyed and 400 plain games in one parallel loop, no plain step
+  saw a hook and no plain game differs from itself alone.
+* **Nothing is left uncoupled.** Our Man in Tehran's five and Ask Not's replacements are each a uniform subset
+  across 20,000 worlds; a pick fired inside another's step (Five Year Plan discarding Grain Sales) is uniform
+  over the rest of the hand in 40,000.
+* Twins again with the hook: 0.262 ± 0.022 (0.285 before; the same within noise).
+
+Merged behind its flag, the K1 bank rewritten on the new build identical row for row; no player changes mode.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
