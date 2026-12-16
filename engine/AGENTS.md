@@ -158,6 +158,16 @@ TS_TEST_FILTER=RulesAudit ./build/release/engine/ts_tests         # tests whose 
 The sanitizer build (ASan + UBSan, `build_san/`) is in `CLAUDE.md`; run `ts_tests` and `ts_fuzz`
 from it the same way, with `ASAN_OPTIONS=detect_leaks=0`.
 
+**Any change to `GameState`'s bytes** (a member added, moved or resized, even one no rule or observation reads)
+is checked against the build before it in three ways, beside the behaviour digest:
+the seed-matched network games; `tests/training/test_trainer_identity.py` (what the trainer stores from the
+engine, pinned in a golden file: every stored array, and per chance node the outcome rows and the distinct outcome
+states); and `tools/scripts/trainer_identity.py pair <worktree before> <worktree after>` (seed-matched trainer
+iterations on both builds, every stored rollout array, target and network compared, with the largest difference
+where one exists). P65's turn record (§29) moved none of the games but split every roll's outcome states, up to 110
+per node against 12 merged, until a long compound chain stopped the width run at ~4,074M; `chance_outcomes.hpp` now
+merges outcomes that differ only in the record (b70d6c5).
+
 ---
 
 ## 6. Guidelines for Extending the Engine
