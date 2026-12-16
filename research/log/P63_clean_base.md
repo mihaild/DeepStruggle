@@ -305,5 +305,25 @@ nodes held more distinct states than rows (up to 110). The overlap's verdict and
 1,600M and 3,200M stand. A golden test of the trainer's stored arrays and of the outcome states a node now
 guards the capture path, which seed-matched games do not exercise.
 
+**How a chance node grew past 512 (owner's question; traced on the CPU).** Never one roll: a single die is 6
+outcomes, a realignment or the Summit 11 (the dice's difference), Olympic Games 10. The large counts are chains
+of up to four dice with no real choice between them, which the capture walks as one node, and with the record
+keeping every die apart nothing merged. Two rules put dice back to back: an opponent's Event owed after Ops
+fires in the same step as the coup or realignment die; and under Bear Trap or Quagmire with exactly one eligible
+card the discard is forced and the escape die rolls at once. Headlines also resolve back to back. The crash's
+own position was not saved; the kind was reproduced with this run's 3,990M network over 14.1M sampled
+decisions:
+
+| chain | where | outcomes, kept apart / merged |
+|:---|:---|---:|
+| a US realignment on the USSR's Korean War, the owed war roll, the USSR's forced Bear Trap discard and escape | turn 4, action round 4 | 396 / 16 |
+| a US coup on a USSR war card, the owed war roll, the USSR's forced escape | seen five times | 216 / 24 |
+| a USSR headline realignment, then the Summit headline | turn 8 | 121 / 33 |
+
+Two-dice chains come 580 times a million decisions under the network and three-dice chains 0.7 times; none
+passed 512 in the sample, so the crash was most likely a four-dice chain (a realignment, the owed war and both
+sides' forced escapes: 1,296 or more). All of it is legitimate play. After the fix a legal chain stays under
+484 merged outcomes by the rules and the largest seen is 33.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
