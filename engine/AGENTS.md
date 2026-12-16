@@ -1065,3 +1065,23 @@ whichever view the batch reads.
 Tests: `ObservationFeatures.StopSlotIsTheDecidersAlone`, `ObservationFeatures.HonestContextSaysWhatTheStateSays`
 (`tests/test_observation_features.cpp`), `tests/bindings/test_observation_stop_gate.py`,
 `tests/training/test_obs_bits_wrapper.py`, `tests/web/test_wasm_engine.py`.
+
+## 31. Random picks through one function, with a scoped hook -- `ts/chance.hpp` (owner, 2026-12-16)
+
+The five places the engine picks a card at random -- Five Year Plan's discard (`events/early_war.cpp`),
+Terrorism's discard(s) (`events/late_war.cpp`), Grain Sales' draw and Our Man in Tehran's five draws
+(`events/mid_war.cpp`), Ask Not's replacements (`card_dispatcher.cpp`) -- call `chance::pick(state, site,
+cands, cnt)` instead of `Prng::random_index(state.rng_state, cnt)`. It draws first, exactly as before, so
+`rng_state` advances the same whatever is chosen; with no hook set it returns that draw, so **with no hook every
+game is bit for bit the engine's** (the behaviour digest's four sections, `selftest_digest`, ts_fuzz and
+seed-matched network games were compared against the build before it: identical). The deal is not a pick site
+(keyed chance drives it through the forced-deal slots).
+
+The hook (`PickHook`: a function of the state, read-only, the site and the candidates in the site's order,
+returning an index) is thread-local state outside `GameState`, so it is set only by `ScopedPickHook`, a guard
+around **one** step on the calling thread: it refuses to nest, and its destructor clears it on every exit. An
+index out of range fails loudly. The batch runner's step loop asserts on entry, on every worker thread, that
+no hook is set (`chance::require_no_hook`). Its one user is keyed chance's keyedev (bindings/keyed_chance.hpp),
+which names the lowest-priority candidate; the browser build never sets one. Tests: `engine/tests/test_chance.cpp`
+(no hook = `random_index`, the stream advances alike under a hook) and `tests/bindings/test_keyedev.py` (the guard
+cleared on a throw, plain games beside keyed ones in the parallel loop see no hook and play their lone game).

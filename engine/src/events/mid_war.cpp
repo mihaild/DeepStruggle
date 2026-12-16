@@ -8,6 +8,7 @@
 #include "ts/scoring.hpp"
 #include "ts/space_race.hpp"
 #include "ts/ops.hpp"
+#include "ts/chance.hpp"
 #include "ts/prng.hpp"
 #include "ts/state_machine.hpp"
 #include <algorithm>
@@ -395,7 +396,7 @@ bool trigger_grain_sales(GameState& state, Player p) noexcept {
         return false;
     }
 
-    uint32_t chosen_idx = Prng::random_index(state.rng_state, cnt);
+    uint32_t chosen_idx = chance::pick(state, chance::PickSite::GRAIN_SALES, ussr_cards, cnt);
     uint8_t chosen_card = ussr_cards[chosen_idx];
     turn_record::stage_draw(Player::US, card_ids::GRAIN_SALES, chosen_card);   // P65: drawn, public to both
     // Drawn out of the USSR hand and shown to the US, which is a location and not a note kept
@@ -613,7 +614,7 @@ bool trigger_our_man_in_tehran(GameState& state, Player p) noexcept {
 
     uint8_t sample_count = 0;
     while (sample_count < 5 && draw_cnt > 0) {
-        uint32_t chosen_idx = Prng::random_index(state.rng_state, draw_cnt);
+        uint32_t chosen_idx = chance::pick(state, chance::PickSite::OUR_MAN_IN_TEHRAN, draw_pool, draw_cnt);
         uint8_t drawn_card = draw_pool[chosen_idx];
         draw_pool[chosen_idx] = draw_pool[--draw_cnt];
         state.card_locations[drawn_card] = CardLocation::PEEKED_TEMP;

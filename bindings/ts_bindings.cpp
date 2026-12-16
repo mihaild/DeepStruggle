@@ -2,7 +2,10 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <atomic>
+#include <cstring>
 #include <stdexcept>
+#include <tuple>
 #include <string>
 #include <nanobind/ndarray.h>
 #include "ts/turn_record.hpp"
@@ -38,6 +41,7 @@
 #include "rollout_batch.hpp"
 #include "playout_labels.hpp"
 #include "keyed_chance.hpp"
+#include "ts/chance.hpp"
 #include "chance_outcomes.hpp"
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/optional.h>
@@ -997,18 +1001,105 @@ NB_MODULE(ts_engine, m) {
               d["picks"] = st.picks.load();
               d["deals"] = st.deals.load();
               d["stream_draws"] = st.stream_draws.load();
-              d["pick_misses"] = st.pick_misses.load();
               d["deal_misses"] = st.deal_misses.load();
               d["overflow_keys"] = st.overflow_keys.load();
               return d;
           }, "keyedev's process-wide counters (bindings/keyed_chance.hpp ev::Stats): dice, picks and deals "
-             "keyed; stream_draws (steps only the event stream decides), pick_misses, deal_misses, "
+             "keyed; stream_draws (draws no pick or plan named: expected 0), deal_misses, "
              "overflow_keys.");
     m.def("keyedev_reset_stats", []() {
               auto& st = ts::keyed::ev::stats();
-              st.dice = 0; st.picks = 0; st.deals = 0; st.stream_draws = 0; st.pick_misses = 0; st.deal_misses = 0;
+              st.dice = 0; st.picks = 0; st.deals = 0; st.stream_draws = 0; st.deal_misses = 0;
               st.overflow_keys = 0;
           }, "Zero keyedev_stats().");
+    // ---- the pick hook's guards (engine/include/ts/chance.hpp), for tests ----
+    m.def("chance_hook_set", []() { return ts::chance::hook_set(); },
+          "Whether a pick hook (ts/chance.hpp) is set on the calling thread: never, outside a keyed step.");
+    m.def("chance_guard_throw_selftest", []() {
+              // A step that throws: the engine's steps are noexcept, so the throw is made inside the guarded scope
+              // itself -- the guard's destructor is what clears the hook on every exit, a throw included.
+              static const auto never = [](const void*, const ts::GameState&, ts::chance::PickSite, const uint8_t*,
+                                           uint32_t) noexcept -> uint32_t { return 0; };
+              const ts::chance::PickHook h{+never, nullptr};
+              bool inside = false;
+              try {
+                  const ts::chance::ScopedPickHook guard(&h);
+                  inside = ts::chance::hook_set();
+                  throw std::runtime_error("a step that throws");
+              } catch (const std::runtime_error&) {
+              }
+              return std::make_pair(inside, ts::chance::hook_set());
+          }, "(hook set inside the guard, hook set after a throw out of it): (True, False).");
+    m.def("chance_step_with_index", [](const ts::GameState& s, int action, uint32_t index) {
+              // A copy of `s` stepped (flat `action`, or one auto micro-step for -1) with a hook that takes candidate
+              // min(index, cnt - 1) at every pick: for tests of what a hook can and cannot change.
+              static const auto fixed = [](const void* ctx, const ts::GameState&, ts::chance::PickSite, const uint8_t*,
+                                           uint32_t cnt) noexcept -> uint32_t {
+                  return std::min(*static_cast<const uint32_t*>(ctx), cnt - 1);
+              };
+              ts::GameState out = s;
+              const ts::chance::PickHook h{+fixed, &index};
+              bool ok;
+              {
+                  const ts::chance::ScopedPickHook guard(&h);
+                  ok = action < 0 ? ts::Engine::auto_advance_step(out, 1) != 0
+                                  : ts::Engine::step_flat(out, static_cast<uint16_t>(action));
+              }
+              if (!ok) throw std::invalid_argument("the step was refused");
+              return out;
+          }, nb::arg("state"), nb::arg("action"), nb::arg("index"),
+          "A copy of `state` stepped with a pick hook taking candidate `index` (clamped) at every pick.");
+    m.def("chance_parallel_selftest", [](int games, uint64_t seed) {
+              // Half the envs keyed (keyedev: the hook set around each of their steps), half plain, stepped together
+              // in the pool's parallel loop; every plain step checks that no hook is set on its thread, and each plain
+              // game must equal the same game played alone, serially, with no keyed env anywhere.
+              const size_t n = static_cast<size_t>(std::max(1, games)) * 2;
+              std::vector<ts::GameState> st(n);
+              std::vector<uint64_t> act_rng(n);
+              for (size_t i = 0; i < n; ++i) {
+                  ts::Engine::init_game(st[i], seed + i / 2);
+                  act_rng[i] = seed * 7919 + i / 2;
+              }
+              std::vector<ts::GameState> alone(st);
+              std::vector<uint64_t> alone_rng(act_rng);
+              std::atomic<uint64_t> seen{0};
+              const auto play = [](ts::GameState& s, uint64_t& rng, bool keyed, uint64_t key,
+                                   std::atomic<uint64_t>* violations) noexcept {
+                  for (int ply = 0; ply < 20000 && !ts::Engine::is_terminal(s); ++ply) {
+                      if (violations && ts::chance::hook_set()) violations->fetch_add(1);
+                      if (keyed ? ts::keyed::step_auto(s, key, ts::keyed::Mode::kEvent) != 0
+                                : ts::Engine::auto_advance_step(s, 1) != 0) continue;
+                      uint8_t m[ts::FLAT_ACTION_SPACE_SIZE];
+                      ts::ActionMask::generate_flat_mask_212(s, m);
+                      uint16_t legal[ts::FLAT_ACTION_SPACE_SIZE];
+                      uint32_t c = 0;
+                      for (uint16_t a = 0; a < ts::FLAT_ACTION_SPACE_SIZE; ++a) if (m[a]) legal[c++] = a;
+                      if (c == 0) break;
+                      const uint16_t a = legal[ts::Prng::random_index(rng, c)];
+                      if (violations && ts::chance::hook_set()) violations->fetch_add(1);
+                      if (!(keyed ? ts::keyed::step_flat(s, key, ts::keyed::Mode::kEvent, a) : ts::Engine::step_flat(s, a)))
+                          break;
+                  }
+              };
+              const uint64_t picks0 = ts::keyed::ev::stats().picks.load();
+              {
+                  nb::gil_scoped_release release;
+                  gomp_parallel_for(static_cast<int64_t>(n), [&](int64_t i) {
+                      const bool keyed = (i % 2) == 0;
+                      play(st[static_cast<size_t>(i)], act_rng[static_cast<size_t>(i)], keyed, seed ^ static_cast<uint64_t>(i),
+                           keyed ? nullptr : &seen);
+                  });
+                  for (size_t i = 1; i < n; i += 2) play(alone[i], alone_rng[i], false, 0, nullptr);
+              }
+              uint64_t mismatches = 0;
+              for (size_t i = 1; i < n; i += 2)
+                  mismatches += std::memcmp(&st[i], &alone[i], sizeof(ts::GameState)) != 0 ? 1 : 0;
+              return std::make_tuple(seen.load(), mismatches, ts::keyed::ev::stats().picks.load() - picks0,
+                                     ts::chance::hook_set());
+          }, nb::arg("games"), nb::arg("seed"),
+          "(plain steps that saw a hook, plain games unlike the same game played alone, picks the keyed envs' hook "
+          "named, hook set on the caller after): (0, 0, > 0, False) -- `games` keyed and `games` plain random games "
+          "in one parallel loop.");
     m.def("state_size", []() { return sizeof(ts::GameState); },
           "Bytes of one GameState: the row width of raw_bytes() arrays.");
     m.def("state_from_raw_bytes", [](nb::bytes b) {
@@ -2671,7 +2762,11 @@ NB_MODULE(ts_engine, m) {
         std::vector<int> step_flat_all(const std::vector<uint16_t>& actions, bool auto_advance = false) {
             std::vector<int> results(num_envs, 0);
             const size_t act_count = actions.size();
+            // The runner plays the plain engine: keyed chance's pick hook (ts/chance.hpp) is set only around one
+            // keyed step, on that step's thread, so no thread of this loop may see one.
+            ts::chance::require_no_hook("VectorizedBatchRunner::step_flat_all: a chance hook is set");
             gomp_parallel_for(static_cast<int64_t>(num_envs), [&](int64_t i) {
+                ts::chance::require_no_hook("VectorizedBatchRunner::step_flat_all (worker): a chance hook is set");
                 if (capture_predeal) predeal_flag[i] = 0;
                 if (capture_tracks) std::fill_n(&track_vp[static_cast<size_t>(i) * kTrackCards], kTrackCards, int16_t{0});
                 const bool walk = capture_afterstates && as_pick[i];

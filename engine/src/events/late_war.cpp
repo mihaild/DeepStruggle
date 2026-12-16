@@ -6,6 +6,7 @@
 #include "ts/scoring.hpp"
 #include "ts/space_race.hpp"
 #include "ts/ops.hpp"
+#include "ts/chance.hpp"
 #include "ts/prng.hpp"
 #include "ts/defcon.hpp"
 #include <algorithm>
@@ -174,7 +175,7 @@ bool trigger_terrorism(GameState& state, Player p) noexcept {
             }
         }
         if (cnt == 0) break;
-        uint32_t chosen = Prng::random_index(state.rng_state, cnt);
+        uint32_t chosen = chance::pick(state, chance::PickSite::TERRORISM, cards, cnt);
         state.card_locations[cards[chosen]] = CardLocation::DISCARD_PILE;
         turn_record::stage_draw(opp, card_ids::TERRORISM, cards[chosen]);   // P65: a public random discard
     }

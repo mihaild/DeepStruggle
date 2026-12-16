@@ -45,6 +45,7 @@
 #include "ts/game_state.hpp"
 #include "ts/prng.hpp"
 #include "ts/action_mask.hpp"
+#include "ts/chance.hpp"
 #include "ts/turn_record.hpp"
 #include "rollout_batch.hpp"
 
@@ -161,20 +162,20 @@ inline void key(GameState& s, uint64_t world_key, Mode mode) noexcept {
 //    die -- and the occurrence is how many earlier dice of that event this turn's record holds (`dice_event`).
 //    A two-dice roll (realignment, Summit, Olympic Games with its re-rolls) takes the event stream's
 //    successive draws, so each side's die is the event's too.
-//  * A RANDOM PICK from a hand (Five Year Plan, Terrorism -- one or two discards --, Grain Sales): each
-//    candidate a priority hash(world key, event, turn, occurrence, card), the top one present taken, so two
-//    continuations of a world pick the same card whenever both hold it; across worlds the top of iid
-//    priorities is uniform over the candidates, and two occurrences have independent priorities. The engine
-//    picks by index from rng_state, so the index is realised by inverting SplitMix64 (`state_for_output`):
-//    the candidate list is read off the engine itself, one probe step per index (`realise_picks`).
+//  * A RANDOM PICK -- Five Year Plan's, Terrorism's (one or two discards) and Grain Sales' from a hand, Our Man
+//    in Tehran's five and Ask Not's replacements from the deck: each candidate a priority hash(world key, event,
+//    turn, occurrence, card), the lowest present taken, so two continuations of a world take the same card
+//    whenever both hold it; across worlds the lowest of iid priorities is uniform over the candidates, several
+//    draws of one event take the lowest few (a uniform subset), and two occurrences have independent priorities.
+//    The engine's own pick sites name the card through the pick hook (ts/chance.hpp), set by a scoped guard
+//    around this one step only (`step`); the draw itself still advances rng_state as before.
 //  * A DEAL: one priority per (world, deal epoch, card) chooses which cards the deck deals (the top n), an
 //    independent one splits them between the hands, through the engine's forced-deal slots; a reshuffle in
 //    mid-deal starts the next epoch (`plan_deal`). Exactly a uniform shuffle's distribution.
 //
-// What rng_state cannot realise is left to an event-keyed stream (`other_key`), still a fresh random stream
-// per world: the deck draws of Our Man in Tehran and Ask Not (up to five draws in one handler call) and a pick
-// fired inside another pick's step (Five Year Plan discarding Grain Sales or Our Man in Tehran) -- one seed
-// fixes one draw; `stats()` counts them.
+// Every draw is coupled this way. The stream a non-dice step starts from (`other_key`) decides nothing unless a
+// planned deal is refused (`stats().deal_misses`, never seen). Under an overflowed turn record the occurrence
+// cannot be counted, and a hash of the state stands in: keys stay distinct, the coupling is lost there.
 namespace ev {
 
 constexpr uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
@@ -184,28 +185,11 @@ constexpr uint64_t inverse_odd(uint64_t a) noexcept {   // a^-1 mod 2^64 (Newton
     return x;
 }
 constexpr uint64_t kInvGolden = inverse_odd(kGolden);
-constexpr uint64_t unshift(uint64_t y, int k) noexcept {   // the inverse of x ^ (x >> k)
-    uint64_t x = y;
-    for (int s = k; s < 64; s += k) x ^= y >> s;
-    return x;
-}
-// The state whose next_u64 is `v`: SplitMix64's output function is a bijection.
-constexpr uint64_t state_for_output(uint64_t v) noexcept {
-    uint64_t z = unshift(v, 31);
-    z *= inverse_odd(0x94D049BB133111EBULL);
-    z = unshift(z, 27);
-    z *= inverse_odd(0xBF58476D1CE4E5B9ULL);
-    z = unshift(z, 30);
-    return z - kGolden;
-}
-inline constexpr bool inverts(uint64_t v) noexcept { uint64_t x = state_for_output(v); return Prng::next_u64(x) == v; }
-static_assert(inverts(0) && inverts(5) && inverts(0x123456789ABCDEFULL) && inverts(~uint64_t{0}));
-
 // Draws a step consumed from a stream that started at `from` (each next_u64 adds the golden ratio).
 inline uint64_t draws(uint64_t from, uint64_t to) noexcept { return (to - from) * kInvGolden; }
 
 // The tags that keep the kinds of draw apart.
-constexpr uint64_t kDie = 0xD1CEull << 48, kPick = 0x91C4ull << 48, kPickStream = 0x5EEDull << 48,
+constexpr uint64_t kDie = 0xD1CEull << 48, kPick = 0x91C4ull << 48,
                    kDeal = 0xDEA1ull << 48, kSplit = 0x5B11ull << 48, kOther = 0x07E4ull << 48,
                    kOverflow = 0x0F10ull << 48;
 
@@ -213,10 +197,9 @@ constexpr uint64_t kDie = 0xD1CEull << 48, kPick = 0x91C4ull << 48, kPickStream 
 // outside the documented cases).
 struct Stats {
     std::atomic<uint64_t> dice{0};             // dice steps keyed by their event
-    std::atomic<uint64_t> picks{0};            // random picks realised by card priority
+    std::atomic<uint64_t> picks{0};            // random picks named by card priority (through the pick hook)
     std::atomic<uint64_t> deals{0};            // deals planned through the forced-deal slots
-    std::atomic<uint64_t> stream_draws{0};     // steps whose draws only the event-keyed stream decides
-    std::atomic<uint64_t> pick_misses{0};      // a pick whose realised card is not the planned one
+    std::atomic<uint64_t> stream_draws{0};     // draws of a step no pick and no plan named (expected: 0)
     std::atomic<uint64_t> deal_misses{0};      // a deal that drew from the stream (its plan not taken whole)
     std::atomic<uint64_t> overflow_keys{0};    // dice or picks keyed while the turn record had overflowed
 };
@@ -331,28 +314,57 @@ inline uint64_t pick_priority(uint64_t world_key, uint8_t event, uint8_t turn, u
     return mix(h, card);
 }
 
-inline bool is_pick_event(uint8_t card) noexcept {
-    return card == card_ids::FIVE_YEAR_PLAN || card == card_ids::TERRORISM || card == card_ids::GRAIN_SALES;
+// The event a pick site keys by: the card whose event picks (its id, as the turn record names the picking event).
+inline uint8_t site_event(chance::PickSite site) noexcept {
+    switch (site) {
+        case chance::PickSite::FIVE_YEAR_PLAN: return card_ids::FIVE_YEAR_PLAN;
+        case chance::PickSite::TERRORISM: return card_ids::TERRORISM;
+        case chance::PickSite::GRAIN_SALES: return card_ids::GRAIN_SALES;
+        case chance::PickSite::OUR_MAN_IN_TEHRAN: return card_ids::OUR_MAN_IN_TEHRAN;
+        case chance::PickSite::ASK_NOT: return card_ids::ASK_NOT_WHAT_YOUR_COUNTRY_CAN_DO_FOR_YOU;
+    }
+    return 0;
 }
 
-// The draws a step wrote to the record: its entries after the step's own first one (record_step writes the step,
-// then the picks it staged), SELECT_CARD for a picking event. `from` is the record's count before the step.
-struct Drawn {
-    uint8_t n = 0;
-    uint8_t event[8];
-    uint8_t card[8];
-};
-inline Drawn drawn(const GameState& s, int from) noexcept {
-    Drawn d;
-    for (int i = from + 1; i < s.turn_record.count && d.n < 8; ++i) {
-        const turn_record::Fields f = entry(s, i);
-        if (f.decision_type == DecisionType::SELECT_CARD && is_pick_event(f.card)) {
-            d.event[d.n] = f.card;
-            d.card[d.n] = f.primary;
-            ++d.n;
-        }
+// The occurrence of a pick: this turn's earlier draws of its event in the record for the three the record writes
+// (Five Year Plan, Terrorism, Grain Sales); 0 for Our Man in Tehran and Ask Not, which the record does not write
+// and which are removed once their event has drawn (one occurrence a game). The record is the step's pre-step one
+// throughout the step (record_step writes after it), so every draw of one event in a step shares one occurrence
+// and takes the next lowest priority: Terrorism's two discards, Our Man in Tehran's five cards.
+inline uint32_t site_occurrence(const GameState& s, chance::PickSite site) noexcept {
+    switch (site) {
+        case chance::PickSite::OUR_MAN_IN_TEHRAN:
+        case chance::PickSite::ASK_NOT:
+            return 0;
+        default:
+            return pick_occurrence(s, site_event(site));
     }
-    return d;
+}
+
+// The pick hook keyedev sets for one step: the candidate of lowest priority.
+struct HookCtx {
+    uint64_t world_key;
+    mutable uint32_t calls;   // picks named in this step
+};
+inline uint32_t choose(const void* ctx, const GameState& s, chance::PickSite site, const uint8_t* cands,
+                       uint32_t cnt) noexcept {
+    const HookCtx& c = *static_cast<const HookCtx*>(ctx);
+    ++c.calls;
+    const uint8_t event = site_event(site);
+    const uint32_t occ = site_occurrence(s, site);
+    uint64_t salt = 0;
+    if (s.turn_record.overflow) {
+        salt = state_hash(s);
+        stats().overflow_keys.fetch_add(1, std::memory_order_relaxed);
+    }
+    uint32_t best = 0;
+    uint64_t best_p = pick_priority(c.world_key, event, s.turn, occ, cands[0], salt);
+    for (uint32_t j = 1; j < cnt; ++j) {
+        const uint64_t p = pick_priority(c.world_key, event, s.turn, occ, cands[j], salt);
+        if (p < best_p) { best_p = p; best = j; }
+    }
+    stats().picks.fetch_add(1, std::memory_order_relaxed);
+    return best;
 }
 
 // The stream a step with no die starts from; it decides only draws nothing else keys (see the top of `ev`).
@@ -449,14 +461,6 @@ inline bool dice_step(const GameState& s) noexcept {
            c.pending_roll != RollType::TURN_CLEANUP && c.pending_roll != RollType::NONE;
 }
 
-// The pick index that takes candidate `idx` of `n`, as one 64-bit output whose higher part is random (the
-// stream after the pick stays a random stream of the key, not a function of the index).
-inline uint64_t output_for(uint64_t h, uint32_t n, uint32_t idx) noexcept {
-    uint64_t block = h - h % n;
-    if (block > ~uint64_t{0} - n) block -= n;
-    return block + idx;
-}
-
 // One step under keyedev. `apply` takes the step on a state and says whether it did; `action` is the flat
 // action (UINT32_MAX for an auto step).
 template <class Apply>
@@ -476,80 +480,24 @@ inline bool step(GameState& s, uint64_t world_key, Apply&& apply, uint32_t actio
                               card <= 110;
         plan_deal(s, world_key, discards ? card : 0, s.ctx().decision_player);
     }
-    const GameState pre = s;
+    const uint8_t turn = s.turn;
     const uint64_t r0 = other_key(s, world_key, action);
     s.rng_state = r0;
-    if (!apply(s)) return false;
+    const HookCtx ctx{world_key, 0};
+    const chance::PickHook hook{&choose, &ctx};
+    bool ok;
+    {
+        const chance::ScopedPickHook guard(&hook);   // this step only, this thread only; cleared on every exit
+        ok = apply(s);
+    }
+    if (!ok) return false;
+    // Every draw is a pick the hook named (a pick of more than one candidate draws once) or nothing: anything
+    // else drew from the stream. A step that dealt draws nothing when its plan was taken whole.
     const uint64_t k = draws(r0, s.rng_state);
-    if (k == 0) return true;
-    const int from = pre.turn_record.count;
-    const bool same_turn = s.turn == pre.turn;
-    if (!same_turn) {   // the step dealt (a planned deal draws nothing) -- or ended the game
-        stats().deal_misses.fetch_add(1, std::memory_order_relaxed);
-        return true;
+    if (k > ctx.calls) {
+        if (s.turn != turn) stats().deal_misses.fetch_add(1, std::memory_order_relaxed);
+        else stats().stream_draws.fetch_add(1, std::memory_order_relaxed);
     }
-    const Drawn d = !s.turn_record.overflow ? drawn(s, from) : Drawn{};
-    if (d.n == 0 || pre.turn_record.overflow) {
-        stats().stream_draws.fetch_add(1, std::memory_order_relaxed);
-        return true;   // nothing recorded to key by card: the event-keyed stream's draws stand
-    }
-    // The first pick: its candidates read off the engine, index j taken by forcing the pick's output to j, until
-    // the list comes round to its first card again (j mod n = 0).
-    const uint8_t event = d.event[0];
-    uint8_t cand[111];
-    uint32_t n = 0;
-    for (uint32_t j = 0; j <= 110; ++j) {
-        GameState x = pre;
-        x.rng_state = state_for_output(j);
-        if (!apply(x)) break;
-        const Drawn dx = drawn(x, from);
-        if (dx.n == 0 || dx.event[0] != event) break;
-        if (j > 0 && dx.card[0] == cand[0]) { n = j; break; }
-        cand[j] = dx.card[0];
-    }
-    if (n < 2) {   // a list not read whole (or of one card, which draws nothing): the stream's draws stand
-        stats().stream_draws.fetch_add(1, std::memory_order_relaxed);
-        if (n == 0) stats().pick_misses.fetch_add(1, std::memory_order_relaxed);
-        return true;
-    }
-    const uint32_t occ = pick_occurrence(pre, event);
-    const uint64_t salt = 0;
-    uint64_t pr[111];
-    uint32_t best = 0, second = UINT32_MAX;
-    for (uint32_t j = 0; j < n; ++j) pr[j] = pick_priority(world_key, event, pre.turn, occ, cand[j], salt);
-    for (uint32_t j = 1; j < n; ++j) best = pr[j] < pr[best] ? j : best;
-    for (uint32_t j = 0; j < n; ++j)
-        if (j != best && (second == UINT32_MAX || pr[j] < pr[second])) second = j;
-    const uint64_t h = mix(mix(world_key ^ kPickStream, (uint64_t{event} << 8) | pre.turn), occ);
-    // A second card drawn by the same event in this step (Terrorism under the Iranian Hostage Crisis) is the next
-    // by the same priority: searched for among the outputs that take the first, a draw the seed's tail decides.
-    const bool two = d.n >= 2 && d.event[1] == event && k >= 2;
-    uint64_t chosen = state_for_output(output_for(h, n, best));
-    if (two) {
-        bool found = false;
-        for (uint32_t m = 0; m < 64 * n && !found; ++m) {
-            const uint64_t r = state_for_output(output_for(mix(h, m), n, best));
-            GameState x = pre;
-            x.rng_state = r;
-            if (!apply(x)) break;
-            const Drawn dx = drawn(x, from);
-            if (dx.n >= 2 && dx.card[0] == cand[best] && dx.card[1] == cand[second]) {
-                chosen = r;
-                found = true;
-            }
-        }
-        if (!found) stats().pick_misses.fetch_add(1, std::memory_order_relaxed);
-    }
-    s = pre;
-    s.rng_state = chosen;
-    if (!apply(s)) return false;
-    const Drawn ds = drawn(s, from);
-    if (ds.n == 0 || ds.card[0] != cand[best]) stats().pick_misses.fetch_add(1, std::memory_order_relaxed);
-    stats().picks.fetch_add(1, std::memory_order_relaxed);
-    // More drawn than the keyed picks (the card taken fired an event that draws again): the tail's draws are the
-    // stream's, still a function of the world key and the pick's event.
-    const uint32_t keyed_draws = two ? 2u : 1u;
-    if (draws(chosen, s.rng_state) > keyed_draws) stats().stream_draws.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 

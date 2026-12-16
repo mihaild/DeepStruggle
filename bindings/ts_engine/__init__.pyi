@@ -943,11 +943,31 @@ def keyedev_pick_priority(world_key: int, event: int, turn: int, occurrence: int
 
 def keyedev_stats() -> dict:
     """
-    keyedev's process-wide counters (bindings/keyed_chance.hpp ev::Stats): dice, picks and deals keyed; stream_draws (steps only the event stream decides), pick_misses, deal_misses, overflow_keys.
+    keyedev's process-wide counters (bindings/keyed_chance.hpp ev::Stats): dice, picks and deals keyed; stream_draws (draws no pick or plan named: expected 0), deal_misses, overflow_keys.
     """
 
 def keyedev_reset_stats() -> None:
     """Zero keyedev_stats()."""
+
+def chance_hook_set() -> bool:
+    """
+    Whether a pick hook (ts/chance.hpp) is set on the calling thread: never, outside a keyed step.
+    """
+
+def chance_guard_throw_selftest() -> tuple[bool, bool]:
+    """
+    (hook set inside the guard, hook set after a throw out of it): (True, False).
+    """
+
+def chance_step_with_index(state: GameState, action: int, index: int) -> GameState:
+    """
+    A copy of `state` stepped with a pick hook taking candidate `index` (clamped) at every pick.
+    """
+
+def chance_parallel_selftest(games: int, seed: int) -> tuple[int, int, int, bool]:
+    """
+    (plain steps that saw a hook, plain games unlike the same game played alone, picks the keyed envs' hook named, hook set on the caller after): (0, 0, > 0, False) -- `games` keyed and `games` plain random games in one parallel loop.
+    """
 
 def state_size() -> int:
     """Bytes of one GameState: the row width of raw_bytes() arrays."""

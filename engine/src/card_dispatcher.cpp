@@ -6,6 +6,7 @@
 #include "ts/scoring.hpp"
 #include "ts/space_race.hpp"
 #include "ts/ops.hpp"
+#include "ts/chance.hpp"
 #include "ts/prng.hpp"
 #include "ts/defcon.hpp"
 #include "ts/state_machine.hpp"
@@ -1658,7 +1659,7 @@ bool CardHandlers::run_event_step(GameState& state, const MicroAction& action) n
                         collect_deck();
                     }
                     if (draw_cnt > 0) {
-                        uint32_t chosen_idx = Prng::random_index(state.rng_state, draw_cnt);
+                        uint32_t chosen_idx = chance::pick(state, chance::PickSite::ASK_NOT, draw_cards, draw_cnt);
                         uint8_t drawn = draw_cards[chosen_idx];
                         // Face up under Aldrich Ames, which reveals the hand for the rest of the turn.
                         state.card_locations[drawn] = drawn_hand_location(state, Player::US);

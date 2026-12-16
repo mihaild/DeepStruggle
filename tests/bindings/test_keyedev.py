@@ -1,9 +1,12 @@
 """keyedev: each chance event keyed by itself (bindings/keyed_chance.hpp, namespace `ev`; the owner, 2026-12-16).
 
 A die is keyed by (world key, roll kind, the event's own fields, turn, occurrence this turn) -- never the card or
-Ops of a coup, the steps left or the action round; a random pick from a hand takes the candidate of lowest
-priority hash(world key, event, turn, occurrence, card); a deal deals the top cards of each deck segment by one
-priority per (world, deal epoch, card) and splits them by a second. The tests hold it to what the owner asked:
+Ops of a coup, the steps left or the action round; every random pick (Five Year Plan, Terrorism, Grain Sales, Our
+Man in Tehran, Ask Not) takes the candidate of lowest priority hash(world key, event, turn, occurrence, card),
+named through the engine's pick hook (engine/include/ts/chance.hpp); a deal deals the top cards of each deck
+segment by one priority per (world, deal epoch, card) and splits them by a second. The hook's own guards -- set
+only around one keyed step on its thread, cleared on every exit, never seen by plain steps beside it, the draw
+still advancing rng_state as before -- are held here too. The tests hold it to what the owner asked:
 no two distinct events of a game share a key, every die / pick / deal has exactly the law of the plain stream
 across world keys, the same card is taken whenever both continuations hold it, and a single continuation plays
 the plain game distribution.
@@ -134,7 +137,7 @@ def test_no_two_chance_events_of_a_game_share_a_key() -> None:
     assert collisions == 0
     assert repeats > 100                     # events repeated within a turn do occur, and are told apart
     assert st["picks"] > 100 and st["deals"] > 1000
-    assert st["pick_misses"] == 0 and st["deal_misses"] == 0
+    assert st["stream_draws"] == 0 and st["deal_misses"] == 0
 
 
 def _rolling(kind: Any, target: int, roller: Any, card: int = 0, ops: int = 3) -> ts.GameState:
@@ -443,3 +446,144 @@ def test_a_single_continuation_plays_the_plain_game_distribution() -> None:
     exp = np.outer(table.sum(1), table.sum(0)) / table.sum()
     keep = exp.min(0) >= 5
     assert _chi2_p(table[:, keep].ravel(), exp[:, keep].ravel(), df=int(keep.sum()) - 1) > 1e-3
+
+
+OMIT, ASK_NOT = 108, 77
+
+
+def test_the_pick_hook_is_set_only_inside_its_guard_and_cleared_on_a_throw() -> None:
+    assert not ts.chance_hook_set()
+    assert ts.chance_guard_throw_selftest() == (True, False)
+    assert not ts.chance_hook_set()
+
+
+def test_plain_envs_stepped_beside_keyed_ones_in_the_parallel_loop_never_see_a_hook() -> None:
+    """Keyed and plain random games interleaved in the pool's parallel loop: no plain step sees a hook, and every
+    plain game is exactly the game played alone with no keyed env anywhere."""
+    seen, mismatches, picks, after = ts.chance_parallel_selftest(400, 31)
+    assert (seen, mismatches, after) == (0, 0, False)
+    assert picks > 20
+
+
+def _harvest(pred: Any, seed0: int = 1, tries: int = 40000, keyed: bool = True) -> Tuple[ts.GameState, int]:
+    """A fuzzed position and its action (-1: an auto step) whose step satisfies pred(pre, post, n0)."""
+    for g in range(seed0, seed0 + tries):
+        s = ts.GameState()
+        ts.Engine.init_game(s, g)
+        rnd = random.Random(g)
+        for _ in range(5000):
+            if ts.Engine.is_terminal(s):
+                break
+            pre, n0 = s.clone(), len(s.turn_record())
+            if ts.keyed_step(s, g, -1, keyedev=True):
+                act = -1
+            else:
+                act = int(rnd.choice(np.flatnonzero(legal_mask(s, False, 0)).tolist()))
+                assert ts.keyed_step(s, g, act, keyedev=True)
+            if pred(pre, s, n0):
+                return pre, act
+    raise AssertionError("no such step")
+
+
+def test_a_hook_names_the_card_and_leaves_the_draws_as_they_were() -> None:
+    """At Grain Sales' draw a hook can take any candidate, and the stream after the step is the plain step's."""
+    def gs(pre: ts.GameState, post: ts.GameState, n0: int) -> bool:
+        return int(post.turn) == int(pre.turn) and len(_hand(pre, ts.Player.USSR)) >= 5 and any(
+            e[0] == 1 and e[5] == GRAIN_SALES for e in post.turn_record()[n0 + 1:])
+    pre, act = _harvest(gs)
+    plain = pre.clone()
+    assert ts.keyed_step(plain, 0, act) if False else (ts.Engine.try_step_flat(plain, act, False) if act >= 0
+                                                       else ts.Engine.auto_advance_step(plain, 1) == 1)
+    n0 = len(pre.turn_record())
+    taken = set()
+    for index in range(8):
+        x = ts.chance_step_with_index(pre, act, index)
+        assert x.rng_state == plain.rng_state
+        taken.add(next(e[1] for e in x.turn_record()[n0 + 1:] if e[0] == 1 and e[5] == GRAIN_SALES))
+    assert len(taken) >= 5
+
+
+def _moved(pre: ts.GameState, post: ts.GameState, frm: Any, to: Tuple[Any, ...]) -> Set[int]:
+    return {c for c in range(1, 111) if pre.get_card_location(c) == frm and post.get_card_location(c) in to}
+
+
+def _subset_law(pre: ts.GameState, act: int, frm: Any, to: Tuple[Any, ...], worlds: int = 20_000) -> None:
+    """Over `worlds` keys the cards drawn are a uniform subset: each at rate k/n, each pair at k(k-1)/(n(n-1))."""
+    pool = sorted(c for c in range(1, 111) if pre.get_card_location(c) == frm)
+    n = len(pool)
+    inc: Dict[int, int] = collections.Counter()
+    pair: Dict[Tuple[int, int], int] = collections.Counter()
+    k = None
+    for w in range(worlds):
+        x = pre.clone()
+        assert ts.keyed_step(x, 5000 + w, act, keyedev=True)
+        got = _moved(pre, x, frm, to)
+        k = len(got) if k is None else k
+        assert len(got) == k
+        for c in got:
+            inc[c] += 1
+        for c1, c2 in itertools.combinations(sorted(got), 2):
+            pair[(c1, c2)] += 1
+    assert k is not None and 1 <= k < n
+    worst = 0.0
+    p1, p2 = k / n, k * (k - 1) / (n * (n - 1))
+    for c in pool:
+        worst = max(worst, abs(inc[c] / worlds - p1) / math.sqrt(p1 * (1 - p1) / worlds))
+    if k >= 2:
+        for c1, c2 in itertools.combinations(pool[:14], 2):
+            worst = max(worst, abs(pair[(c1, c2)] / worlds - p2) / math.sqrt(p2 * (1 - p2) / worlds))
+    assert worst < 4.5
+
+
+def test_our_man_in_tehrans_five_cards_are_a_uniform_subset_of_the_deck() -> None:
+    def omit(pre: ts.GameState, post: ts.GameState, n0: int) -> bool:
+        deck = sum(1 for c in range(1, 111) if pre.get_card_location(c) == ts.CardLocation.DRAW_DECK)
+        return deck >= 8 and len(_moved(pre, post, ts.CardLocation.DRAW_DECK, (ts.CardLocation.PEEKED_TEMP,))) == 5
+    pre, act = _harvest(omit)
+    _subset_law(pre, act, ts.CardLocation.DRAW_DECK, (ts.CardLocation.PEEKED_TEMP,))
+
+
+def test_ask_nots_replacements_are_a_uniform_subset_of_the_deck() -> None:
+    us = (ts.CardLocation.HAND_US_KNOWN, ts.CardLocation.HAND_US_UNKNOWN)
+
+    def ask_not(pre: ts.GameState, post: ts.GameState, n0: int) -> bool:
+        deck = sum(1 for c in range(1, 111) if pre.get_card_location(c) == ts.CardLocation.DRAW_DECK)
+        return (int(pre.ctx().resolving_card) == ASK_NOT and deck >= 6 and int(post.turn) == int(pre.turn)
+                and len(_moved(pre, post, ts.CardLocation.DRAW_DECK, us)) >= 2)
+    pre, act = _harvest(ask_not)
+    _subset_law(pre, act, ts.CardLocation.DRAW_DECK, us)
+
+
+def test_a_pick_fired_inside_another_picks_step_is_keyed_and_uniform() -> None:
+    """Five Year Plan discarding Grain Sales, whose draw follows in the same step: over the worlds where the
+    discard is Grain Sales, its draw is uniform over what is left of the USSR hand, and is the lowest priority."""
+    def fyp(pre: ts.GameState, post: ts.GameState, n0: int) -> bool:
+        return int(post.turn) == int(pre.turn) and len(_hand(pre, ts.Player.USSR)) >= 6 and any(
+            e[0] == 1 and e[5] == FIVE_YEAR_PLAN for e in post.turn_record()[n0 + 1:])
+    pre, act = _harvest(fyp)
+    pre = pre.clone()
+    if GRAIN_SALES not in _hand(pre, ts.Player.USSR):
+        pre.set_card_location(GRAIN_SALES, ts.CardLocation.HAND_USSR_UNKNOWN)
+    n0, turn = len(pre.turn_record()), int(pre.turn)
+    occ = int(ts.keyedev_pick_occurrence(pre, GRAIN_SALES))
+    counts: Dict[int, int] = collections.Counter()
+    nested = 0
+    for w in range(40_000):
+        x = pre.clone()
+        assert ts.keyed_step(x, w, act, keyedev=True)
+        new = [e for e in x.turn_record()[n0 + 1:] if e[0] == 1 and e[5] in PICK_EVENTS]
+        if not new or new[0][5] != FIVE_YEAR_PLAN or new[0][1] != GRAIN_SALES:
+            continue
+        gs = [e[1] for e in new if e[5] == GRAIN_SALES]
+        assert len(gs) == 1
+        nested += 1
+        counts[gs[0]] += 1
+        cands = _hand(x, ts.Player.USSR) | {gs[0]}
+        if nested <= 300:
+            pr = {c: int(ts.keyedev_pick_priority(w, GRAIN_SALES, turn, occ, c)) for c in cands}
+            assert gs[0] == min(cands, key=lambda c: pr[c])
+    assert nested > 2000
+    observed = np.array([counts[c] for c in sorted(counts)], float)
+    assert len(observed) >= 4
+    assert _chi2_p(observed, np.full(len(observed), nested / len(observed))) > 1e-3
+    assert ts.keyedev_stats()["stream_draws"] == 0

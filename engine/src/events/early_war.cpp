@@ -7,6 +7,7 @@
 #include "ts/scoring.hpp"
 #include "ts/space_race.hpp"
 #include "ts/ops.hpp"
+#include "ts/chance.hpp"
 #include "ts/prng.hpp"
 #include "ts/defcon.hpp"
 #include <algorithm>
@@ -50,7 +51,7 @@ bool trigger_five_year_plan(GameState& state, Player p) noexcept {
     }
     if (count == 0) return true;
 
-    uint32_t chosen_idx = Prng::random_index(state.rng_state, count);
+    uint32_t chosen_idx = chance::pick(state, chance::PickSite::FIVE_YEAR_PLAN, ussr_cards, count);
     uint8_t chosen_card = ussr_cards[chosen_idx];
     turn_record::stage_draw(Player::USSR, card_ids::FIVE_YEAR_PLAN, chosen_card);   // P65: a public random discard
 
