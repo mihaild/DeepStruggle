@@ -179,5 +179,24 @@ lower in the first. Pooled over the two runs the difference is -0.03 ± 0.68 poi
 scratch run as a third. The two seedings are on par, and the keyed one again gives plain's error from about
 1,450 deals, 27% fewer; it becomes the default for matches.
 
+### The switch made, and the sides shown alike (2026-12-16; merged)
+
+* **The new mode treats the two sides alike.** Mirrored situations (coup, realignment, war, the Space Race, a
+  trap escape, Olympic Games): the turn, the target and a war's card move the key for both sides; the action
+  round, the phasing side, the Ops, the card played and the steps left for neither. In 2,000 sampled games a
+  mode, dice whose key equals another event's in the same world: `keyedev` 0 of 45,128 for the US and 0 of
+  46,566 for the USSR; `keyed` 0 of 45,423 for the US and **2,877 of 46,614 (6.2%) for the USSR**.
+* **Other differences between the sides in the search, by the audit and the old notes:** the suicide guard's
+  gaps and the US headline sitting in the USSR's worlds -- fixed earlier; the redeal leaving some one-sided
+  deductions unused (The Cambridge Five, Our Man in Tehran, Missile Envy, held cards) -- open and deliberate,
+  it keeps worlds that could be ruled out and leaks nothing; everything else symmetric. No further bug found.
+* **Defaults.** The page's built-in search and `tools/tournament.py` / `leaderboard_play.py` now use `keyedev`
+  (plain remains an option; library calls and the trainer's snapshot evaluations stay plain). Recorded players
+  keep their ids and their modes. The site's player with the new mode is registered as a new player, with the
+  match above recorded from its own output. A keyed record is its own pairing; the Elo fit pools it with plain
+  ones, the same expectation.
+* **The site changes at its next deploy** (the owner's): the web build, the pages, and the published default
+  player.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
