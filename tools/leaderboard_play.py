@@ -40,6 +40,7 @@ from tools.lib.jsonl import sha256_file
 from tools.lib.leaderboard import (Board, LeaderboardError, ROOT, append_record, behaviour_id, behaviour_mismatch,
                                    epoch_behaviours, fit_epoch, load, make_record, markdown_table, player_spec,
                                    validate, view)
+from tools.lib.batch_tournament import CHANCE_MODES
 from tools.lib.player_spec import PlayerSpecError, Rollout, load_spec
 from tools.tournament import run_massive_tournament
 
@@ -53,7 +54,8 @@ def _git(*args: str) -> str:
 
 
 def plan_pairs(board: Board, epoch: str, players: Sequence[str], opponents: Optional[Sequence[str]],
-               round_robin: bool, base_seed: Optional[int]) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
+               round_robin: bool, base_seed: Optional[int],
+               chance: str = "plain") -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
     """(pairs to play, pairs skipped as already recorded). Unordered pairs, each once."""
     wanted: List[Tuple[str, str]] = []
     seen: Set[Tuple[str, str]] = set()
@@ -74,6 +76,8 @@ def plan_pairs(board: Board, epoch: str, players: Sequence[str], opponents: Opti
                 add(x, y)
     recorded: Dict[Tuple[str, str], Set[int]] = {}
     for r in board.matches.get(epoch, []):
+        if r.get("chance", "plain") != chance:
+            continue        # another chance plays other games: not a repeat
         recorded.setdefault((min(r["a"], r["b"]), max(r["a"], r["b"])), set()).add(int(r["base_seed"]))
     play, skipped = [], []
     for x, y in wanted:
@@ -100,6 +104,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--games-per-side", type=int, default=1000)
     ap.add_argument("--base-seed", type=int, default=None,
                     help="first deal seed (default 10000); give an unused one to add games to a recorded pairing")
+    ap.add_argument("--chance", choices=list(CHANCE_MODES), default="plain",
+                    help="tools/tournament.py --chance; recorded in each record when not plain")
     ap.add_argument("--batch-chunk-size", type=int, default=1000)
     ap.add_argument("--pack-pairs", type=int, default=25)
     ap.add_argument("--progress-every", type=float, default=600.0,
@@ -132,7 +138,7 @@ def _run(a: argparse.Namespace) -> int:
         if pid not in board.players:
             raise LeaderboardError(f"player {pid!r} is not registered (tools/leaderboard.py add-player)")
 
-    pairs, skipped = plan_pairs(board, a.epoch, a.players, a.opponents, a.round_robin, a.base_seed)
+    pairs, skipped = plan_pairs(board, a.epoch, a.players, a.opponents, a.round_robin, a.base_seed, a.chance)
     for x, y in skipped:
         print(f" already recorded, skipped: {x} vs {y}")
     if not pairs:
@@ -194,7 +200,7 @@ def _run(a: argparse.Namespace) -> int:
             name_a, name_b,
             {"w": m["a_wins_as_us"], "l": m["a_losses_as_us"], "d": m["a_draws_as_us"]},
             {"w": m["a_wins_as_ussr"], "l": m["a_losses_as_ussr"], "d": m["a_draws_as_ussr"]},
-            base_seed, engine, behaviour, commit, date)
+            base_seed, engine, behaviour, commit, date, a.chance)
         append_record(board, a.epoch, rec)
 
     anchor = board.epochs[a.epoch]["anchor"]
@@ -204,7 +210,7 @@ def _run(a: argparse.Namespace) -> int:
         anchor_model=anchor if anchor in index else entrants[0],
         anchor_elo=float(board.epochs[a.epoch]["anchor_elo"]),
         output_report=a.output_report, device=a.device,
-        matchups=matchups, entrant_names=entrants, base_seed=base_seed, on_matchup=on_matchup)
+        matchups=matchups, entrant_names=entrants, base_seed=base_seed, on_matchup=on_matchup, chance=a.chance)
 
     fit = fit_epoch(board, a.epoch)
     print(f"\n## {a.epoch} after this session\n")

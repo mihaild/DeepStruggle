@@ -956,6 +956,10 @@ NB_MODULE(ts_engine, m) {
           "world's deck order. What the batches' keyed=True does before every step (keyed2=True: "
           "keyed2's packing; keyedsym=True: keyedsym's, not with keyed2); a reference playout calls it "
           "the same way.");
+    m.def("match_world_key", [](uint64_t pair_seed) { return ts::keyed::match_key(pair_seed); },
+          nb::arg("pair_seed"),
+          "A match deal's world key under keyed chance (tools/tournament.py --chance): the pair seed in its own "
+          "hash domain, shared by the deal's two seatings.");
     m.def("keyed_step", [](ts::GameState& s, uint64_t world_key, int action, bool keyed2, bool keyedsym, bool keyedev) {
               if (static_cast<int>(keyed2) + static_cast<int>(keyedsym) + static_cast<int>(keyedev) > 1)
                   throw std::invalid_argument("keyed2, keyedsym and keyedev are exclusive");
@@ -2361,6 +2365,37 @@ NB_MODULE(ts_engine, m) {
         // written only through the slot's own calls, each of which invalidates the mask.
         std::vector<ts::CachedState> slots;
         const ts::GameState& st(size_t i) const { return slots[i].state(); }
+        // Keyed chance for a match (tools/tournament.py --chance): 0 plain (every step the engine's own stream, as
+        // before), else the keyed_chance.hpp mode + 1. Each env's world key lives here, never in its GameState; after
+        // a keyed step the state's rng_state is set from `visible_rng` -- the deal's own plain stream, which the
+        // players would see under plain seeding -- so nothing a player receives is derived from the world key.
+        uint8_t chance_mode = 0;
+        std::vector<uint64_t> world_key;
+        std::vector<uint64_t> visible_rng;
+        bool keyed() const noexcept { return chance_mode != 0; }
+        ts::keyed::Mode kmode() const noexcept { return static_cast<ts::keyed::Mode>(chance_mode - 1); }
+        // A keyed step of env i (flat `action`, or one auto micro-step for -1); then the visible stream's next value.
+        bool keyed_step(size_t i, int action) {
+            bool ok = false;
+            slots[i].modify([&](ts::GameState& g) {
+                ok = action < 0 ? ts::keyed::step_auto(g, world_key[i], kmode()) != 0
+                                : ts::keyed::step_flat(g, world_key[i], kmode(), static_cast<uint16_t>(action));
+                g.rng_state = ts::Prng::next_u64(visible_rng[i]);
+            });
+            return ok;
+        }
+        // One micro-step of auto-advance (0 when there is none), keyed or plain.
+        size_t advance_one(size_t i) {
+            if (!keyed()) return slots[i].auto_advance(1);
+            return keyed_step(i, -1) ? 1 : 0;
+        }
+        // The full auto-advance (Engine::auto_advance_step's drain), keyed or plain.
+        void advance_all(size_t i) {
+            if (!keyed()) { slots[i].auto_advance(); return; }
+            for (size_t k = 0; k < 4096; ++k) {
+                if (ts::Engine::is_terminal(st(i)) || advance_one(i) == 0) break;
+            }
+        }
         SharedBuffer<float> obs_buffer;
         SharedBuffer<uint8_t> mask_buffer;
         // P23 / E4.1: which action view each side of each env decides in. Per side, not per env,
@@ -2709,12 +2744,29 @@ NB_MODULE(ts_engine, m) {
             view_ussr.assign(n, static_cast<uint8_t>(ts::ActionView::E4));
             feat_us.assign(n, 0u);
             feat_ussr.assign(n, 0u);
+            world_key.assign(n, 0);
+            visible_rng.assign(n, 0);
             for (size_t i = 0; i < n; ++i) {
                 const uint64_t seed = base_seed + i * 10007 + 1;
                 slots[i].modify([&](ts::GameState& g) { ts::StateMachine::init_new_game(g, seed); });
                 seat(i);
             }
             refresh_all();
+        }
+
+        void set_chance(const std::string& mode) {
+            if (mode == "plain") chance_mode = 0;
+            else if (mode == "keyedev") chance_mode = static_cast<uint8_t>(ts::keyed::Mode::kEvent) + 1;
+            else if (mode == "keyedsym") chance_mode = static_cast<uint8_t>(ts::keyed::Mode::kKeyedSym) + 1;
+            else throw std::invalid_argument("chance must be 'plain', 'keyedev' or 'keyedsym'");
+        }
+
+        // Env `idx`'s world key, and its visible stream started from the state's own rng_state (call it after the
+        // game is dealt or placed).
+        void set_world_key(size_t idx, uint64_t key) {
+            if (idx >= num_envs) throw std::out_of_range("set_world_key: env index out of range");
+            world_key[idx] = key;
+            visible_rng[idx] = st(idx).rng_state;
         }
 
         void reset_game(size_t idx, uint64_t seed) {
@@ -2731,6 +2783,11 @@ NB_MODULE(ts_engine, m) {
             while (!ts::Engine::is_terminal(st(idx)) &&
                    st(idx).ctx().decision_player == ts::Player::NONE &&
                    st(idx).ctx().decision_type == ts::DecisionType::ROLL_DIE) {
+                if (keyed()) {
+                    if (advance_one(idx) == 0) break;
+                    add_tracks(idx);
+                    continue;
+                }
                 const ts::MicroAction chance_ma{ts::DecisionType::ROLL_DIE, 0, 0, 0};
                 if (!slots[idx].step(chance_ma)) break;
                 add_tracks(idx);
@@ -2765,6 +2822,12 @@ NB_MODULE(ts_engine, m) {
             // The runner plays the plain engine: keyed chance's pick hook (ts/chance.hpp) is set only around one
             // keyed step, on that step's thread, so no thread of this loop may see one.
             ts::chance::require_no_hook("VectorizedBatchRunner::step_flat_all: a chance hook is set");
+            if (keyed()) {
+                if (capture_afterstates) throw std::runtime_error("keyed chance does not take the afterstate capture");
+                for (size_t i = 0; i < num_envs; ++i)
+                    if (view_us[i] != 0 || view_ussr[i] != 0)
+                        throw std::runtime_error("keyed chance plays the E4 action view only");
+            }
             gomp_parallel_for(static_cast<int64_t>(num_envs), [&](int64_t i) {
                 ts::chance::require_no_hook("VectorizedBatchRunner::step_flat_all (worker): a chance hook is set");
                 if (capture_predeal) predeal_flag[i] = 0;
@@ -2783,7 +2846,9 @@ NB_MODULE(ts_engine, m) {
                 // atomically; anything else is the E4 step, validated against the cached mask.
                 // Chance nodes are drained below exactly as for any other action.
                 const ts::Player who = decider(static_cast<size_t>(i));
-                const bool ok = slots[i].step_flat(actions[i], view_for(static_cast<size_t>(i), who));
+                const bool ok = keyed()
+                    ? keyed_step(static_cast<size_t>(i), static_cast<int>(actions[i]))
+                    : slots[i].step_flat(actions[i], view_for(static_cast<size_t>(i), who));
                 if (ok) {
                     add_tracks(static_cast<size_t>(i));
                     if (walk) {
@@ -2794,18 +2859,18 @@ NB_MODULE(ts_engine, m) {
                         if (capture_predeal) {
                             for (size_t k = 0; k < 256; ++k) {
                                 if (ts::rollout::at_turn_cleanup(st(i))) record_predeal(static_cast<size_t>(i));
-                                if (slots[i].auto_advance(1) == 0) break;
+                                if (advance_one(static_cast<size_t>(i)) == 0) break;
                                 add_tracks(static_cast<size_t>(i));
                             }
                         }
                         if (capture_tracks) {
                             // auto_advance()'s 128 micro-steps, one at a time, to read each one's record.
                             for (size_t k = 0; k < 128; ++k) {
-                                if (slots[i].auto_advance(1) == 0) break;
+                                if (advance_one(static_cast<size_t>(i)) == 0) break;
                                 add_tracks(static_cast<size_t>(i));
                             }
                         } else {
-                            slots[i].auto_advance();
+                            advance_all(static_cast<size_t>(i));
                         }
                     } else {
                         drain_chance(static_cast<size_t>(i));
@@ -3041,6 +3106,17 @@ NB_MODULE(ts_engine, m) {
         .def("set_obs_features_env", &VectorizedBatchRunner::set_obs_features_env,
              nb::arg("env_index"), nb::arg("us"), nb::arg("ussr"))
         .def("reset_game", &VectorizedBatchRunner::reset_game)
+        .def("set_chance", &VectorizedBatchRunner::set_chance, nb::arg("mode"),
+             "'plain' (the default: every step the engine's own stream), 'keyedev' or 'keyedsym' "
+             "(bindings/keyed_chance.hpp): every real step keyed by its env's world key (set_world_key), "
+             "the E4 view only. The key lives in the runner; after a keyed step the state's rng_state "
+             "is the deal's own plain stream, so no player receives anything derived from the key.")
+        .def("set_world_key", &VectorizedBatchRunner::set_world_key, nb::arg("idx"), nb::arg("key"),
+             "Env `idx`'s world key under keyed chance (a match: ts.match_world_key(pair seed), one per "
+             "deal, both seatings alike). Call after reset_game / set_state.")
+        .def_prop_ro("chance", [](const VectorizedBatchRunner& self) {
+             return std::string(self.chance_mode == 0 ? "plain"
+                                : self.kmode() == ts::keyed::Mode::kEvent ? "keyedev" : "keyedsym"); })
         .def("refresh_all", &VectorizedBatchRunner::refresh_all)
         .def("set_merged_influence", &VectorizedBatchRunner::set_merged_influence, nb::arg("us"), nb::arg("ussr"),
              "P23 / E4.1: per env and side, whether that side decides in the merged-influence view. "

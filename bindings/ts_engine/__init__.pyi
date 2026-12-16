@@ -920,6 +920,11 @@ def keyed_key(state: GameState, world_key: int, keyed2: bool = False, keyedsym: 
     A copy of `state` keyed for its next engine step (bindings/keyed_chance.hpp): rng_state set to hash(world_key, situation) and, at the turn's end, the next deal forced from the world's deck order. What the batches' keyed=True does before every step (keyed2=True: keyed2's packing; keyedsym=True: keyedsym's, not with keyed2); a reference playout calls it the same way.
     """
 
+def match_world_key(pair_seed: int) -> int:
+    """
+    A match deal's world key under keyed chance (tools/tournament.py --chance): the pair seed in its own hash domain, shared by the deal's two seatings.
+    """
+
 def keyed_step(state: GameState, world_key: int, action: int = -1, keyed2: bool = False, keyedsym: bool = False, keyedev: bool = False) -> bool:
     """
     One engine step of `state`, in place, under keyed chance (bindings/keyed_chance.hpp): flat `action`, or (-1) one micro-step of Engine.auto_advance_step. Returns whether a step was taken. The situation packings are keyed_key + the step; keyedev=True keys the step by its chance events (a die by its event and occurrence, a random pick by card priority, a deal by card priority per epoch) -- what the batches' keyedev=True does at every step.
@@ -1621,6 +1626,19 @@ class VectorizedBatchRunner:
     def set_obs_features_env(self, env_index: int, us: int, ussr: int) -> None: ...
 
     def reset_game(self, arg0: int, arg1: int, /) -> None: ...
+
+    def set_chance(self, mode: str) -> None:
+        """
+        'plain' (the default: every step the engine's own stream), 'keyedev' or 'keyedsym' (bindings/keyed_chance.hpp): every real step keyed by its env's world key (set_world_key), the E4 view only. The key lives in the runner; after a keyed step the state's rng_state is the deal's own plain stream, so no player receives anything derived from the key.
+        """
+
+    def set_world_key(self, idx: int, key: int) -> None:
+        """
+        Env `idx`'s world key under keyed chance (a match: ts.match_world_key(pair seed), one per deal, both seatings alike). Call after reset_game / set_state.
+        """
+
+    @property
+    def chance(self) -> str: ...
 
     def refresh_all(self) -> None: ...
 

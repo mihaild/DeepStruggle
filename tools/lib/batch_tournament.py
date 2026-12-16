@@ -400,6 +400,37 @@ class MatchupResult(TypedDict):
     #: Played from supplied positions (`play_parallel_matchup(start_states=...)`): A's mean score (1 win, 0.5 draw,
     #: 0 loss) over each position's games, in the order of the positions -- the unit a standard error is taken over.
     pair_scores: NotRequired[List[float]]
+    #: Each deal's two games, both seats played: [the deal's index in the matchup, A's score as the US, A's score as
+    #: the USSR] (1 win, 0.5 draw, 0 loss), by index -- what the paired standard error is taken over.
+    deal_scores: NotRequired[List[List[float]]]
+    #: A's score with two standard errors: `se_games` treating the 2N games as independent, `se_deals` over the N
+    #: deals (each deal's two games one observation; they correlate, so this is the honest one), and that
+    #: correlation, `rho_seats`.
+    score: NotRequired["ScoreSummary"]
+    #: How the match drew its chance (CHANCE_MODES); "plain" unless --chance asked otherwise.
+    chance: NotRequired[str]
+
+
+class ScoreSummary(TypedDict):
+    mean: float
+    se_games: float
+    se_deals: float
+    rho_seats: Optional[float]      # None where a seat's scores never vary (the correlation is undefined)
+
+
+def score_summary(deal_scores: Sequence[Sequence[float]]) -> Optional[ScoreSummary]:
+    """A's score over deals played from both seats ([index, as the US, as the USSR] each), with the independent-games
+    and the per-deal (paired) errors."""
+    x = np.asarray(deal_scores, dtype=float)
+    if x.ndim != 2 or x.shape[0] < 2 or x.shape[1] != 3:
+        return None
+    x = x[:, 1:]
+    games = x.ravel()
+    deal = x.mean(axis=1)
+    sd = x.std(axis=0)
+    rho = float(np.corrcoef(x[:, 0], x[:, 1])[0, 1]) if sd.min() > 0 else None
+    return {"mean": float(games.mean()), "se_games": float(games.std(ddof=1) / np.sqrt(len(games))),
+            "se_deals": float(deal.std(ddof=1) / np.sqrt(len(deal))), "rho_seats": rho}
 
 
 def _add_counts(into: Dict[str, int], more: Dict[str, int]) -> None:
@@ -515,6 +546,7 @@ def _matchup_result(
     agent_a: str, agent_b: str, n_pairs: int, tally: MatchupTally, *,
     avg_steps: float, avg_turn: float, avg_ply: float, avg_vp_margin_a: float,
     elapsed_seconds: float, choice_stats: Optional[ChoiceStats] = None, seat_a: Optional[str] = None,
+    deal_scores: Optional[Sequence[Sequence[float]]] = None, chance: str = "plain",
 ) -> MatchupResult:
     """A matchup's result from its counts. `n_pairs` is the number of deals played, each from both
     seats, so the record holds `2 * n_pairs` games -- or from `seat_a`'s seat only, `n_pairs` games."""
@@ -550,6 +582,12 @@ def _matchup_result(
         res["choice_stats"] = choice_stats
     if seat_a:
         res["seat_a"] = seat_a
+    if deal_scores:
+        res["deal_scores"] = sorted([[float(k), float(u), float(v)] for k, u, v in deal_scores], key=lambda d: d[0])
+        summary = score_summary(res["deal_scores"])
+        if summary is not None:
+            res["score"] = summary
+    res["chance"] = chance
     return res
 
 
@@ -624,7 +662,10 @@ def merge_matchup_results(parts: Sequence[MatchupResult]) -> MatchupResult:
         avg_ply=weighted_mean(lambda p: p["avg_ply"]),
         avg_vp_margin_a=weighted_mean(lambda p: p["avg_vp_margin_a"]),
         elapsed_seconds=float(sum(p["elapsed_seconds"] for p in parts)),
-        choice_stats=choice)
+        choice_stats=choice,
+        deal_scores=([d for p in parts for d in p["deal_scores"]] if all("deal_scores" in p for p in parts)
+                     else None),
+        chance=parts[0].get("chance", "plain"))
 
 
 @dataclass(frozen=True)
@@ -678,6 +719,24 @@ def _agent_temperature(agent: PlayerAgent, temperature: float,
     return t, (t <= 0.05) if deterministic is None else deterministic
 
 
+#: tools/tournament.py --chance: how a match's dice and cards are drawn. "plain" (the default, every match before it):
+#: each deal's seed starts the engine's own stream, which the two seatings consume as their play differs.
+#: "keyedev" / "keyedsym": every real step keyed (bindings/keyed_chance.hpp) by one world key per deal,
+#: ts.match_world_key(pair seed), so the two seatings meet the same dice and cards wherever the event is the same.
+CHANCE_MODES = ("plain", "keyedev", "keyedsym")
+
+
+def key_deals(runner: "ts.VectorizedBatchRunner", chance: str, envs_seeds: Sequence[Tuple[int, int]]) -> None:
+    """Put `runner` under `chance` and give each (env, pair seed) its deal's world key; nothing for plain."""
+    if chance not in CHANCE_MODES:
+        raise ValueError(f"chance must be one of {CHANCE_MODES}, got {chance!r}")
+    runner.set_chance(chance)
+    if chance == "plain":
+        return
+    for env, seed in envs_seeds:
+        runner.set_world_key(int(env), int(ts.match_world_key(int(seed))))
+
+
 class BatchMatchRunner:
     """Runs 2 * games_per_side games between two PlayerAgents in parallel via C++ VectorizedBatchRunner."""
 
@@ -699,6 +758,7 @@ class BatchMatchRunner:
         pairs: Optional[Sequence[int]] = None,
         progress_every: float = 0.0,
         seat_a: Optional[str] = None,
+        chance: str = "plain",
     ) -> MatchupResult:
         """Play a matchup batched. Action selection matches NeuralAgent.select_action.
 
@@ -756,6 +816,7 @@ class BatchMatchRunner:
         all_vps = []
         # A's score summed over each pair's games (from supplied positions only: the result then reports it).
         pair_sum: Dict[int, float] = {}
+        pair_seat: Dict[int, List[float]] = {}     # each deal: [A's score as the US, as the USSR]
 
         total_micro_us = 0
         total_micro_ussr = 0
@@ -795,6 +856,9 @@ class BatchMatchRunner:
                     runner.reset_game(i, paired_seed)
                     if seats == 2:
                         runner.reset_game(i + cur_half, paired_seed)
+            # --chance: one world key per deal, both seatings alike (plain: nothing changes).
+            key_deals(runner, chance, [(i + h * cur_half, chunking.pair_seed(base_seed, k))
+                                       for i, k in enumerate(chunk_ks) for h in range(seats)])
             runner.refresh_all()
             # P23 / E4.1: each side decides in its own agent's action view. Envs < cur_half seat
             # A as USSR and B as US; the rest the reverse. Only neural agents trained in the
@@ -942,6 +1006,8 @@ class BatchMatchRunner:
                 k = chunk_ks[idx % cur_half]
                 u_a = -float(term_util) if a_is_ussr else float(term_util)
                 pair_sum[k] = pair_sum.get(k, 0.0) + (1.0 if u_a > 0 else 0.5 if u_a == 0 else 0.0)
+                pair_seat.setdefault(k, [0.0, 0.0])[1 if a_is_ussr else 0] = (
+                    1.0 if u_a > 0 else 0.5 if u_a == 0 else 0.0)
                 all_steps.append(chunk_steps[idx])
                 all_turns.append(turn)
                 all_plies.append(chunk_plies[idx])
@@ -1007,7 +1073,8 @@ class BatchMatchRunner:
             avg_turn=float(np.mean(all_turns)) if all_turns else 0.0,
             avg_ply=float(np.mean(all_plies)) if all_plies else 0.0,
             avg_vp_margin_a=float(np.mean(all_vps)) if all_vps else 0.0,
-            elapsed_seconds=time.time() - t0, choice_stats=choice, seat_a=seat_a)
+            elapsed_seconds=time.time() - t0, choice_stats=choice, seat_a=seat_a,
+            deal_scores=[[k, *pair_seat[k]] for k in ks] if seats == 2 else None, chance=chance)
         if start_states is not None:
             result["pair_scores"] = [pair_sum[k] / seats for k in ks]
         return result
@@ -1024,6 +1091,7 @@ class BatchMatchRunner:
         deterministic: Optional[bool] = None,
         auto_advance: bool = True,
         progress_every: float = 0.0,
+        chance: str = "plain",
     ) -> List[MatchupResult]:
         """Several matchups in ONE engine batch, one forward per agent per step over all its rows.
 
@@ -1057,6 +1125,8 @@ class BatchMatchRunner:
                 runner.reset_game(off + k, seeds[k])
                 runner.reset_game(off + gps + k, seeds[k])
             a_is_ussr[off:off + gps] = True
+        key_deals(runner, chance, [(p * 2 * gps + h * gps + k, seeds[k])
+                                   for p in range(P) for k in range(gps) for h in range(2)])
         runner.refresh_all()
 
         agents: List[PlayerAgent] = []
@@ -1192,12 +1262,17 @@ class BatchMatchRunner:
                 tally.record(float(utils[idx]), ussr_is_a, causes[idx])
                 v_margin.append(-vps[idx] if ussr_is_a else vps[idx])
             sl = slice(off, off + 2 * gps)
+
+            def a_score(idx: int) -> float:
+                u_a = -float(utils[idx]) if a_is_ussr[idx] else float(utils[idx])
+                return 1.0 if u_a > 0 else 0.5 if u_a == 0 else 0.0
+            deals = [[k, a_score(off + gps + k), a_score(off + k)] for k in range(gps)]   # [deal, A as US, as USSR]
             out.append(_matchup_result(
                 agent_a.name, agent_b.name, gps, tally,
                 avg_steps=float(np.mean(fin_steps[sl])), avg_turn=float(np.mean(turns[sl])),
                 avg_ply=float(np.mean(plies[sl])), avg_vp_margin_a=float(np.mean(v_margin)),
                 # The pack's wall time is shared; each pairing reports its share.
-                elapsed_seconds=elapsed / max(1, P)))
+                elapsed_seconds=elapsed / max(1, P), deal_scores=deals, chance=chance))
         _report_beliefs(observers)
         return out
 

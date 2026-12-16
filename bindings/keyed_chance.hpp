@@ -503,6 +503,12 @@ inline bool step(GameState& s, uint64_t world_key, Apply&& apply, uint32_t actio
 
 }  // namespace ev
 
+// A match deal's world key (tools/tournament.py --chance): the pair seed in a hash domain of its own, so it is no
+// stream any searcher draws (they draw their worlds' keys from their own generators).
+inline uint64_t match_key(uint64_t pair_seed) noexcept {
+    return mix(mix(0x4D41544348ULL /* "MATCH" */, 0x6B65796564ULL /* "keyed" */), pair_seed);
+}
+
 // One decision step, keyed: the situation modes key the stream and take it (what every caller did before
 // keyedev existed, bit for bit); keyedev keys the step by its events.
 inline bool step_flat(GameState& s, uint64_t world_key, Mode mode, uint16_t a) noexcept {

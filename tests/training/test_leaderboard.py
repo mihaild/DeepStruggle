@@ -729,3 +729,28 @@ def test_the_default_search_is_kept_until_a_default_names_one(tmp_path: pathlib.
     m = publish.build_manifest(cast(Any, _FakeHub(tmp_path, ["a.onnx"], None)), "r", [], "a.onnx")
     assert m["default_search"] is None
 
+
+
+def test_a_keyed_chance_record_validates_and_is_other_games_than_the_plain_one(tmp_path: pathlib.Path) -> None:
+    """tools/tournament.py --chance: a keyedev record carries `chance`, validates, and is a different pairing from
+    the plain record at the same base seed (other dice, other games); a plain record is written as before, with no
+    field, its id unchanged; an unknown chance is refused."""
+    board = _board(tmp_path, ["A", "B"], [])
+    seats: lb.Seat = {"w": 6, "l": 4, "d": 0}
+    plain = lb.make_record("A@1M", "B@1M", seats, seats, 10000, ENGINE, BEHAVIOUR_ID, "c", "d")
+    assert "chance" not in plain
+    assert plain == lb.make_record("A@1M", "B@1M", seats, seats, 10000, ENGINE, BEHAVIOUR_ID, "c", "d", "plain")
+    keyed = lb.make_record("A@1M", "B@1M", seats, seats, 10000, ENGINE, BEHAVIOUR_ID, "c", "d", "keyedev")
+    assert keyed["chance"] == "keyedev" and keyed["id"] != plain["id"]
+    lb.append_record(board, "T", plain)
+    lb.append_record(board, "T", keyed)
+    assert lb.validate(lb.load(tmp_path)) == []
+    with pytest.raises(lb.LeaderboardError, match="already recorded"):
+        lb.append_record(board, "T", lb.make_record("B@1M", "A@1M", seats, seats, 10000, ENGINE, BEHAVIOUR_ID,
+                                                    "c", "d", "keyedev"))
+    path = tmp_path / "matches" / "T.jsonl"
+    bad = dict(json.loads(path.read_text().splitlines()[1]))
+    bad["chance"] = "dice"
+    bad["id"] = lb.record_id({k: v for k, v in bad.items() if k != "id"})
+    path.write_text(path.read_text().splitlines()[0] + "\n" + json.dumps(bad) + "\n")
+    assert any("chance" in e for e in lb.validate(lb.load(tmp_path)))

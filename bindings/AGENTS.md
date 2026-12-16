@@ -445,6 +445,11 @@ are cited from elsewhere; keep them.
   uniform shuffle's law, and a missing card costs one replacement. Every draw is coupled: the stream a step
   starts from decides nothing unless a planned deal is refused (`ts.keyedev_stats()` counts it; never seen),
   and under an overflowed turn record a state hash replaces the occurrence (keys distinct, coupling lost there).
+  In matches: `VectorizedBatchRunner.set_chance('keyedev' | 'keyedsym' | 'plain')` and `set_world_key(env, key)`
+  (`ts.match_world_key(pair seed)`, tools/tournament.py `--chance`) key every real step of an env -- the decision
+  step and every auto-advance and chance drain -- and then set its rng_state from the deal's own plain stream, so a
+  player never receives a value derived from the key; E4 view only, not with the afterstate capture; plain is the
+  runner as it was (`tests/bindings/test_runner_chance.py`).
   Not in the playout labeller or the web build. `tests/bindings/test_keyedev.py` holds the laws
   (uniform dice, picks and deals, no shared key in fuzzed play, the plain game distribution).
 - **The oracle's worlds** (`RolloutBatch(oracle=True)`, `ts.determinize(..., keep_hand=True)`; the

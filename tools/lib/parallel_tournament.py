@@ -65,6 +65,7 @@ class MatchOptions:
     batch_chunk_size: int = 1000
     track_choices: bool = False
     auto_advance: bool = True
+    chance: str = "plain"       # batch_tournament.CHANCE_MODES
 
 
 class ShardDoc(TypedDict):
@@ -166,7 +167,7 @@ def _run_shard(spec_a: str, spec_b: str, shard: Shard, games_per_side: int,
         a, b, games_per_side=games_per_side, base_seed=options.base_seed,
         device=options.device, temperature=options.temperature,
         batch_chunk_size=options.batch_chunk_size, track_choices=options.track_choices,
-        auto_advance=options.auto_advance, pairs=shard.pairs, log_games_file=log_path)
+        auto_advance=options.auto_advance, pairs=shard.pairs, log_games_file=log_path, chance=options.chance)
 
 
 # -- driver side ------------------------------------------------------------------------------
@@ -350,6 +351,7 @@ class PartConfig(TypedDict):
     anchor_model: str
     anchor_elo: float
     base_seed: NotRequired[int]     # absent in parts written before --base-seed: the default 10000
+    chance: NotRequired[str]        # absent: plain (tools/tournament.py --chance)
 
 
 class PartDoc(TypedDict):

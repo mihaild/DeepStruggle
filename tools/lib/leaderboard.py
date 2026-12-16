@@ -144,6 +144,8 @@ class Record(TypedDict):
     behaviour: NotRequired[str]
     commit: str
     date: str
+    #: tools/tournament.py --chance when not plain ("keyedev" / "keyedsym"); absent: plain, as every record before it.
+    chance: NotRequired[str]
 
 
 class LeaderboardError(ValueError):
@@ -284,10 +286,12 @@ def behaviour_mismatch(want: Behaviour, have: Behaviour) -> List[str]:
 
 
 def make_record(a: str, b: str, a_as_us: Seat, a_as_ussr: Seat, base_seed: int, engine: str,
-                behaviour: str, commit: str, date: str) -> Record:
+                behaviour: str, commit: str, date: str, chance: str = "plain") -> Record:
+    """A pairing's record. `chance` (tools/tournament.py --chance) is written only when not plain, so a plain
+    record -- every record before it -- is what it always was, its id included."""
     body = {"a": a, "b": b, "a_as_us": dict(a_as_us), "a_as_ussr": dict(a_as_ussr),
             "base_seed": int(base_seed), "engine": engine, "behaviour": behaviour, "commit": commit,
-            "date": date}
+            "date": date, **({"chance": chance} if chance != "plain" else {})}
     return {"id": record_id(body), **body}  # type: ignore[return-value]
 
 
@@ -305,11 +309,11 @@ def append_record(board: Board, epoch: str, rec: Record) -> None:
     board.matches[epoch].append(rec)
 
 
-def _pair_key(rec: Record) -> Tuple[str, str, int]:
-    """A pairing at a base seed plays the same deals whichever side is `a`, so this is what must
-    be unique: a second record of it would count the same games twice."""
+def _pair_key(rec: Record) -> Tuple[str, str, int, str]:
+    """A pairing at a base seed under one chance plays the same games whichever side is `a`, so this is what must
+    be unique: a second record of it would count the same games twice. Another chance plays other games."""
     x, y = sorted((rec["a"], rec["b"]))
-    return x, y, int(rec["base_seed"])
+    return x, y, int(rec["base_seed"]), str(rec.get("chance", "plain"))
 
 
 # ---- validation -------------------------------------------------------------------------------
@@ -429,12 +433,12 @@ def validate(board: Board, repo_root: pathlib.Path = ROOT) -> List[str]:
         if ep["anchor"] not in ep["main"]:
             errs.append(f"{where}: the anchor {ep['anchor']!r} must be a main player")
         seen_ids: Set[str] = set()
-        seen_pairs: Dict[Tuple[str, str, int], str] = {}
+        seen_pairs: Dict[Tuple[str, str, int, str], str] = {}
         for n, rec in enumerate(board.matches.get(name, []), 1):
             at = f"matches/{name}.jsonl:{n}"
             want_r = {"id", "a", "b", "a_as_us", "a_as_ussr", "base_seed", "engine", "commit", "date"}
-            if not isinstance(rec, dict) or not want_r <= set(rec) <= want_r | {"behaviour"}:
-                errs.append(f"{at}: fields must be {sorted(want_r)} and behaviour")
+            if not isinstance(rec, dict) or not want_r <= set(rec) <= want_r | {"behaviour", "chance"}:
+                errs.append(f"{at}: fields must be {sorted(want_r)}, behaviour and chance")
                 continue
             typed = [f for f, ok in (
                 ("id, a, b, commit and date must be strings",
@@ -444,6 +448,8 @@ def validate(board: Board, repo_root: pathlib.Path = ROOT) -> List[str]:
                 ("engine must be an engine fingerprint (64 lowercase hex digits)",
                  isinstance(rec["engine"], str) and bool(_HEX64.match(rec["engine"]))),
                 ("behaviour must be a string", isinstance(rec.get("behaviour", ""), str)),
+                ("chance, when given, must be keyedev or keyedsym (plain is written as no field)",
+                 rec.get("chance", "keyedev") in ("keyedev", "keyedsym")),
             ) if not ok]
             if typed:
                 # The checks below index and hash these fields; report, do not crash on them.

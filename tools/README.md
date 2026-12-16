@@ -564,6 +564,23 @@ tools/tournament.py --models heuristic_mcts <model.onnx> --games-per-side 200 --
 tools/tournament.py --pool-parts parts/part-*.json --output-json data/reports/pooled.json
 ```
 
+### E. Chance: `--chance {plain,keyedev,keyedsym}` and the paired error
+
+Every deal is played from both seats from one seed. `--chance plain` (the default, every match before it) starts
+the engine's own stream from that seed; the two seatings consume it apart once their play differs, so their dice
+part almost at once. `--chance keyedev` keys every real step of the runner (`VectorizedBatchRunner.set_chance`,
+[`bindings/keyed_chance.hpp`](../bindings/keyed_chance.hpp)) by one world key per deal, `ts.match_world_key(pair
+seed)` -- the seed in a hash domain of its own, held in the runner, never in the state: a die by its event, a random
+pick and a deal by card priority -- so the seatings meet the same dice and cards wherever the event is the same, and
+a single game still has the plain law. The state a player receives carries the deal's own plain stream as its
+`rng_state`, nothing derived from the key; every searcher draws its worlds' keys from its own generators. E4 view
+only; the chance is recorded in the JSON (`chance`, top level and per matchup), in a `--part`'s config and, from
+`tools/leaderboard_play.py --chance`, in the leaderboard record (no field: plain).
+
+The head-to-head report and JSON now give A's score with two errors (`matchup.score`): `se_deals`, over the deals
+(each deal's two games one observation -- they correlate, about -0.16 under plain seeding and -0.3 keyed, so this is
+the honest one) and `se_games`, as if the 2N games were independent; `deal_scores` holds each deal's two scores.
+
 ---
 
 ## 2b. The Elo leaderboard (`tools/leaderboard.py`, `tools/leaderboard_play.py`)

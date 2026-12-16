@@ -31,7 +31,7 @@ from ai.search.rollout_root import RolloutRootAgent
 from tools.lib.corpus_driver import load_policy
 from tools.lib.engine_fingerprint import require_fresh
 from tools.lib.player_agent import PlayerAgent, load_agent, resolve_device
-from tools.lib.batch_tournament import BatchMatchRunner, MatchupResult, compute_mle_elo
+from tools.lib.batch_tournament import CHANCE_MODES, BatchMatchRunner, MatchupResult, compute_mle_elo
 from tools.lib.parallel_tournament import (MatchOptions, Pair, Part, PartConfig,
                                            check_workers_device, merge_shards, plan_shards,
                                            pool_parts, run_matchups_parallel, run_shards,
@@ -91,6 +91,13 @@ def run_head_to_head_report(
         sc, se = position_score(matchup["pair_scores"])
         lines.append(f"• From a start bank: {name_a}'s score {sc * 100:.1f}% +- {se * 100:.1f} over "
                      f"{len(matchup['pair_scores']):,} positions (each played once from each seat)\n")
+    if "score" in matchup:
+        sc = matchup["score"]
+        rho = "undefined" if sc["rho_seats"] is None else f"{sc['rho_seats']:+.3f}"
+        lines.append(f"• {name_a}'s score {sc['mean'] * 100:.1f}%: +- {sc['se_deals'] * 100:.2f} over deals (paired: a "
+                     f"deal's two games, correlation {rho}, one observation), +- "
+                     f"{sc['se_games'] * 100:.2f} if the games were independent; chance "
+                     f"{matchup.get('chance', 'plain')}\n")
     lines.append(f"• Elo Ratings: {name_a} = {elo_ratings[name_a]:.1f} | {name_b} = {elo_ratings[name_b]:.1f} (Δ {elo_ratings[name_a] - elo_ratings[name_b]:+.1f})\n\n")
 
     lines.append("### Side-Specific Breakdown:\n")
@@ -283,6 +290,7 @@ def run_massive_tournament(
     progress_every: float = 0.0,
     seat_a: Optional[str] = None,
     start_states: Optional[Sequence[ts_engine.GameState]] = None,
+    chance: str = "plain",
 ) -> Dict[str, Any]:
     """Runs high-throughput round-robin tournament across all specified models.
 
@@ -290,6 +298,10 @@ def run_massive_tournament(
     instead of a fresh deal, each played once with A as the US and once as the USSR from the same
     state -- the same rng, so the same futures where the play agrees (P64 K1, `--start-bank`);
     `games_per_side` is then the number of positions, and the result carries A's score per position.
+
+    `chance` (CHANCE_MODES): "plain", every match before it -- each deal's seed starts the engine's own stream --
+    or "keyedev" / "keyedsym", every real step keyed by one world key per deal (ts.match_world_key of its pair seed,
+    in the runner, never in the state), so a deal's two seatings meet the same dice and cards at the same events.
 
     `seat_a` ("us" / "ussr"): two models only, the first playing that seat in every game
     (BatchMatchRunner.play_parallel_matchup); for one side's network trained alone.
@@ -312,6 +324,8 @@ def run_massive_tournament(
     tournament is `play_tournament_part`.
     """
     dev = resolve_device(device)
+    if chance not in CHANCE_MODES:
+        raise ValueError(f"chance must be one of {CHANCE_MODES}, got {chance!r}")
     if seat_a is not None and (len(model_specs) != 2 or workers is not None or matchups is not None):
         raise ValueError("seat_a plays two models' one matchup in one process: exactly two models, no workers or "
                          "matchups")
@@ -354,7 +368,7 @@ def run_massive_tournament(
             worker_specs, matchups, games_per_side, workers, shard_pairs,
             MatchOptions(device=str(dev), base_seed=base_seed, temperature=temperature,
                          batch_chunk_size=batch_chunk_size, track_choices=track_choices,
-                         auto_advance=auto_advance),
+                         auto_advance=auto_advance, chance=chance),
             log_games=log_games,
             on_matchup_done=lambda p, r: record(p[0], p[1], r, time.time() - t_start))
     else:
@@ -370,13 +384,13 @@ def run_massive_tournament(
                     base_seed=base_seed, temperature=temperature, batch_chunk_size=batch_chunk_size,
                     track_choices=track_choices, log_games_file=log_games,
                     auto_advance=auto_advance, progress_every=progress_every, seat_a=seat_a,
-                    start_states=start_states)]
+                    start_states=start_states, chance=chance)]
             else:
                 res = BatchMatchRunner.play_packed_matchups(
                     [(agents[gi], agents[gj]) for gi, gj in group], games_per_side=games_per_side,
                     base_seed=base_seed, device=dev, temperature=temperature,
                     batch_chunk_size=batch_chunk_size,
-                    auto_advance=auto_advance, progress_every=progress_every)
+                    auto_advance=auto_advance, progress_every=progress_every, chance=chance)
             share = (time.time() - t_g) / len(group)
             for (i, j), m_res in zip(group, res):
                 record(i, j, m_res, share)
@@ -385,7 +399,7 @@ def run_massive_tournament(
         model_names, results, games_per_side, temperature, time.time() - t_start,
         anchor_model=anchor_model, anchor_elo=anchor_elo,
         output_report=output_report, output_json=output_json,
-        extra={**_headline_samples(agents), **_leaf_stop_counts(agents)})
+        extra={**_headline_samples(agents), **_leaf_stop_counts(agents), "chance": chance})
 
 
 def _headline_samples(agents: Sequence[Any]) -> Dict[str, Any]:
@@ -436,6 +450,7 @@ def play_tournament_part(
     workers: int = 1,
     shard_pairs: int = 10,
     base_seed: int = 10000,
+    chance: str = "plain",
 ) -> PartConfig:
     """One machine's share of a tournament spread over several: part `index` of `count` of the
     shards `run_massive_tournament(workers=...)` would play, written raw to `output_part` with
@@ -453,7 +468,7 @@ def play_tournament_part(
         worker_specs, mine, games_per_side, workers,
         MatchOptions(device=str(dev), base_seed=base_seed, temperature=temperature,
                      batch_chunk_size=batch_chunk_size, track_choices=track_choices,
-                     auto_advance=auto_advance),
+                     auto_advance=auto_advance, chance=chance),
         capture_games=True,
         on_shard_done=lambda r: print(
             f"  shard {r.shard.label}: {r.result['a_wins']}W - {r.result['b_wins']}L - "
@@ -467,6 +482,8 @@ def play_tournament_part(
     }
     if base_seed != 10000:
         config["base_seed"] = base_seed     # parts of the default deals stay poolable with older ones
+    if chance != "plain":
+        config["chance"] = chance           # likewise: a plain part's config is what it always was
     write_part(output_part, config, part, played, time.time() - t_start)
     print(f"Saved part {index + 1}/{count} to: {output_part}")
     return config
@@ -491,7 +508,7 @@ def pool_tournament_parts(
     return report_tournament(
         config["models"], results, config["games_per_side"], config["temperature"],
         pooled.wall_seconds, anchor_model=config["anchor_model"], anchor_elo=config["anchor_elo"],
-        output_report=output_report, output_json=output_json)
+        output_report=output_report, output_json=output_json, extra={"chance": config.get("chance", "plain")})
 
 
 def report_tournament(
@@ -696,6 +713,12 @@ def main():
                         help="The first game pair's deal seed. Searchers and samplers are seeded from the "
                              "deal, so the same entrants with the same seed replay the same games; a "
                              "replicate of a match needs another seed (e.g. 20000).")
+    parser.add_argument("--chance", choices=list(CHANCE_MODES), default="plain",
+                        help="How a match draws its dice and cards. plain (the default, every match before it): each "
+                             "deal's seed starts the engine's own stream, which the two seatings consume apart. "
+                             "keyedev / keyedsym: every step keyed by one world key per deal (bindings/"
+                             "keyed_chance.hpp), so the seatings meet the same dice and cards at the same events -- "
+                             "fewer deals for the same error (the report's paired SE). Recorded in the JSON.")
     parser.add_argument("--temperature", type=float, default=0.1,
                         help="Sampling temperature for every neural agent. <= 0.05 plays the "
                              "argmax. The default 0.1 samples, which is fine for comparing "
@@ -870,6 +893,7 @@ def main():
             workers=1 if workers is None else workers,
             shard_pairs=args.shard_pairs,
             base_seed=args.base_seed,
+            chance=args.chance,
         )
         return
 
@@ -894,6 +918,7 @@ def main():
         base_seed=args.base_seed,
         seat_a=args.seat,
         start_states=start_states,
+        chance=args.chance,
     )
 
 
