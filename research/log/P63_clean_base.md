@@ -259,5 +259,14 @@ The one measure that leans the same way three times is B6's soup, 1.2 to 1.8 poi
 Neither says what a network trained from the start with them would do: the widened units begin as copies that
 separate slowly at half the step, and the memory block begins as zero columns.
 
+## Width from scratch, `E9-A53-R219-S45` (launched 2026-12-16 08:41 UTC)
+
+The base's recipe from scratch at twice the width (projections 512, fusion trunk 960; 6.70M parameters), the
+owner's go ([`../plans/P63_clean_base_from_scratch.md`](../plans/P63_clean_base_from_scratch.md)). Against the
+base's recorded flags the run differs by the two widths and `coup_loss_slot`, and nothing else; it runs on the
+merged engine (three short cuts deleted, the early-stop global gated). Under `--mup` the 16 matrices that read
+the wider trunk step at 0.50 to 0.56 of the base's rate and the grouped projections at the full rate. Reads are
+its 80M SWA against the base's at the same step, greedy, 2,000 deals a side.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
