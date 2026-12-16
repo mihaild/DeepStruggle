@@ -18,7 +18,7 @@ runs, and compares against a golden file:
   results / owners, pre-deal rows) -- the bytes a trainer iteration would store from this game stream;
 * per before-roll node, the number of outcome rows stored and the number of distinct outcome states the enumeration met
   (`ts.roll_chain`), as histograms. The second is what P65 moved (and what crashed the run): it is pinned too, and
-  bounded by the rules' 66 (a realignment's 11 differences x a war's 6 faces) whatever the golden says.
+  bounded by the rules' 72 (`_RULES_MAX_OUTCOMES`) whatever the golden says.
 
 The policy draws from numpy, not a network, so the file holds on any machine the observation golden holds on
 (tests/engine_logic/test_observation_golden.py) -- a full trainer iteration's hashes depend on torch's CPU kernels and
@@ -52,8 +52,14 @@ GOLDEN = pathlib.Path(__file__).resolve().parent / "trainer_identity.golden.json
 _SEED = 20261216
 _ENVS = 16
 _STEPS = 400
-#: The most distinct outcome states one compound chance node can have by the rules (chance_outcomes.hpp).
-_RULES_MAX_OUTCOMES = 66
+#: The most distinct outcome states one compound chance node can have by the rules, merged across the turn record
+#: (chance_outcomes.hpp). Per die: a coup at most 6, a realignment at most 11, the Summit 3, the Olympic Games, a war,
+#: a trap escape and a space attempt 2 each (a game end counts once per result). A coup or realignment only opens a
+#: chain (it follows a decision); later dice come from rolling headlines or forced steps, at most kMaxRollChain = 4 in
+#: all. The worst legal chain: a headline coup -> the Summit headline -> both sides' forced trap escapes at action
+#: round 1 = 6 x 3 x 2 x 2 = 72 (an action round's realignment -> owed war -> forced trap = 44). Not 66: that was one
+#: realignment x one war counted per face, before the merge.
+_RULES_MAX_OUTCOMES = 72
 
 
 class _Digests:
