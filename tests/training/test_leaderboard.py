@@ -456,6 +456,12 @@ def test_plan_pairs_skips_what_is_recorded(tmp_path: pathlib.Path) -> None:
     assert len(play) == 3
     with pytest.raises(lb.LeaderboardError):
         plan_pairs(board, "T", ["D@1M"], None, False, 10000)
+    # A keyed record at a seed counts too: the same deals, other dice -- a plain one there would pool correlated games.
+    seats: lb.Seat = {"w": 6, "l": 4, "d": 0}
+    lb.append_record(board, "T", lb.make_record("D@1M", "B@1M", seats, seats, 10000, ENGINE, BEHAVIOUR_ID, "c", "d",
+                                                "keyedev"))
+    play, skipped = plan_pairs(board, "T", ["D@1M"], None, False, None)
+    assert ("D@1M", "B@1M") in skipped and play == [("D@1M", "C@1M")]
 
 
 # ---- the committed records --------------------------------------------------------------------
@@ -600,6 +606,17 @@ def test_a_rollout_players_chance_is_named_only_when_keyed() -> None:
     assert not rollout_spec_config("rollout:m.pt:4:16:4:z2:earlier:own:keyed2")[1].keyedsym
     with pytest.raises(ValueError, match="exclusive"):
         rollout_spec_config("rollout:m.pt:4:16:4:z2:earlier:own:keyed2:keyedsym")
+    # keyedev, each chance event keyed by itself (2026-12-16), is a fourth: its own id, its own agent string.
+    ev = one[:-1] + ",chance=keyedev)"
+    net, spec = parse_player_id(ev)
+    assert isinstance(spec, Rollout) and spec.chance == "keyedev" and player_id(net, spec) == ev
+    assert spec_from_dict(spec_to_dict(spec)) == spec
+    agent = load_spec(spec, "m.pt")
+    assert agent == "rollout:m.pt:4:16:4:z2:earlier:own:keyedev"
+    _, cfg, label = rollout_spec_config(agent)
+    assert cfg.keyedev and not cfg.keyed and not cfg.keyed2 and not cfg.keyedsym and label.endswith("-keyedev-z2")
+    with pytest.raises(ValueError, match="exclusive"):
+        rollout_spec_config("rollout:m.pt:4:16:4:z2:earlier:own:keyedsym:keyedev")
     # B6's soup under the raced 64-world root, keyedsym: the id the leaderboard registers round-trips.
     b6 = ("E8.1-A8-R132-S45@11160M+(S45,46,47)@11520..11600M~rollout(k=4,worlds=64,horizon=4,rule=z2,stop=earlier,"
           "leaf=own,chance=keyedsym,aligned=true,box4=true,race=16)")

@@ -672,5 +672,23 @@
     },
     "description": "R185's 19,920-20,000M SWA under the raced 64-world keyed rollout root (k4, horizon 4, rule z2, stop earlier, leaf=own: each side's own network and critic, keyed chance, aligned, box 4, race 16) -- B6's soup's rollout player's configuration.",
     "report": "research/log/per_checkpoint/E9-A39-R169-S45_1600M+R170_10420M+R180_12700M+A40-R181_13540M+R185_19920..20000M_rollout_k_4_worlds_64_horizon_4_rule_z2_stop_earlier_leaf_own_chance_keyed_aligned_true_box4_true_race_16.md"
+  },
+  "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M~rollout(k=4,worlds=64,horizon=4,rule=z2,stop=earlier,leaf=own,chance=keyedev,aligned=true,box4=true,race=16)": {
+    "network": "E9-A39-R169-S45@1600M+R170@10420M+R180@12700M+A40-R181@13540M+R185@19920..20000M",
+    "inference": {
+      "kind": "rollout",
+      "k": 4,
+      "worlds": 64,
+      "horizon": 4,
+      "rule": "z2",
+      "stop": "earlier",
+      "leaf": "own",
+      "chance": "keyedev",
+      "aligned": true,
+      "box4": true,
+      "race": 16
+    },
+    "description": "R185's 19,920-20,000M SWA under the raced 64-world keyed rollout root (k4, horizon 4, rule z2, stop earlier, leaf=own: each side's own network and critic, keyedev chance (each chance event keyed by itself, bindings/keyed_chance.hpp), aligned, box 4, race 16) -- B6's soup's rollout player's configuration. The site default search from 2026-12-16 (owner: keyedev on par with keyed against Ames, and symmetric between the sides).",
+    "report": null
   }
 }

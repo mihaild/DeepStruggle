@@ -76,8 +76,10 @@ class Rollout:
     #: How a world's randomness is shared by its candidates: "shared" (one dice stream, the measured
     #: root), "keyed" (each draw tied to its situation, bindings/keyed_chance.hpp), "keyed2" (keyed
     #: with the situation's player fields narrowed, so a USSR side no longer hides the turn; "keyed"
-    #: keeps the original packing every keyed player was measured with) or "keyedsym" (keyed with both
-    #: sides hiding the turn and action round as keyed's USSR does, the sides keyed apart).
+    #: keeps the original packing every keyed player was measured with), "keyedsym" (keyed with both
+    #: sides hiding the turn and action round as keyed's USSR does, the sides keyed apart) or "keyedev" (each chance
+    #: event keyed by itself -- a die by its event and occurrence, a pick and a deal by card priority -- the same
+    #: fields for both sides; the rollout root's default since 2026-12-16).
     chance: str = "shared"
     #: P35 3b: the worlds dealt from the policy-likelihood belief over the opponent's hand with this
     #: many importance-sampled hands, the likelihood temperature model-averaged from the opponent's own
@@ -144,7 +146,7 @@ LATE_FIELDS: Final[Dict[str, Dict[str, Union[str, int]]]] = {
                 "aligned": False, "box4": False, "race": 0, "headline": "root"},
     "gumbel": {"value": "mover"},
     "search": {"value": "mover"}}
-_CHANCES: Final = ("shared", "keyed", "keyed2", "keyedsym")
+_CHANCES: Final = ("shared", "keyed", "keyed2", "keyedsym", "keyedev")
 _HEADLINES: Final = ("root", "sample")
 #: Characters a leaf_net name may not hold: the id grammar's own separators.
 _LEAF_NET_BAD: Final = frozenset("(),~:= ")

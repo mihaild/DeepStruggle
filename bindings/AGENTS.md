@@ -450,7 +450,8 @@ are cited from elsewhere; keep them.
   step and every auto-advance and chance drain -- and then set its rng_state from the deal's own plain stream, so a
   player never receives a value derived from the key; E4 view only, not with the afterstate capture; plain is the
   runner as it was (`tests/bindings/test_runner_chance.py`).
-  Not in the playout labeller or the web build. `tests/bindings/test_keyedev.py` holds the laws
+  The web build plays it too (the wasm reset's keyed=4) and the page's built-in default search is keyedev since
+  2026-12-16. Not in the playout labeller. `tests/bindings/test_keyedev.py` holds the laws
   (uniform dice, picks and deals, no shared key in fuzzed play, the plain game distribution).
 - **The oracle's worlds** (`RolloutBatch(oracle=True)`, `ts.determinize(..., keep_hand=True)`; the
   rollout agent string's `:oracle`): every world keeps the opponent's true hand and reshuffles only

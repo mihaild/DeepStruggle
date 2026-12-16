@@ -587,3 +587,53 @@ def test_a_pick_fired_inside_another_picks_step_is_keyed_and_uniform() -> None:
     assert len(observed) >= 4
     assert _chi2_p(observed, np.full(len(observed), nested / len(observed))) > 1e-3
     assert ts.keyedev_stats()["stream_draws"] == 0
+
+
+#: Situation fields keyedev's die key must NOT read (how the die was reached), and the event fields it must.
+_NOT_KEYED = [("action_round", 6, False), ("phasing_player", None, False), ("pending_ops_value", 1, True),
+              ("pending_op_card", 77, True), ("remaining_steps", 3, True)]
+
+
+@pytest.mark.parametrize("kind", [ts.RollType.COUP, ts.RollType.REALIGNMENT, ts.RollType.WAR_EVENT,
+                                  ts.RollType.SPACE_RACE, ts.RollType.TRAP_ESCAPE, ts.RollType.OLYMPIC_GAMES])
+def test_keyedev_keys_the_same_fields_for_both_sides(kind: Any) -> None:
+    """The audit's S-5 asymmetry is keyed's: there a USSR player field (-1, widened) hides the turn, action round,
+    decision and staged roll, so a USSR die can repeat across turns. Under keyedev, mirrored US <-> USSR, the same
+    fields enter the key for both sides -- the turn, the target, the war card -- and the same ones stay out -- the
+    action round, the phasing side, the card's Ops, the card played, the steps left -- and the two sides' dice differ."""
+    iran = next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Iran")
+    war_card = 13 if kind == ts.RollType.WAR_EVENT else 0
+    keys = {}
+    for side in (ts.Player.US, ts.Player.USSR):
+        base = _rolling(kind, iran, side, card=war_card)
+        k0 = int(ts.keyedev_dice_key(base, 99))
+        keys[int(side)] = k0
+        saved = base.to_save_dict()
+        for field, value, ctx in _NOT_KEYED:
+            other = copy.deepcopy(saved)
+            v = -int(side) if field == "phasing_player" else value
+            (other["ctx_stack"][0] if ctx else other)[field] = v
+            assert int(ts.keyedev_dice_key(ts.state_from_save_dict(other), 99)) == k0, (int(side), field)
+        changed = [("turn", 7, False)]
+        if kind in (ts.RollType.COUP, ts.RollType.REALIGNMENT, ts.RollType.WAR_EVENT):
+            changed.append(("roll_target", iran + 1, True))
+        if kind == ts.RollType.WAR_EVENT:
+            changed.append(("resolving_card", 39, True))
+        for field, value, ctx in changed:
+            other = copy.deepcopy(saved)
+            (other["ctx_stack"][0] if ctx else other)[field] = value
+            assert int(ts.keyedev_dice_key(ts.state_from_save_dict(other), 99)) != k0, (int(side), field)
+    assert keys[int(ts.Player.US)] != keys[int(ts.Player.USSR)]
+
+
+def test_keyed_drops_the_turn_for_the_ussr_only_and_keyedev_for_neither() -> None:
+    """The contrast: keyed's die at a USSR coup is the same at turn 4 and turn 7 (the audit's S-5), its US coup's is
+    not; keyedev's differs for both."""
+    iran = next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Iran")
+    for side, keyed_repeats in ((ts.Player.USSR, True), (ts.Player.US, False)):
+        a = _rolling(ts.RollType.COUP, iran, side)
+        saved = a.to_save_dict()
+        saved["turn"] = 7
+        b = ts.state_from_save_dict(saved)
+        assert (ts.keyed_key(a, 5).rng_state == ts.keyed_key(b, 5).rng_state) == keyed_repeats
+        assert ts.keyedev_dice_key(a, 5) != ts.keyedev_dice_key(b, 5)

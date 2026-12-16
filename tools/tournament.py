@@ -713,12 +713,13 @@ def main():
                         help="The first game pair's deal seed. Searchers and samplers are seeded from the "
                              "deal, so the same entrants with the same seed replay the same games; a "
                              "replicate of a match needs another seed (e.g. 20000).")
-    parser.add_argument("--chance", choices=list(CHANCE_MODES), default="plain",
-                        help="How a match draws its dice and cards. plain (the default, every match before it): each "
-                             "deal's seed starts the engine's own stream, which the two seatings consume apart. "
-                             "keyedev / keyedsym: every step keyed by one world key per deal (bindings/"
-                             "keyed_chance.hpp), so the seatings meet the same dice and cards at the same events -- "
-                             "fewer deals for the same error (the report's paired SE). Recorded in the JSON.")
+    parser.add_argument("--chance", choices=list(CHANCE_MODES), default="keyedev",
+                        help="How a match draws its dice and cards. keyedev (the default since 2026-12-16): every step "
+                             "keyed by one world key per deal (bindings/keyed_chance.hpp), so the two seatings meet "
+                             "the same dice and cards at the same events -- the same expected score as plain, about "
+                             "25%% fewer deals for the same error (the report's paired SE). plain (every match "
+                             "before it): each deal's seed starts the engine's own stream, which the seatings consume "
+                             "apart. keyedsym: keyed by situation instead. Recorded in the JSON.")
     parser.add_argument("--temperature", type=float, default=0.1,
                         help="Sampling temperature for every neural agent. <= 0.05 plays the "
                              "argmax. The default 0.1 samples, which is fine for comparing "

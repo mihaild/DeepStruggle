@@ -423,11 +423,11 @@ web/ui/
      auto-play on, *Cancel* keeps undoing until the decision is the other side's again.
      `ActionHud.onRerender` re-applies badges after the HUD redraws itself (the die selector).
    - **Search.** The section's search radios (`#mode-opponent`) choose the policy's argmax (`search=policy`) or the **rollout root**
-     (`search=rollout:k:worlds:horizon:rule:stop:leaf[:keyed|keyed2|keyedsym][:aligned][:box4][:beliefN][:race<n>]`, always written with every field --
+     (`search=rollout:k:worlds:horizon:rule:stop:leaf[:keyed|keyed2|keyedsym|keyedev][:aligned][:box4][:beliefN][:race<n>]`, always written with every field --
      `analysis/rollout_spec.ts`, the grammar without the engine, which the leaderboard page reads too). Its spec is the
      default search -- the Hugging Face repo's `models.json` `default_search` (`tools/publish_hf.py default --player`),
-     read once with the default model (`defaultHfCatalog`), else the built-in `DEFAULT_ROLLOUT`, the corrected keyed root
-     `4:32:4:z2:earlier:own:keyed:aligned:box4` -- or one from the URL, or what the **search settings** (`#search-settings`,
+     read once with the default model (`defaultHfCatalog`), else the built-in `DEFAULT_ROLLOUT`, the corrected root with
+     each chance event keyed by itself `4:32:4:z2:earlier:own:keyedev:aligned:box4` (since 2026-12-16; `:keyed` before) -- or one from the URL, or what the **search settings** (`#search-settings`,
      one field per spec field, a change the setting at once, Default back to the default search) say. A bare
      `search=rollout` from an older link is `DEFAULT_ROLLOUT`; a spelled-out spec turns on only the switches it names.
      The leaderboard's `play` links name each player's search (`player_spec.workbench_search`). The engine's own batch
@@ -439,7 +439,8 @@ web/ui/
      settings' one Chance selector picks shared, keyed, keyed2 or keyedsym and `:keyed:keyed2` parses as
      `:keyed2`, `tests/web/test_rollout_spec.py`), `:keyedsym` (chance=keyedsym, keyed's USSR packing on
      both sides, the sides keyed apart; the wasm reset's keyed=3; it implies keyed too, and a spec naming
-     both `:keyed2` and `:keyedsym` does not parse) and `:belief[N]` (belief=N, 2,048 hands by default: the worlds dealt
+     both `:keyed2` and `:keyedsym` does not parse), `:keyedev` (chance=keyedev, the default: each chance event keyed by
+     itself, the same fields for both sides; the wasm reset's keyed=4; exclusive with keyed2 and keyedsym) and `:belief[N]` (belief=N, 2,048 hands by default: the worlds dealt
      from the policy-likelihood belief over the opponent's hand, `bindings/belief.hpp`, the same C++
      as Python's) and `:race<n>` (race=n: every candidate on the first n worlds, the rest only for the
      network's move and the challengers not trailing it, `RolloutBatch::race`; with a belief, the

@@ -221,7 +221,7 @@ def test_the_page_searches_with_the_rollout_root_as_python_does(browser: Any, se
     s = a["search"]
     assert s["kind"] == "rollout" and s["spec"] == {"k": 3, "worlds": 2, "horizon": 1, "rule": "z2", "stop": "earlier", "leaf": "own",
                                                    "keyed": False, "keyed2": False, "keyedsym": False,
-                                                   "aligned": False, "box4": False,
+                                                   "keyedev": False, "aligned": False, "box4": False,
                                                    "belief": 0, "race": 0}
     assert s["pick"] in s["candidates"] and s["candidates"][0] == a["policy"]["argmax_idx"]
     assert s["worlds"] == 2 and len(s["q"]) == len(s["candidates"]) == 3
@@ -753,7 +753,7 @@ def test_the_leaderboard_switches_to_the_playdek_estimate(browser: Any, static_s
 
 #: The workbench's built-in default search (analysis/rollout_spec.ts DEFAULT_ROLLOUT), spelled out: what a
 #: page that cannot read the repo's default plays.
-BUILTIN_SEARCH = "rollout:4:32:4:z2:earlier:own:keyed:aligned:box4"
+BUILTIN_SEARCH = "rollout:4:32:4:z2:earlier:own:keyedev:aligned:box4"
 
 
 def _leaderboard_data() -> Tuple[Dict[str, Any], str, Set[str]]:
@@ -916,6 +916,7 @@ def test_every_leaderboard_search_reads_in_the_workbench_as_python_wrote_it(brow
             searches[ws] = {"k": spec.k, "worlds": spec.worlds, "horizon": spec.horizon, "rule": spec.rule,
                             "stop": spec.stop, "leaf": spec.leaf, "keyed": spec.chance == "keyed",
                             "keyed2": spec.chance == "keyed2", "keyedsym": spec.chance == "keyedsym",
+                            "keyedev": spec.chance == "keyedev",
                             "aligned": spec.aligned, "box4": spec.box4, "belief": spec.belief,
                             "race": spec.race}
     assert searches

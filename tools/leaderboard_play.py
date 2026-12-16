@@ -54,9 +54,10 @@ def _git(*args: str) -> str:
 
 
 def plan_pairs(board: Board, epoch: str, players: Sequence[str], opponents: Optional[Sequence[str]],
-               round_robin: bool, base_seed: Optional[int],
-               chance: str = "plain") -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
-    """(pairs to play, pairs skipped as already recorded). Unordered pairs, each once."""
+               round_robin: bool, base_seed: Optional[int]) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
+    """(pairs to play, pairs skipped as already recorded). Unordered pairs, each once. A pairing recorded at a seed
+    under any chance counts as recorded there: another chance plays other dice but the same deals, so a second record
+    at that seed would pool games correlated by their deals (another seed plays other deals)."""
     wanted: List[Tuple[str, str]] = []
     seen: Set[Tuple[str, str]] = set()
 
@@ -76,8 +77,6 @@ def plan_pairs(board: Board, epoch: str, players: Sequence[str], opponents: Opti
                 add(x, y)
     recorded: Dict[Tuple[str, str], Set[int]] = {}
     for r in board.matches.get(epoch, []):
-        if r.get("chance", "plain") != chance:
-            continue        # another chance plays other games: not a repeat
         recorded.setdefault((min(r["a"], r["b"]), max(r["a"], r["b"])), set()).add(int(r["base_seed"]))
     play, skipped = [], []
     for x, y in wanted:
@@ -104,8 +103,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--games-per-side", type=int, default=1000)
     ap.add_argument("--base-seed", type=int, default=None,
                     help="first deal seed (default 10000); give an unused one to add games to a recorded pairing")
-    ap.add_argument("--chance", choices=list(CHANCE_MODES), default="plain",
-                    help="tools/tournament.py --chance; recorded in each record when not plain")
+    ap.add_argument("--chance", choices=list(CHANCE_MODES), default="keyedev",
+                    help="tools/tournament.py --chance (default keyedev since 2026-12-16; plain is every record "
+                         "before it); recorded in each record when not plain")
     ap.add_argument("--batch-chunk-size", type=int, default=1000)
     ap.add_argument("--pack-pairs", type=int, default=25)
     ap.add_argument("--progress-every", type=float, default=600.0,
@@ -138,7 +138,7 @@ def _run(a: argparse.Namespace) -> int:
         if pid not in board.players:
             raise LeaderboardError(f"player {pid!r} is not registered (tools/leaderboard.py add-player)")
 
-    pairs, skipped = plan_pairs(board, a.epoch, a.players, a.opponents, a.round_robin, a.base_seed, a.chance)
+    pairs, skipped = plan_pairs(board, a.epoch, a.players, a.opponents, a.round_robin, a.base_seed)
     for x, y in skipped:
         print(f" already recorded, skipped: {x} vs {y}")
     if not pairs:

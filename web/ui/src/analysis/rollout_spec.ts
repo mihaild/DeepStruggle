@@ -2,8 +2,9 @@
  * The rollout root's spec and its `search=` grammar, apart from the search itself (rollout.ts, which
  * needs the engine and the model): the leaderboard page reads specs too, without either.
  *
- * `rollout:k:worlds:horizon:rule[:stop][:leaf][:keyed|keyed2|keyedsym][:aligned][:box4][:belief[N]][:race<n>]` is the
- * leaderboard's rollout player: `keyed` is chance=keyed, `keyed2` chance=keyed2, `keyedsym` chance=keyedsym, `belief` belief=N
+ * `rollout:k:worlds:horizon:rule[:stop][:leaf][:keyed|keyed2|keyedsym|keyedev][:aligned][:box4][:belief[N]][:race<n>]` is
+ * the leaderboard's rollout player: `keyed` is chance=keyed, `keyed2` chance=keyed2, `keyedsym` chance=keyedsym, `keyedev`
+ * chance=keyedev, `belief` belief=N
  * (2,048 hands with no count), `race<n>` race=n (every candidate on the first n worlds, the rest only for
  * the network's move and the challengers not trailing it). tools/lib/player_spec.py's `workbench_search` writes a leaderboard player in it, every field
  * spelled out, as rolloutParam does.
@@ -28,6 +29,10 @@ export interface RolloutSpec {
    *  neither side's draws see the turn or action round, the sides keyed apart by their own word. It implies keyed
    *  and excludes keyed2, so a parsed spec sets at most one of keyed, keyed2 and keyedsym. */
   keyedsym: boolean;
+  /** keyedev (keyed_chance.hpp's `ev`): each chance event keyed by itself -- a die by its event and occurrence this
+   *  turn, a random pick and a deal by card priority -- the same fields for both sides. Exclusive with keyed2 and
+   *  keyedsym; a parsed spec sets at most one of keyed, keyed2, keyedsym and keyedev. */
+  keyedev: boolean;
   /** Every candidate's horizon counted from the end of the mover's own action round, the headline one boundary. */
   aligned: boolean;
   /** The opponent's headline revealed by Space Race box 4 kept in every world. */
@@ -45,11 +50,13 @@ export interface RolloutSpec {
 export const STOPS = ["boundaries", "turn", "later", "earlier", "predeal", "earlier_predeal"] as const;
 export const LEAVES = ["mover", "decider", "own"] as const;
 
-/** The best 32-world player on the leaderboard (owner, 2026-10-21): the corrected keyed root,
- *  rollout(k=4,worlds=32,horizon=4,rule=z2,stop=earlier,leaf=own,chance=keyed,aligned=true,box4=true). */
+/** The built-in default search: the corrected keyed root (owner, 2026-10-21) with each chance event keyed by itself
+ *  since 2026-12-16 (owner: keyedev level with keyed against Ames, and symmetric between the sides),
+ *  rollout(k=4,worlds=32,horizon=4,rule=z2,stop=earlier,leaf=own,chance=keyedev,aligned=true,box4=true). A link that
+ *  spells its spec out keeps its own chance. */
 export const DEFAULT_ROLLOUT: RolloutSpec = { k: 4, worlds: 32, horizon: 4, rule: "z2", stop: "earlier", leaf: "own",
-                                             keyed: true, keyed2: false, keyedsym: false, aligned: true, box4: true, belief: 0,
-                                             race: 0 };
+                                             keyed: false, keyed2: false, keyedsym: false, keyedev: true, aligned: true,
+                                             box4: true, belief: 0, race: 0 };
 /** ai/search/rollout_root.py's `belief` with no count. */
 export const DEFAULT_BELIEF_HANDS = 2048;
 
@@ -90,7 +97,7 @@ export function ruleAccepted(rule: string): boolean {
   return rest === "" || strtodWhole(rest) > 0;
 }
 
-/** "rollout" or "rollout:k:worlds:horizon:rule[:stop][:leaf][:keyed|keyed2|keyedsym][:aligned][:box4][:belief[N]][:race<n>]", an omitted field the
+/** "rollout" or "rollout:k:worlds:horizon:rule[:stop][:leaf][:keyed|keyed2|keyedsym|keyedev][:aligned][:box4][:belief[N]][:race<n>]", an omitted field the
  *  built-in default's; null otherwise. "rollout" alone is DEFAULT_ROLLOUT, the default when this page was
  *  built -- links written before the default moved to the Hugging Face repo keep their meaning. */
 export function parseRolloutParam(s: string | null): RolloutSpec | null {
@@ -108,7 +115,8 @@ export function parseRolloutParam(s: string | null): RolloutSpec | null {
   const spec: RolloutSpec = {
     k: num(1, DEFAULT_ROLLOUT.k, 1), worlds: num(2, DEFAULT_ROLLOUT.worlds, 1),
     horizon: num(3, DEFAULT_ROLLOUT.horizon, 0), rule: parts.length > 4 && parts[4] ? parts[4] : DEFAULT_ROLLOUT.rule,
-    stop: DEFAULT_ROLLOUT.stop, leaf: DEFAULT_ROLLOUT.leaf, keyed: false, keyed2: false, keyedsym: false, aligned: false, box4: false, belief: 0,
+    stop: DEFAULT_ROLLOUT.stop, leaf: DEFAULT_ROLLOUT.leaf, keyed: false, keyed2: false, keyedsym: false, keyedev: false,
+    aligned: false, box4: false, belief: 0,
     race: 0,
   };
   // The trailing fields are told apart by value, as the Python spec does.
@@ -121,6 +129,7 @@ export function parseRolloutParam(s: string | null): RolloutSpec | null {
     else if (p === "keyed") spec.keyed = true;
     else if (p === "keyed2") spec.keyed2 = true;
     else if (p === "keyedsym") spec.keyedsym = true;
+    else if (p === "keyedev") spec.keyedev = true;
     else if (p === "aligned") spec.aligned = true;
     else if (p === "box4") spec.box4 = true;
     else if (b) spec.belief = b[1] ? Number(b[1]) : DEFAULT_BELIEF_HANDS;
@@ -129,8 +138,8 @@ export function parseRolloutParam(s: string | null): RolloutSpec | null {
   }
   // keyed2 and keyedsym are keyed chance with their own packings, so `:keyed:keyed2` is the one search keyed2
   // spells alone (keyedsym likewise); the two packings exclude each other.
-  if (spec.keyed2 && spec.keyedsym) return null;
-  if (spec.keyed2 || spec.keyedsym) spec.keyed = false;
+  if (Number(spec.keyed2) + Number(spec.keyedsym) + Number(spec.keyedev) > 1) return null;
+  if (spec.keyed2 || spec.keyedsym || spec.keyedev) spec.keyed = false;
   if ([spec.k, spec.worlds, spec.horizon].some(v => Number.isNaN(v))) return null;
   if (spec.race && !(spec.race > 0 && spec.race < spec.worlds)) return null;
   if (!ruleAccepted(spec.rule)) return null;
@@ -141,14 +150,15 @@ export function parseRolloutParam(s: string | null): RolloutSpec | null {
  *  becomes (the default is the Hugging Face repo's, and changes there). */
 export function rolloutParam(spec: RolloutSpec): string {
   return `rollout:${spec.k}:${spec.worlds}:${spec.horizon}:${spec.rule}:${spec.stop}:${spec.leaf}`
-    + (spec.keyed2 ? ":keyed2" : spec.keyedsym ? ":keyedsym" : spec.keyed ? ":keyed" : "") + (spec.aligned ? ":aligned" : "") + (spec.box4 ? ":box4" : "")
+    + (spec.keyed2 ? ":keyed2" : spec.keyedsym ? ":keyedsym" : spec.keyedev ? ":keyedev" : spec.keyed ? ":keyed" : "")
+    + (spec.aligned ? ":aligned" : "") + (spec.box4 ? ":box4" : "")
     + (spec.belief ? `:belief${spec.belief}` : "") + (spec.race ? `:race${spec.race}` : "");
 }
 
 /** The same search: every field equal. */
 export function specEqual(a: RolloutSpec, b: RolloutSpec): boolean {
   return a.k === b.k && a.worlds === b.worlds && a.horizon === b.horizon && a.rule === b.rule && a.stop === b.stop
-    && a.leaf === b.leaf && a.keyed === b.keyed && a.keyed2 === b.keyed2 && a.keyedsym === b.keyedsym && a.aligned === b.aligned && a.box4 === b.box4 && a.belief === b.belief
+    && a.leaf === b.leaf && a.keyed === b.keyed && a.keyed2 === b.keyed2 && a.keyedsym === b.keyedsym && a.keyedev === b.keyedev && a.aligned === b.aligned && a.box4 === b.box4 && a.belief === b.belief
     && a.race === b.race;
 }
 

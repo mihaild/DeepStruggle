@@ -566,9 +566,10 @@ tools/tournament.py --pool-parts parts/part-*.json --output-json data/reports/po
 
 ### E. Chance: `--chance {plain,keyedev,keyedsym}` and the paired error
 
-Every deal is played from both seats from one seed. `--chance plain` (the default, every match before it) starts
+Every deal is played from both seats from one seed. `--chance plain` (every match before 2026-12-16) starts
 the engine's own stream from that seed; the two seatings consume it apart once their play differs, so their dice
-part almost at once. `--chance keyedev` keys every real step of the runner (`VectorizedBatchRunner.set_chance`,
+part almost at once. `--chance keyedev` (**the default since 2026-12-16**, also of `tools/leaderboard_play.py`; the
+library calls -- `run_massive_tournament`, `BatchMatchRunner`, the trainer's snapshot evals -- stay plain) keys every real step of the runner (`VectorizedBatchRunner.set_chance`,
 [`bindings/keyed_chance.hpp`](../bindings/keyed_chance.hpp)) by one world key per deal, `ts.match_world_key(pair
 seed)` -- the seed in a hash domain of its own, held in the runner, never in the state: a die by its event, a random
 pick and a deal by card priority -- so the seatings meet the same dice and cards wherever the event is the same, and
@@ -580,6 +581,17 @@ only; the chance is recorded in the JSON (`chance`, top level and per matchup), 
 The head-to-head report and JSON now give A's score with two errors (`matchup.score`): `se_deals`, over the deals
 (each deal's two games one observation -- they correlate, about -0.16 under plain seeding and -0.3 keyed, so this is
 the honest one) and `se_games`, as if the 2N games were independent; `deal_scores` holds each deal's two scores.
+
+**Against earlier plain records.** A single game has the same law under either chance, so a keyedev match has the
+plain match's expected score (measured: R226's close and base matchups, 2 x 2,000 deals each, keyed - plain
+-0.0003 +- 0.007 pooled over two seeds) with a smaller error -- about 25% fewer deals for plain's paired SE. A
+keyedev result is compared with a plain one as two measurements of the same quantity; only their errors differ. In
+the leaderboard (§2b) a keyed record is a pairing of its own at its seed (its `chance` field is part of the
+pairing's key), the fit pools it with the pair's plain records as games between the same two players -- the same
+expectation, so no bias -- and its seat counts enter as independent games, as every record's do (the fit's errors
+treat games as independent, which overstates them: a deal's two games correlate negatively, more so keyed).
+`leaderboard_play` skips (or, with `--base-seed`, refuses) a pairing already recorded at that seed under any
+chance: the same seed deals the same hands, and a second record there would pool games correlated by their deals.
 
 ---
 
@@ -608,7 +620,9 @@ it; `chance=keyed` keeps the original packing, so every keyed player recorded be
 side in a player field hides the turn and action round from the key (and, when it decides or rolls, the
 higher context fields), so a coup's die does not depend on when it is rolled -- "coup X now, Y later"
 and "Y now, X later" draw alike -- and one more word, the player fields as bytes, keeps the US's
-situations apart from the USSR's.
+situations apart from the USSR's. `chance=keyedev` keys each chance event by itself (a die by its event and
+occurrence, a pick and a deal by card priority), the same fields for both sides -- the site's default search since
+2026-12-16 (`tests/bindings/test_keyedev.py` holds its laws and its symmetry).
 
 **A per-side network** (A39 / A40, `--ladder-side-nets`; A38, `--ladder-side-heads`) is two independent models,
 whose critics are never compared (owner, 2026-11-26). Every searcher observes each position from the side that
