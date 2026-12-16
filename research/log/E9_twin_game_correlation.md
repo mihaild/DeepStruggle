@@ -72,5 +72,35 @@ staying close), not for a training baseline. To be measured before anything chan
 difference between the search's top two candidates at 64 worlds, and the correlation between the two games of a
 seat-swapped pair in a greedy match of two close networks.
 
+### The new mode, `keyedev`: the coupling is real and buys little (2026-12-16)
+
+Built and tested by the running session on a branch, not merged, no engine change. Dice are keyed by the event
+alone (a 4-Ops and a 3-Ops coup at one country roll the same die), the three random picks by a per-card
+priority, deals by two priorities with a uniform shuffle's law. Tests: no two dice of one game share a key
+(645,020 dice and 22,897 picks over 14,000 network games, none repeated); dice, picks and deals uniform across
+20,000 worlds, two occurrences of a pick independent (Grain Sales against a fixed hand of six: 3,282 to 3,389
+each); one game under the mode plays as under plain seeds (10,000 games each: US wins 48.33% against 48.34%);
+the existing modes bit for bit. Not coupled: Our Man in Tehran's draws, Ask Not's redraws, a pick fired inside
+another pick's step.
+
+| | one shared stream | `keyed` (the site's search) | `keyedsym` | `keyedev` |
+|:---|---:|---:|---:|---:|
+| twins from the start: correlation of the result | 0.083 | 0.192 | 0.235 | **0.285 ± 0.022** |
+| the same die at the same event | 31% | 36% | 47% | 100% |
+| a dealt card also dealt to the twin | 19.6% | 67.4% | 67.4% | 84.7% |
+| residual beyond the critic, turns 1 / 4 / 8 | | | 0.20 / 0.23 / 0.33 | 0.24 / 0.25 / 0.36 |
+
+* **Search** (320 turn-8 positions, 1,024 worlds a mode): the variance of the difference between the top two
+  candidates is 0.0845 under `keyedev` against 0.0926 under `keyedsym` and 0.0944 under `keyed` -- worth 1.10
+  times the worlds (95% interval 1.04 to 1.17). The pick's agreement with a many-world reference at 64 worlds
+  is 0.82 to 0.83 under all three, not told apart.
+* **Matches** (greedy, each deal from both seats, 2,000 deals): the correlation between a deal's two games,
+  seen from one network, is -0.16 to -0.18 with today's shared stream and -0.29 to -0.34 with either keyed mode
+  (R226's last network against its 38,400M one, and against the base's last). The standard error of a
+  2,000-deal match falls from 0.0071 to 0.0064-0.0066: the same error from about 1,600 to 1,700 deals.
+  `keyedsym` and `keyedev` are not told apart there.
+* My expectation that a greedy pair would stay close enough to cancel most of the deal's luck was wrong: a
+  keyed match saves 15 to 20% of the deals, no more.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
