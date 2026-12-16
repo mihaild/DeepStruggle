@@ -18,7 +18,7 @@ runs, and compares against a golden file:
   results / owners, pre-deal rows) -- the bytes a trainer iteration would store from this game stream;
 * per before-roll node, the number of outcome rows stored and the number of distinct outcome states the enumeration met
   (`ts.roll_chain`), as histograms. The second is what P65 moved (and what crashed the run): it is pinned too, and
-  bounded by the rules' 72 (`_RULES_MAX_OUTCOMES`) whatever the golden says.
+  bounded by kMaxCompoundOutcomes (`_MAX_OUTCOMES`; no legal chain comes near it once merged) whatever the golden says.
 
 The policy draws from numpy, not a network, so the file holds on any machine the observation golden holds on
 (tests/engine_logic/test_observation_golden.py) -- a full trainer iteration's hashes depend on torch's CPU kernels and
@@ -52,14 +52,16 @@ GOLDEN = pathlib.Path(__file__).resolve().parent / "trainer_identity.golden.json
 _SEED = 20261216
 _ENVS = 16
 _STEPS = 400
-#: The most distinct outcome states one compound chance node can have by the rules, merged across the turn record
-#: (chance_outcomes.hpp). Per die: a coup at most 6, a realignment at most 11, the Summit 3, the Olympic Games, a war,
-#: a trap escape and a space attempt 2 each (a game end counts once per result). A coup or realignment only opens a
-#: chain (it follows a decision); later dice come from rolling headlines or forced steps, at most kMaxRollChain = 4 in
-#: all. The worst legal chain: a headline coup -> the Summit headline -> both sides' forced trap escapes at action
-#: round 1 = 6 x 3 x 2 x 2 = 72 (an action round's realignment -> owed war -> forced trap = 44). Not 66: that was one
-#: realignment x one war counted per face, before the merge.
-_RULES_MAX_OUTCOMES = 72
+#: The cap on distinct outcome states per compound chance node (chance_outcomes.hpp's kMaxCompoundOutcomes, 512).
+#: Merged across the turn record, a die has at most 11 (a realignment), 6 (a coup), 3 (the Summit) or 2 (the Olympic
+#: Games, a war, a trap escape, a space attempt) outcomes. A chain is at most the two headlines' dice and then both sides'
+#: forced trap escapes (a trapped player with one eligible discard), or an action round's coup / realignment, its owed
+#: war and the opponent's forced trap escape; a realignment or coup only opens one (it follows a choice), and a Summit
+#: winner's DEFCON choice ends it. So a legal chain stays below 11 x 11 x 2 x 2 = 484 however the headlines combine (a
+#: headline realignment -> a war headline -> both trap escapes, 11 x 2 x 2 x 2 = 88, is the largest built from rolls
+#: seen in play; the most measured, 2026-12-16, is 33 in 14M decisions of network play). Before the merge the record
+#: made every face its own state: 11 x 6 x 6 = 396 measured, 11 x 6 x 6 x 6 = 2,376 possible -- the width run's crash.
+_MAX_OUTCOMES = int(ts.MAX_COMPOUND_OUTCOMES)
 
 
 class _Digests:
@@ -166,8 +168,8 @@ def test_the_trainers_stored_rows_are_the_golden_ones() -> None:
     states = {int(k): v for k, v in got["states_per_node"].items()}
     # The walk on a copy met every node the runner stored outcomes for, and never fewer states than stored rows.
     assert sum(rows.values()) == sum(states.values()) > 0
-    assert max(rows) <= max(states) <= _RULES_MAX_OUTCOMES, (
-        "a chance node has more distinct outcome states than the rules allow: bytes the rules never read split its "
+    assert max(rows) <= max(states) <= _MAX_OUTCOMES, (
+        "a chance node has more distinct outcome states than kMaxCompoundOutcomes: bytes the rules never read split its "
         f"outcomes (the P65 turn record did; chance_outcomes.hpp); states per node {states}")
     want = json.loads(GOLDEN.read_text())
     assert got["states_per_node"] == want["states_per_node"], (
