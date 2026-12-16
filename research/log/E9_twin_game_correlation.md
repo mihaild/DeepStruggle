@@ -124,5 +124,33 @@ set.
 
 Merged behind its flag, the K1 bank rewritten on the new build identical row for row; no player changes mode.
 
+### Keyed chance for the real games of a match (owner's go, 2026-12-16; built, not merged)
+
+`tools/tournament.py --chance {plain, keyedev, keyedsym}`: a deal's two seatings share one world key, held in
+the runner and never in the state; the default stays plain. With the flag off a 4,000-game match is identical
+game for game to the build before.
+
+* **No player can foresee the real dice.** After every keyed step the state's visible random stream is
+  overwritten with the deal's own plain stream, and every searcher draws its worlds' keys from its own
+  generator. Measured: the first die a search world rolls after the root's move agrees with the die the real
+  game then rolls at 0.1672 of 27,563 under keyed chance and 0.1684 of 25,755 under plain -- one in six, both.
+* **A match's report now carries an error bar.** Until now an ordinary head-to-head printed none. It prints the
+  paired standard error over deals, the one that assumes independent games, and the correlation between a
+  deal's two seatings.
+* **The test, greedy, 2,000 deals a side, through the tool:**
+
+| match | seeding | score | paired s.e. | s.e. if independent | correlation of the two seatings | deals for plain's error |
+|:---|:---|---:|---:|---:|---:|---:|
+| R226 40,000M against its 38,400M | plain | 0.5078 | 0.0072 | 0.0078 | -0.158 | 2,000 |
+| | keyed | 0.4938 | 0.0062 | 0.0079 | -0.369 | 1,504 |
+| R226 40,000M against the base's 30,400M | plain | 0.5365 | 0.0075 | 0.0078 | -0.096 | 2,000 |
+| | keyed | 0.5334 | 0.0065 | 0.0078 | -0.321 | 1,506 |
+
+  A keyed match gives plain's error from about 1,500 deals, a quarter fewer.
+* **One thing to watch.** In the close match the keyed score is 1.4 points lower (1.5 standard errors), and the
+  scratch harness, on other seeds, also had it about a point lower: some 1.8 standard errors together. A single
+  game under the mode has the plain law by test, so the two expectations should be equal; a replicate on another
+  seed would settle whether this is noise.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
