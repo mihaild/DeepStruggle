@@ -173,5 +173,11 @@ pending roll from the key, so the USSR's draws can reuse one die across turns in
 mode is to be shown to treat the two sides alike, and the old notes searched for any other difference between
 the sides in the search.
 
+**The replicate: the gap was noise.** The close match again on a fresh seed, 2,000 deals a side: plain 0.4995
+(paired s.e. 0.0074), keyed 0.5130 (0.0063) -- the keyed score 1.35 points higher this time, where it was 1.40
+lower in the first. Pooled over the two runs the difference is -0.03 ± 0.68 points, and -0.35 ± 0.55 with the
+scratch run as a third. The two seedings are on par, and the keyed one again gives plain's error from about
+1,450 deals, 27% fewer; it becomes the default for matches.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
