@@ -425,6 +425,26 @@ are cited from elsewhere; keep them.
   (`tests/bindings/test_keyed_chance.py` pins them); the leaderboard's behaviour digest
   (`tools/lib/engine_behaviour.py`) does not play keyedsym.
   `ts.keyed_key(state, key, keyed2=False, keyedsym=False)` is the keying step, for references and tests.
+  **keyedev** (`RolloutBatch(keyedev=True)`, the rollout agent string's `:keyedev`, `ts.keyed_step(...,
+  keyedev=True)`; the owner, 2026-12-16; `keyed_chance.hpp`'s `ev`): no situation at all -- each chance
+  EVENT keyed by itself, for the search and evaluation matches, not as a training baseline. A die: the
+  stream reset to hash(world key, roll kind, the event's fields, turn, occurrence), the fields a coup's or
+  realignment's (target, roller), a war's (card, target, roller), a space attempt's or trap escape's (roller),
+  the Olympics' (sponsor), the Summit's none -- never the card or Ops, the steps left or the action round, so
+  a 4-Ops and a 3-Ops coup at one country roll the same die -- and the occurrence the count of this turn's
+  earlier record entries (`GameState::turn_record`) the same event could have written (a superset per kind,
+  so two dice of one event always differ; under an overflowed record a hash of the whole state stands in).
+  A random pick from a hand (Five Year Plan, Terrorism, Grain Sales): the candidate of lowest priority
+  hash(world key, event, turn, occurrence, card), realised through rng_state by inverting SplitMix64 -- the
+  candidate list is read off the engine, one probe step per index -- so two continuations take the same card
+  whenever both hold it, uniformly over the candidates across worlds. A deal: per deck segment (the deck, and
+  after a mid-deal reshuffle the pile) the top cards by priority(world, turn dealt, segment, card), split
+  between the hands by a second priority, through the forced-deal slots at the step that deals: exactly a
+  uniform shuffle's law, and a missing card costs one replacement. Only an event-keyed stream decides what one
+  seed cannot fix: Our Man in Tehran's and Ask Not's deck draws, and a pick fired inside another's step (Five
+  Year Plan discarding Grain Sales, two picking headlines resolving together); `ts.keyedev_stats()` counts
+  them. Not in the playout labeller or the web build. `tests/bindings/test_keyedev.py` holds the laws
+  (uniform dice, picks and deals, no shared key in fuzzed play, the plain game distribution).
 - **The oracle's worlds** (`RolloutBatch(oracle=True)`, `ts.determinize(..., keep_hand=True)`; the
   rollout agent string's `:oracle`): every world keeps the opponent's true hand and reshuffles only
   the draw deck, so the deck order, the dice and an unrevealed headline stay unknown. Not a

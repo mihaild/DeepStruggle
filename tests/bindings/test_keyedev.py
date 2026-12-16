@@ -1,0 +1,445 @@
+"""keyedev: each chance event keyed by itself (bindings/keyed_chance.hpp, namespace `ev`; the owner, 2026-12-16).
+
+A die is keyed by (world key, roll kind, the event's own fields, turn, occurrence this turn) -- never the card or
+Ops of a coup, the steps left or the action round; a random pick from a hand takes the candidate of lowest
+priority hash(world key, event, turn, occurrence, card); a deal deals the top cards of each deck segment by one
+priority per (world, deal epoch, card) and splits them by a second. The tests hold it to what the owner asked:
+no two distinct events of a game share a key, every die / pick / deal has exactly the law of the plain stream
+across world keys, the same card is taken whenever both continuations hold it, and a single continuation plays
+the plain game distribution.
+"""
+from __future__ import annotations
+
+import collections
+import copy
+import itertools
+import math
+import random
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import numpy as np
+import pytest
+import ts_engine as ts
+
+from bindings.ts_env import legal_mask
+
+M64 = (1 << 64) - 1
+GRAIN_SALES, FIVE_YEAR_PLAN, TERRORISM = 67, 5, 92
+PICK_EVENTS = (FIVE_YEAR_PLAN, TERRORISM, GRAIN_SALES)
+HAND = {ts.Player.US: (ts.CardLocation.HAND_US_KNOWN, ts.CardLocation.HAND_US_UNKNOWN),
+        ts.Player.USSR: (ts.CardLocation.HAND_USSR_KNOWN, ts.CardLocation.HAND_USSR_UNKNOWN)}
+
+
+def _splitmix(state: int) -> int:
+    z = (state + 0x9E3779B97F4A7C15) & M64
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & M64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & M64
+    return z ^ (z >> 31)
+
+
+def _chi2_p(observed: np.ndarray, expected: np.ndarray, df: Optional[int] = None) -> float:
+    """Upper tail of Pearson's chi-square (Wilson-Hilferty), enough to tell uniform from not."""
+    stat = float(((observed - expected) ** 2 / expected).sum())
+    k = observed.size - 1 if df is None else df
+    z = ((stat / k) ** (1 / 3) - (1 - 2 / (9 * k))) / math.sqrt(2 / (9 * k))
+    return 0.5 * math.erfc(z / math.sqrt(2))
+
+
+def _hand(s: ts.GameState, side: Any) -> Set[int]:
+    return {c for c in range(1, 111) if s.get_card_location(c) in HAND[side]}
+
+
+class _Game:
+    """A random-play game under keyedev, every step logged: the dice (event and key) and the picks."""
+
+    def __init__(self, seed: int, world: int) -> None:
+        self.s = ts.GameState()
+        ts.Engine.init_game(self.s, seed)
+        self.rnd = random.Random(seed)
+        self.world = world
+        self.dice: List[Tuple[Any, ...]] = []
+        self.dice_keys: List[int] = []
+        self.picks: List[Tuple[int, int, int]] = []
+
+    def _step(self, action: int) -> bool:
+        s = self.s
+        ev = ts.keyedev_dice_event(s)
+        if ev is not None:
+            self.dice.append(ev)
+            self.dice_keys.append(int(ts.keyedev_dice_key(s, self.world)))
+        n0, turn = len(s.turn_record()), int(s.turn)
+        occ = {e: int(ts.keyedev_pick_occurrence(s, e)) for e in PICK_EVENTS}
+        took = ts.keyed_step(s, self.world, action, keyedev=True)
+        if took and int(s.turn) == turn:
+            seen: Set[int] = set()
+            for e in s.turn_record()[n0 + 1:]:
+                if e[0] == int(ts.DecisionType.SELECT_CARD) and e[5] in PICK_EVENTS and e[5] not in seen:
+                    seen.add(e[5])           # one key per pick event and step (a second card is its next)
+                    self.picks.append((e[5], turn, occ[e[5]]))
+        return took
+
+    def play(self, max_plies: int = 5000) -> "_Game":
+        for _ in range(max_plies):
+            if ts.Engine.is_terminal(self.s):
+                break
+            if self._step(-1):
+                continue
+            m = legal_mask(self.s, False, 0)
+            assert self._step(int(self.rnd.choice(np.flatnonzero(m).tolist())))
+        return self
+
+
+def test_keyedev_is_exclusive_with_the_situation_packings() -> None:
+    s = ts.GameState()
+    ts.Engine.init_game(s, 1)
+    with pytest.raises(ValueError, match="exclusive"):
+        ts.keyed_step(s, 1, -1, keyed2=True, keyedev=True)
+    with pytest.raises(ValueError, match="exclusive"):
+        ts.RolloutBatch(keyedsym=True, keyedev=True)
+
+
+@pytest.mark.parametrize("keyed2,keyedsym", [(False, False), (True, False), (False, True)])
+def test_keyed_step_under_a_situation_packing_is_keyed_key_then_the_step(keyed2: bool, keyedsym: bool) -> None:
+    """The situation modes are untouched: keyed_step is the old keyed_key followed by the step, bit for bit."""
+    rnd = random.Random(5)
+    a, b = ts.GameState(), ts.GameState()
+    ts.Engine.init_game(a, 9)
+    ts.Engine.init_game(b, 9)
+    for _ in range(3000):
+        if ts.Engine.is_terminal(a):
+            break
+        b = ts.keyed_key(b, 77, keyed2, keyedsym)
+        if ts.keyed_step(a, 77, -1, keyed2=keyed2, keyedsym=keyedsym):
+            assert ts.Engine.auto_advance_step(b, 1) == 1
+        else:
+            assert ts.Engine.auto_advance_step(b, 1) == 0
+            act = int(rnd.choice(np.flatnonzero(legal_mask(a, False, 0)).tolist()))
+            b = ts.keyed_key(b, 77, keyed2, keyedsym)
+            assert ts.keyed_step(a, 77, act, keyed2=keyed2, keyedsym=keyedsym)
+            assert ts.Engine.try_step_flat(b, act, False)
+        assert bytes(a.raw_bytes()) == bytes(b.raw_bytes())
+
+
+def test_no_two_chance_events_of_a_game_share_a_key() -> None:
+    """Over 1,500 fuzzed games: every die's event (kind, roller, target, card, turn, occurrence) and key, and every
+    pick's (event, turn, occurrence), is new within its game -- and every pick and deal was realised as planned."""
+    ts.keyedev_reset_stats()
+    collisions = repeats = 0
+    for g in range(1500):
+        game = _Game(g + 1, 1000 + g).play()
+        collisions += len(game.dice) - len(set(game.dice)) + len(game.dice_keys) - len(set(game.dice_keys))
+        collisions += len(game.picks) - len(set(game.picks))
+        repeats += sum(1 for e in game.dice if e[5] > 0)
+    st = ts.keyedev_stats()
+    assert collisions == 0
+    assert repeats > 100                     # events repeated within a turn do occur, and are told apart
+    assert st["picks"] > 100 and st["deals"] > 1000
+    assert st["pick_misses"] == 0 and st["deal_misses"] == 0
+
+
+def _rolling(kind: Any, target: int, roller: Any, card: int = 0, ops: int = 3) -> ts.GameState:
+    """A position about to roll a die: `kind` at `target` by `roller` (turn 4, AR 2)."""
+    s = ts.GameState()
+    ts.Engine.init_game(s, 3)
+    saved: Dict[str, Any] = s.to_save_dict()
+    saved.update(turn=4, action_round=2, phasing_player=int(roller), current_phase=int(ts.Phase.ACTION_ROUND))
+    saved["ctx_stack"][0].update(decision_player=0, decision_type=int(ts.DecisionType.ROLL_DIE),
+                                pending_roll=int(kind), roll_actor=int(roller), roll_target=target,
+                                resolving_card=card, pending_op_card=card or 30, pending_ops_value=ops)
+    return ts.state_from_save_dict(saved)
+
+
+def test_a_coup_keys_by_its_event_not_by_its_card_or_ops_and_a_repeat_rolls_afresh() -> None:
+    iran = next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Iran")
+    four = _rolling(ts.RollType.COUP, iran, ts.Player.US, ops=4)
+    three = copy.deepcopy(four.to_save_dict())
+    three["ctx_stack"][0].update(pending_ops_value=3, pending_op_card=12)
+    three["action_round"] = 5
+    three_s = ts.state_from_save_dict(three)
+    assert ts.keyedev_dice_key(four, 7) == ts.keyedev_dice_key(three_s, 7)
+    assert ts.keyedev_dice_key(four, 7) != ts.keyedev_dice_key(four, 8)
+    # the coup rolled, its record entry written; the same coup again this turn is occurrence 1, a new key
+    again = four.clone()
+    assert ts.keyed_step(again, 7, -1, keyedev=True)
+    c = again.ctx()
+    c.decision_player, c.decision_type = ts.Player.NONE, ts.DecisionType.ROLL_DIE
+    c.pending_roll_type, c.roll_actor, c.roll_target = ts.RollType.COUP, ts.Player.US, iran
+    ev0, ev1 = ts.keyedev_dice_event(four), ts.keyedev_dice_event(again)
+    assert ev0 is not None and ev1 is not None
+    assert ev0[5] == 0 and ev1[5] == 1 and ev0[:5] == ev1[:5]
+    assert ts.keyedev_dice_key(four, 7) != ts.keyedev_dice_key(again, 7)
+    # a realignment there by the same side is another event: its own count, its own key
+    c.pending_roll_type = ts.RollType.REALIGNMENT
+    ev2 = ts.keyedev_dice_event(again)
+    assert ev2 is not None and ev2[5] == 0
+
+
+def test_a_repeated_coup_in_one_turn_rolls_afresh_in_play() -> None:
+    """In fuzzed play: a die whose event repeats in the turn (occurrence > 0) never reuses the earlier one's key."""
+    found = 0
+    for g in range(400):
+        game = _Game(g + 7, 50 + g).play()
+        by_event: Dict[Tuple[Any, ...], List[int]] = collections.defaultdict(list)
+        for e, k in zip(game.dice, game.dice_keys):
+            if e[0] == int(ts.RollType.COUP):
+                by_event[e[:5]].append(k)
+        for keys in by_event.values():
+            found += int(len(keys) > 1)
+            assert len(set(keys)) == len(keys)
+    assert found > 0
+
+
+def test_each_die_is_uniform_across_worlds_and_independent_between_events() -> None:
+    iran = next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Iran")
+    a = _rolling(ts.RollType.COUP, iran, ts.Player.US)
+    b = _rolling(ts.RollType.REALIGNMENT, iran, ts.Player.USSR)
+    worlds = 20_000
+    joint = np.zeros((6, 6))
+    second = np.zeros(6)
+    for w in range(worlds):
+        ka, kb = int(ts.keyedev_dice_key(a, w)), int(ts.keyedev_dice_key(b, w))
+        da, db = _splitmix(ka) % 6, _splitmix(kb) % 6
+        joint[da, db] += 1
+        second[_splitmix((kb + 0x9E3779B97F4A7C15) & M64) % 6] += 1    # the realignment's second die
+    assert _chi2_p(joint.sum(1), np.full(6, worlds / 6)) > 1e-3
+    assert _chi2_p(joint.sum(0), np.full(6, worlds / 6)) > 1e-3
+    assert _chi2_p(second, np.full(6, worlds / 6)) > 1e-3
+    expected = np.outer(joint.sum(1), joint.sum(0)) / worlds
+    assert _chi2_p(joint.ravel(), expected.ravel(), df=25) > 1e-3
+    # and the engine rolls what the key says
+    for w in range(50):
+        x = a.clone()
+        assert ts.keyed_step(x, w, -1, keyedev=True)
+        assert int(ts.state_to_dict(x)["last_die_roll"]) == 1 + _splitmix(int(ts.keyedev_dice_key(a, w))) % 6
+
+
+def _harvest_pick(event: int, seed0: int = 1) -> Tuple[ts.GameState, int]:
+    """A fuzzed position and the action whose step makes `event`'s random pick."""
+    for g in range(seed0, seed0 + 20000):
+        s = ts.GameState()
+        ts.Engine.init_game(s, g)
+        rnd = random.Random(g)
+        for _ in range(5000):
+            if ts.Engine.is_terminal(s):
+                break
+            pre, n0 = s.clone(), len(s.turn_record())
+            if ts.keyed_step(s, g, -1, keyedev=True):
+                act = -1
+            else:
+                act = int(rnd.choice(np.flatnonzero(legal_mask(s, False, 0)).tolist()))
+                pre, n0 = s.clone(), len(s.turn_record())
+                assert ts.keyed_step(s, g, act, keyedev=True)
+            if int(s.turn) != int(pre.turn):
+                continue
+            new = s.turn_record()[n0 + 1:]
+            picks = [e for e in new if e[0] == int(ts.DecisionType.SELECT_CARD) and e[5] in PICK_EVENTS]
+            if len(picks) == 1 and picks[0][5] == event and len(_hand(pre, ts.Player.USSR)) >= 6:
+                return pre, act
+    raise AssertionError(f"no pick of {event}")
+
+
+@pytest.mark.parametrize("event", [GRAIN_SALES, FIVE_YEAR_PLAN])
+def test_a_random_pick_is_the_top_priority_card_and_uniform_across_worlds(event: int) -> None:
+    """Grain Sales' draw (Five Year Plan's discard) against one fixed USSR hand, over 20,000 world keys: the card
+    taken is always the candidate of lowest priority, and each candidate is taken at the uniform rate."""
+    pre, act = _harvest_pick(event)
+    n0, turn = len(pre.turn_record()), int(pre.turn)
+    occ = int(ts.keyedev_pick_occurrence(pre, event))
+    counts: Dict[int, int] = collections.Counter()
+    worlds = 20_000
+    taken: List[int] = []
+    for w in range(worlds):
+        x = pre.clone()
+        assert ts.keyed_step(x, w, act, keyedev=True)
+        card = next(e[1] for e in x.turn_record()[n0 + 1:]
+                    if e[0] == int(ts.DecisionType.SELECT_CARD) and e[5] == event)
+        counts[card] += 1
+        taken.append(card)
+    cands = sorted(counts)       # every candidate is taken somewhere in 20,000 worlds
+    assert set(cands) <= _hand(pre, ts.Player.USSR) and len(cands) >= len(_hand(pre, ts.Player.USSR)) - 2
+    for w in range(1000):
+        pr = {c: int(ts.keyedev_pick_priority(w, event, turn, occ, c)) for c in cands}
+        assert taken[w] == min(cands, key=lambda c: pr[c])
+    observed = np.array([counts[c] for c in cands], float)
+    assert _chi2_p(observed, np.full(len(observed), worlds / len(observed))) > 1e-3
+
+
+def test_two_occurrences_of_a_pick_are_independent() -> None:
+    """Within one world the priorities of occurrence 0 and 1 of an event are independent: over 20,000 worlds the
+    joint law of the two top cards of a fixed 8-card hand is the product of two uniforms."""
+    hand = [3, 11, 17, 26, 40, 52, 61, 99]
+    joint = np.zeros((8, 8))
+    for w in range(20_000):
+        tops = [min(range(8), key=lambda j, o=o: int(ts.keyedev_pick_priority(w, GRAIN_SALES, 5, o, hand[j])))
+                for o in (0, 1)]
+        joint[tops[0], tops[1]] += 1
+    assert _chi2_p(joint.ravel(), np.full(64, 20_000 / 64)) > 1e-3
+
+
+def test_a_pick_is_the_same_card_in_two_continuations_that_both_hold_it() -> None:
+    """Card stability: a candidate list that loses one card (not the top) picks the same card."""
+    hand = [3, 11, 17, 26, 40, 52, 61, 99]
+    same = 0
+    for w in range(2000):
+        pr = {c: int(ts.keyedev_pick_priority(w, FIVE_YEAR_PLAN, 3, 0, c)) for c in hand}
+        top = min(hand, key=lambda c: pr[c])
+        other = [c for c in hand if c != (hand[0] if top != hand[0] else hand[1])]
+        same += int(min(other, key=lambda c: pr[c]) == top)
+    assert same == 2000
+
+
+def _deal_law(pre: ts.GameState) -> Tuple[List[int], List[int], List[int], int, int, int]:
+    """The plain law of the deal `pre`'s cleanup makes: the deck and pile segments and the USSR's draws in each."""
+    nxt = int(pre.turn) + 1
+    era = {4: 1, 8: 2}.get(nxt)
+    deck, pile = [], []
+    have = {0: 0, 1: 0}
+    for c in range(1, 111):
+        loc = pre.get_card_location(c)
+        joins = era is not None and c != 6 and ts.CardData.get_card_info(c)["era"] == era
+        if joins or loc == ts.CardLocation.DRAW_DECK:
+            deck.append(c)
+        elif loc == ts.CardLocation.DISCARD_PILE and c != 6:
+            pile.append(c)
+        elif loc in HAND[ts.Player.USSR]:
+            have[0] += 1
+        elif loc in HAND[ts.Player.US]:
+            have[1] += 1
+    target = 8 if nxt <= 3 else 9
+    who: List[int] = []
+    cnt = dict(have)
+    while cnt[0] < target or cnt[1] < target:
+        for k in (0, 1):
+            if cnt[k] < target:
+                who.append(k)
+                cnt[k] += 1
+    n1 = min(len(who), len(deck))
+    n2 = min(len(who) - n1, len(pile))
+    return deck, pile, who, n1, n2, target
+
+
+def _harvest_cleanup(reshuffle: bool) -> ts.GameState:
+    for g in range(1, 5000):
+        s = ts.GameState()
+        ts.Engine.init_game(s, g)
+        rnd = random.Random(g)
+        for _ in range(5000):
+            if ts.Engine.is_terminal(s):
+                break
+            c = s.ctx()
+            if (c.decision_player == ts.Player.NONE and c.decision_type == ts.DecisionType.ROLL_DIE
+                    and c.pending_roll_type == ts.RollType.TURN_CLEANUP and int(s.turn) < 10):
+                deck, pile, who, n1, n2, _t = _deal_law(s)
+                probe = s.clone()
+                ts.Engine.auto_advance_step(probe, 1)
+                dealt = int(probe.turn) == int(s.turn) + 1
+                if dealt and (n2 > 0) == reshuffle and n1 >= 6:
+                    return s
+            if ts.keyed_step(s, g, -1, keyedev=True):
+                continue
+            assert ts.keyed_step(s, g, int(rnd.choice(np.flatnonzero(legal_mask(s, False, 0)).tolist())), keyedev=True)
+    raise AssertionError("no cleanup")
+
+
+@pytest.mark.parametrize("reshuffle", [False, True], ids=["deck", "mid-deal reshuffle"])
+def test_a_deal_has_the_uniform_shuffles_law(reshuffle: bool) -> None:
+    """Over 20,000 world keys: every card reaches each hand at the uniform shuffle's rate, and pairs of cards the
+    two hands at its pairwise rates (within 4.5 standard errors), the reshuffled pile its own segment."""
+    pre = _harvest_cleanup(reshuffle)
+    deck, pile, who, n1, n2, _t = _deal_law(pre)
+    before = {0: _hand(pre, ts.Player.USSR), 1: _hand(pre, ts.Player.US)}
+    worlds = 20_000
+    to: Dict[Tuple[int, int], int] = collections.Counter()
+    pairs: Dict[Tuple[int, int, int], int] = collections.Counter()
+    seg_cards = deck[:12] + pile[:6]
+    for w in range(worlds):
+        x = pre.clone()
+        assert ts.keyed_step(x, 9000 + w, -1, keyedev=True)
+        assert int(x.turn) == int(pre.turn) + 1
+        got = {0: _hand(x, ts.Player.USSR) - before[0], 1: _hand(x, ts.Player.US) - before[1]}
+        for side in (0, 1):
+            for c in got[side]:
+                to[(c, side)] += 1
+        for c1, c2 in itertools.combinations(seg_cards, 2):
+            if c1 in got[0] and c2 in got[0]:
+                pairs[(c1, c2, 0)] += 1
+            if c1 in got[0] and c2 in got[1]:
+                pairs[(c1, c2, 1)] += 1
+    seg = [(deck, 0, n1), (pile, n1, n2)]
+    worst = 0.0
+    for cards, first, n in seg:
+        if n == 0:
+            continue
+        m = len(cards)
+        u = sum(1 for k in who[first:first + n] if k == 0)
+        rate = {0: u / m, 1: (n - u) / m}
+        for c in cards:
+            for side in (0, 1):
+                p = rate[side]
+                se = math.sqrt(max(p * (1 - p), 1e-9) / worlds)
+                worst = max(worst, abs(to[(c, side)] / worlds - p) / se)
+        both = u * (u - 1) / (m * (m - 1)) if m > 1 else 0.0
+        split = u * (n - u) / (m * (m - 1)) if m > 1 else 0.0
+        for c1, c2 in itertools.combinations([c for c in seg_cards if c in cards], 2):
+            for kind, p in ((0, both), (1, split)):
+                se = math.sqrt(max(p * (1 - p), 1e-9) / worlds)
+                worst = max(worst, abs(pairs[(c1, c2, kind)] / worlds - p) / se)
+    assert worst < 4.5
+
+
+def test_a_deal_changes_one_card_for_one_missing_card() -> None:
+    """Stability: the same world's deal from a deck missing one card it would have dealt replaces just that card."""
+    pre = _harvest_cleanup(False)
+    deck, _pile, _who, n1, _n2, _t = _deal_law(pre)
+    before = _hand(pre, ts.Player.USSR) | _hand(pre, ts.Player.US)
+    changed = 0
+    for w in range(200):
+        x = pre.clone()
+        assert ts.keyed_step(x, w, -1, keyedev=True)
+        dealt = (_hand(x, ts.Player.USSR) | _hand(x, ts.Player.US)) - before
+        gone = sorted(dealt)[0]
+        y = ts.state_from_save_dict(pre.to_save_dict())
+        y.set_card_location(gone, ts.CardLocation.REMOVED_FROM_GAME)
+        assert ts.keyed_step(y, w, -1, keyedev=True)
+        dealt_y = (_hand(y, ts.Player.USSR) | _hand(y, ts.Player.US)) - before
+        changed += len(dealt - dealt_y)
+        assert len(dealt_y - dealt) == 1 and dealt - dealt_y == {gone}
+    assert changed == 200
+
+
+def test_a_single_continuation_plays_the_plain_game_distribution() -> None:
+    """Random play, 3,000 games each: keyedev's results (who wins, the VP, the length, how it ends) are the plain
+    stream's within noise -- each world is still a fresh random stream."""
+    def outcomes(keyedev: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, int]]:
+        res, vp, turns, ends = [], [], [], collections.Counter()
+        for g in range(3000):
+            s = ts.GameState()
+            ts.Engine.init_game(s, 500_000 + g)
+            rnd = random.Random(g)
+            for _ in range(5000):
+                if ts.Engine.is_terminal(s):
+                    break
+                if keyedev:
+                    if ts.keyed_step(s, 77 * g + 1, -1, keyedev=True):
+                        continue
+                elif ts.Engine.auto_advance_step(s, 1):
+                    continue
+                act = int(rnd.choice(np.flatnonzero(legal_mask(s, False, 0)).tolist()))
+                assert ts.keyed_step(s, 77 * g + 1, act, keyedev=True) if keyedev else ts.Engine.try_step_flat(s, act, False)
+            u = ts.Engine.get_terminal_utility(s)
+            res.append(np.sign(u))
+            vp.append(int(s.victory_points))
+            turns.append(int(s.turn))
+            ends[ts.game_ending_reason(s)] += 1
+        return np.array(res), np.array(vp, float), np.array(turns, float), ends
+
+    r0, v0, t0, e0 = outcomes(False)
+    r1, v1, t1, e1 = outcomes(True)
+    for a, b in ((r0, r1), (v0, v1), (t0, t1)):
+        se = math.sqrt(a.var() / len(a) + b.var() / len(b))
+        assert abs(a.mean() - b.mean()) < 4 * se
+    keys = sorted(set(e0) | set(e1))
+    table = np.array([[e0.get(k, 0) for k in keys], [e1.get(k, 0) for k in keys]], float)
+    exp = np.outer(table.sum(1), table.sum(0)) / table.sum()
+    keep = exp.min(0) >= 5
+    assert _chi2_p(table[:, keep].ravel(), exp[:, keep].ravel(), df=int(keep.sum()) - 1) > 1e-3

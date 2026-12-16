@@ -810,21 +810,26 @@ def _assert_same_batch(a: ts.RolloutBatch, b: ts.RolloutBatch, st: ts.GameState,
         assert ts.rollout_decide(a, 0, cands, logits, mask, rule) == ts.rollout_decide(b, 0, cands, logits, mask, rule)
 
 
-@pytest.mark.parametrize("shared,keyed,keyed2,keyedsym", [(True, False, False, False), (False, False, False, False),
-                                                           (True, True, False, False), (True, False, True, False),
-                                                           (True, False, False, True)])
+@pytest.mark.parametrize("shared,keyed,keyed2,keyedsym,keyedev", [(True, False, False, False, False),
+                                                                   (False, False, False, False, False),
+                                                                   (True, True, False, False, False),
+                                                                   (True, False, True, False, False),
+                                                                   (True, False, False, True, False),
+                                                                   (True, False, False, False, True)])
 def test_a_race_that_keeps_every_candidate_is_the_unraced_batch(shared: bool, keyed: bool, keyed2: bool,
-                                                                keyedsym: bool) -> None:
+                                                                keyedsym: bool, keyedev: bool) -> None:
     """The second stage's worlds continue the batch's stream (or its keys): with no challenger dropped
     (a lead of 0 is kept), a raced batch builds exactly the rows -- and decides exactly as -- a batch
     that played every candidate on every world."""
     st = _position()
     cands = _legal(st)[:3]
     values = {0: 0.0, 1: 0.05, 2: 0.0}
-    whole = ts.RolloutBatch(horizon=0, shared_dice=shared, seed=11, keyed=keyed, keyed2=keyed2, keyedsym=keyedsym)
+    whole = ts.RolloutBatch(horizon=0, shared_dice=shared, seed=11, keyed=keyed, keyed2=keyed2, keyedsym=keyedsym,
+                            keyedev=keyedev)
     whole.add(st, cands, 8)
     _value_leaves(whole, values)
-    raced = ts.RolloutBatch(horizon=0, shared_dice=shared, seed=11, keyed=keyed, keyed2=keyed2, keyedsym=keyedsym)
+    raced = ts.RolloutBatch(horizon=0, shared_dice=shared, seed=11, keyed=keyed, keyed2=keyed2, keyedsym=keyedsym,
+                            keyedev=keyedev)
     raced.add(st, cands, 3)
     _value_leaves(raced, values)
     raced.race(0, 5)
@@ -1015,8 +1020,8 @@ def _korean_war_with_space(korean_war: int) -> ts.GameState:
     raise AssertionError("no position with Space open to Korean War")
 
 
-@pytest.mark.parametrize("mode", [{}, {"keyed": True}, {"keyed2": True}, {"keyedsym": True}],
-                         ids=["shared", "keyed", "keyed2", "keyedsym"])
+@pytest.mark.parametrize("mode", [{}, {"keyed": True}, {"keyed2": True}, {"keyedsym": True}, {"keyedev": True}],
+                         ids=["shared", "keyed", "keyed2", "keyedsym", "keyedev"])
 def test_the_guards_probe_rolls_the_die_the_playout_rolls(mode: Dict[str, bool]) -> None:
     """The US at DEFCON 2 and -19 VP plays Korean War: its Event first loses exactly when the war's die goes to the
     USSR, Space does not fire it. The guard probes the Event with the die the playout will roll -- under keyed chance
@@ -1027,7 +1032,8 @@ def test_the_guards_probe_rolls_the_die_the_playout_rolls(mode: Dict[str, bool])
 
     def first_choice(guard: bool) -> List[str]:
         b = ts.RolloutBatch(horizon=1, guard=guard, seed=3, keyed=mode.get("keyed", False),
-                            keyed2=mode.get("keyed2", False), keyedsym=mode.get("keyedsym", False))
+                            keyed2=mode.get("keyed2", False), keyedsym=mode.get("keyedsym", False),
+                            keyedev=mode.get("keyedev", False))
         b.add(st, [korean_war - 1], 64)
         _, masks = b.fill_live()
         live = [r for r, d in enumerate(b.row_done()) if not d]

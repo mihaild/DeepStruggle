@@ -35,6 +35,11 @@ void drain_chance(GameState& s, bool keyed = false, uint64_t world_key = 0,
                   keyed::Mode mode = keyed::Mode::kKeyed) noexcept {
     while (!Engine::is_terminal(s) && s.ctx().decision_player == Player::NONE &&
            s.ctx().decision_type == DecisionType::ROLL_DIE) {
+        if (keyed && mode == keyed::Mode::kEvent) {
+            if (!keyed::ev::step(s, world_key, [](GameState& x) noexcept {
+                    return Engine::step(x, MicroAction{DecisionType::ROLL_DIE, 0, 0, 0}); }, UINT32_MAX)) return;
+            continue;
+        }
         if (keyed) keyed::key(s, world_key, mode);
         if (!Engine::step(s, MicroAction{DecisionType::ROLL_DIE, 0, 0, 0})) return;
     }
@@ -44,7 +49,11 @@ void drain_chance(GameState& s, bool keyed = false, uint64_t world_key = 0,
 bool loses_now(const GameState& s, uint16_t a, Player who, bool keyed = false, uint64_t world_key = 0,
                keyed::Mode mode = keyed::Mode::kKeyed) noexcept {
     GameState probe = s;
-    if (!Engine::step_flat(probe, a)) return false;
+    // keyedev keys the step by what it does, so the probe takes it as the playout will (the situation modes'
+    // caller has keyed `s` already).
+    const bool stepped = keyed && mode == keyed::Mode::kEvent ? keyed::step_flat(probe, world_key, mode, a)
+                                                              : Engine::step_flat(probe, a);
+    if (!stepped) return false;
     drain_chance(probe, keyed, world_key, mode);
     if (!Engine::is_terminal(probe)) return false;
     const float u = Engine::get_terminal_utility(probe);
@@ -207,7 +216,7 @@ bool RolloutBatch::at_stop(const Row& r) const noexcept {
 
 void RolloutBatch::advance(Row& r) const noexcept {
     if (cfg_.stop != Stop::kPredeal && cfg_.stop != Stop::kEarlierPredeal) {
-        if (cfg_.keyed) keyed::advance(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym));
+        if (cfg_.keyed) keyed::advance(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym, cfg_.keyedev));
         else Engine::auto_advance_step(r.state);
         return;
     }
@@ -215,8 +224,11 @@ void RolloutBatch::advance(Row& r) const noexcept {
     // would otherwise.
     for (size_t k = 0; k < 256; ++k) {
         if (at_turn_cleanup(r.state) && !park_or_end(r)) return;
-        if (cfg_.keyed) keyed::key(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym));
-        if (Engine::auto_advance_step(r.state, 1) == 0) return;
+        if (cfg_.keyed) {
+            if (keyed::step_auto(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym, cfg_.keyedev)) == 0) return;
+        } else if (Engine::auto_advance_step(r.state, 1) == 0) {
+            return;
+        }
     }
 }
 
@@ -340,8 +352,10 @@ size_t RolloutBatch::add_worlds(uint32_t position, size_t worlds, const uint8_t*
     for_rows(static_cast<int64_t>(added), [&](int64_t i) {
         Row& r = rows_[first_row + static_cast<size_t>(i)];
         const uint16_t move = candidates[r.candidate];
-        if (cfg_.keyed) keyed::key(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym));
-        if (!Engine::step_flat(r.state, move)) {
+        const bool ok = cfg_.keyed ? keyed::step_flat(r.state, r.world_key,
+                                                      keyed::mode_of(cfg_.keyed2, cfg_.keyedsym, cfg_.keyedev), move)
+                                   : Engine::step_flat(r.state, move);
+        if (!ok) {
             r.refused = r.done = true;
             return;
         }
@@ -556,7 +570,7 @@ uint16_t RolloutBatch::guarded_choice(const GameState& s, const float* logits, c
         top[n++] = static_cast<uint16_t>(best);
     }
     for (size_t t = 0; t < n; ++t) {
-        if (!loses_now(s, top[t], who, cfg_.keyed, world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym))) return top[t];
+        if (!loses_now(s, top[t], who, cfg_.keyed, world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym, cfg_.keyedev))) return top[t];
     }
     return argmax;
 }
@@ -601,9 +615,13 @@ void RolloutBatch::step_range(const float* logits, size_t lo, size_t hi) {
             if (mask[a] && (best < 0 || lg[a] > lg[best])) best = static_cast<int>(a);
         }
         if (best < 0) { r.refused = r.done = true; return; }
-        if (cfg_.keyed) keyed::key(r.state, r.world_key, keyed::mode_of(cfg_.keyed2, cfg_.keyedsym));   // the guard's probes see the same draws
+        const keyed::Mode mode = keyed::mode_of(cfg_.keyed2, cfg_.keyedsym, cfg_.keyedev);
+        // the guard's probes see the same draws (keyedev's probes key their own steps as the playout does)
+        if (cfg_.keyed && mode != keyed::Mode::kEvent) keyed::key(r.state, r.world_key, mode);
         const uint16_t a = guarded_choice(r.state, lg, mask, static_cast<uint16_t>(best), r.world_key);
-        if (!Engine::step_flat(r.state, a)) { r.refused = r.done = true; return; }
+        const bool ok = cfg_.keyed && mode == keyed::Mode::kEvent ? keyed::step_flat(r.state, r.world_key, mode, a)
+                                                                  : Engine::step_flat(r.state, a);
+        if (!ok) { r.refused = r.done = true; return; }
         settle_and_mark(r);
     });
 }

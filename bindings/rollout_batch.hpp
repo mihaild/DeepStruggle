@@ -140,6 +140,10 @@ struct Config {
     // higher context fields when it decides or rolls) drop out for the US as for the USSR, the sides then
     // told apart by one more word (keyed_chance.hpp's keyedsym). Exclusive with keyed2.
     bool keyedsym = false;
+    // With keyed: keyedev -- each chance event keyed by itself (a die by its kind, target, roller, turn and
+    // occurrence; a random pick by card priority; a deal by card priority per deal epoch), not by the situation
+    // (keyed_chance.hpp's `ev`). Exclusive with keyed2 and keyedsym.
+    bool keyedev = false;
 };
 
 struct Row {

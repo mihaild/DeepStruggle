@@ -416,11 +416,20 @@ class DecisionContext:
     @property
     def pending_roll_type(self) -> RollType: ...
 
+    @pending_roll_type.setter
+    def pending_roll_type(self, arg: RollType, /) -> None: ...
+
     @property
     def roll_target(self) -> int: ...
 
+    @roll_target.setter
+    def roll_target(self, arg: int, /) -> None: ...
+
     @property
     def roll_actor(self) -> Player: ...
+
+    @roll_actor.setter
+    def roll_actor(self, arg: Player, /) -> None: ...
 
     @property
     def event_stage(self) -> int: ...
@@ -911,6 +920,35 @@ def keyed_key(state: GameState, world_key: int, keyed2: bool = False, keyedsym: 
     A copy of `state` keyed for its next engine step (bindings/keyed_chance.hpp): rng_state set to hash(world_key, situation) and, at the turn's end, the next deal forced from the world's deck order. What the batches' keyed=True does before every step (keyed2=True: keyed2's packing; keyedsym=True: keyedsym's, not with keyed2); a reference playout calls it the same way.
     """
 
+def keyed_step(state: GameState, world_key: int, action: int = -1, keyed2: bool = False, keyedsym: bool = False, keyedev: bool = False) -> bool:
+    """
+    One engine step of `state`, in place, under keyed chance (bindings/keyed_chance.hpp): flat `action`, or (-1) one micro-step of Engine.auto_advance_step. Returns whether a step was taken. The situation packings are keyed_key + the step; keyedev=True keys the step by its chance events (a die by its event and occurrence, a random pick by card priority, a deal by card priority per epoch) -- what the batches' keyedev=True does at every step.
+    """
+
+def keyedev_dice_event(state: GameState) -> tuple[int, int, int, int, int, int, bool] | None:
+    """
+    The die `state` is about to roll, as keyedev keys it: (roll kind, roller, target country or 255, war card or 0, turn, occurrence this turn, record overflowed); None when the next step rolls no die.
+    """
+
+def keyedev_dice_key(state: GameState, world_key: int) -> int:
+    """keyedev's stream for the die `state` is about to roll."""
+
+def keyedev_pick_occurrence(state: GameState, event: int) -> int:
+    """
+    This turn's earlier draws of picking event `event` (Five Year Plan, Terrorism, Grain Sales) in `state`'s turn record: keyedev's occurrence of the next one.
+    """
+
+def keyedev_pick_priority(world_key: int, event: int, turn: int, occurrence: int, card: int) -> int:
+    """keyedev's priority of `card` at a pick (lowest taken)."""
+
+def keyedev_stats() -> dict:
+    """
+    keyedev's process-wide counters (bindings/keyed_chance.hpp ev::Stats): dice, picks and deals keyed; stream_draws (steps only the event stream decides), pick_misses, deal_misses, overflow_keys.
+    """
+
+def keyedev_reset_stats() -> None:
+    """Zero keyedev_stats()."""
+
 def state_size() -> int:
     """Bytes of one GameState: the row width of raw_bytes() arrays."""
 
@@ -1133,7 +1171,7 @@ class RolloutBatch:
     The rollout root's playouts for one or more decisions: the sampled worlds of each candidate move, their greedy playouts to a horizon of action-round boundaries (stop='boundaries', the default), to the end of the decision's turn ('turn'), or to the later of the two ('later'), and the leaves the critic reads. The network is the caller's: fill_live() -> logits -> step(), until all_done(); fill_leaves() -> critic -> set_leaf_values(); then values(). Written once for the Python searcher and the browser (bindings/rollout_batch.hpp).
     """
 
-    def __init__(self, horizon: int = 4, shared_dice: bool = True, guard: bool = True, features: int = 0, seed: int = 0, stop: str = 'boundaries', leaf: str = 'mover', keyed: bool = False, oracle: bool = False, aligned: bool = False, box4: bool = False, keyed2: bool = False, keyedsym: bool = False) -> None: ...
+    def __init__(self, horizon: int = 4, shared_dice: bool = True, guard: bool = True, features: int = 0, seed: int = 0, stop: str = 'boundaries', leaf: str = 'mover', keyed: bool = False, oracle: bool = False, aligned: bool = False, box4: bool = False, keyed2: bool = False, keyedsym: bool = False, keyedev: bool = False) -> None: ...
 
     def add(self, base: GameState, candidates: Sequence[int], worlds: int, hands: Annotated[NDArray[numpy.uint8], dict(shape=(None, None), order='C', device='cpu', writable=False)] | None = None) -> int:
         """

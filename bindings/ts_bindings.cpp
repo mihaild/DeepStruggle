@@ -41,6 +41,7 @@
 #include "chance_outcomes.hpp"
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/tuple.h>
 
 #include "gomp_parallel.hpp"  // gomp_parallel_for: the one OpenMP pool, shared with torch
 
@@ -490,11 +491,15 @@ NB_MODULE(ts_engine, m) {
         // A caller needs this to tell a die roll from the turn's cleanup
         // (RollType::TURN_CLEANUP), a chance node that rolls nothing and is the last moment the
         // pre-cleanup score is readable.
-        .def_prop_ro(
+        // Writable for tests that stage a roll (tests/bindings/test_keyedev.py), as the other fields are.
+        .def_prop_rw(
             "pending_roll_type",
-            [](const ts::DecisionContext& c) { return c.pending_roll; })
-        .def_prop_ro("roll_target", [](const ts::DecisionContext& c) { return c.roll_target; })
-        .def_prop_ro("roll_actor", [](const ts::DecisionContext& c) { return c.roll_actor; })
+            [](const ts::DecisionContext& c) { return c.pending_roll; },
+            [](ts::DecisionContext& c, ts::RollType r) { c.pending_roll = r; })
+        .def_prop_rw("roll_target", [](const ts::DecisionContext& c) { return c.roll_target; },
+                     [](ts::DecisionContext& c, uint8_t t) { c.roll_target = t; })
+        .def_prop_rw("roll_actor", [](const ts::DecisionContext& c) { return c.roll_actor; },
+                     [](ts::DecisionContext& c, ts::Player p) { c.roll_actor = p; })
         // Which half of a two-part event is being answered -- Che's second coup,
         // De-Stalinization's placement phase.
         .def_rw("event_stage", &ts::DecisionContext::event_stage)
@@ -947,6 +952,63 @@ NB_MODULE(ts_engine, m) {
           "world's deck order. What the batches' keyed=True does before every step (keyed2=True: "
           "keyed2's packing; keyedsym=True: keyedsym's, not with keyed2); a reference playout calls it "
           "the same way.");
+    m.def("keyed_step", [](ts::GameState& s, uint64_t world_key, int action, bool keyed2, bool keyedsym, bool keyedev) {
+              if (static_cast<int>(keyed2) + static_cast<int>(keyedsym) + static_cast<int>(keyedev) > 1)
+                  throw std::invalid_argument("keyed2, keyedsym and keyedev are exclusive");
+              if (action >= static_cast<int>(ts::FLAT_ACTION_SPACE_SIZE))
+                  throw std::invalid_argument("action outside the flat action space");
+              const ts::keyed::Mode mode = ts::keyed::mode_of(keyed2, keyedsym, keyedev);
+              if (action < 0) return ts::keyed::step_auto(s, world_key, mode) != 0;
+              return ts::keyed::step_flat(s, world_key, mode, static_cast<uint16_t>(action));
+          }, nb::arg("state"), nb::arg("world_key"), nb::arg("action") = -1, nb::arg("keyed2") = false,
+          nb::arg("keyedsym") = false, nb::arg("keyedev") = false,
+          "One engine step of `state`, in place, under keyed chance (bindings/keyed_chance.hpp): flat "
+          "`action`, or (-1) one micro-step of Engine.auto_advance_step. Returns whether a step was taken. "
+          "The situation packings are keyed_key + the step; keyedev=True keys the step by its chance "
+          "events (a die by its event and occurrence, a random pick by card priority, a deal by card "
+          "priority per epoch) -- what the batches' keyedev=True does at every step.");
+    m.def("keyedev_dice_event", [](const ts::GameState& s)
+              -> std::optional<std::tuple<int, int, int, int, int, uint32_t, bool>> {
+              if (!ts::keyed::ev::dice_step(s)) return std::nullopt;
+              const ts::keyed::ev::DiceEvent e = ts::keyed::ev::dice_event(s);
+              return std::make_tuple(static_cast<int>(e.kind), static_cast<int>(e.roller), static_cast<int>(e.target),
+                                     static_cast<int>(e.card), static_cast<int>(e.turn), e.occurrence, e.overflow);
+          }, nb::arg("state"),
+          "The die `state` is about to roll, as keyedev keys it: (roll kind, roller, target country or "
+          "255, war card or 0, turn, occurrence this turn, record overflowed); None when the next step "
+          "rolls no die.");
+    m.def("keyedev_dice_key", [](const ts::GameState& s, uint64_t world_key) {
+              return ts::keyed::ev::dice_key(s, world_key);
+          }, nb::arg("state"), nb::arg("world_key"), "keyedev's stream for the die `state` is about to roll.");
+    m.def("keyedev_pick_occurrence", [](const ts::GameState& s, int event) {
+              return ts::keyed::ev::pick_occurrence(s, static_cast<uint8_t>(event));
+          }, nb::arg("state"), nb::arg("event"),
+          "This turn's earlier draws of picking event `event` (Five Year Plan, Terrorism, Grain Sales) in "
+          "`state`'s turn record: keyedev's occurrence of the next one.");
+    m.def("keyedev_pick_priority", [](uint64_t world_key, int event, int turn, uint32_t occurrence, int card) {
+              return ts::keyed::ev::pick_priority(world_key, static_cast<uint8_t>(event), static_cast<uint8_t>(turn),
+                                                  occurrence, static_cast<uint8_t>(card), 0);
+          }, nb::arg("world_key"), nb::arg("event"), nb::arg("turn"), nb::arg("occurrence"), nb::arg("card"),
+          "keyedev's priority of `card` at a pick (lowest taken).");
+    m.def("keyedev_stats", []() {
+              auto& st = ts::keyed::ev::stats();
+              nb::dict d;
+              d["dice"] = st.dice.load();
+              d["picks"] = st.picks.load();
+              d["deals"] = st.deals.load();
+              d["stream_draws"] = st.stream_draws.load();
+              d["pick_misses"] = st.pick_misses.load();
+              d["deal_misses"] = st.deal_misses.load();
+              d["overflow_keys"] = st.overflow_keys.load();
+              return d;
+          }, "keyedev's process-wide counters (bindings/keyed_chance.hpp ev::Stats): dice, picks and deals "
+             "keyed; stream_draws (steps only the event stream decides), pick_misses, deal_misses, "
+             "overflow_keys.");
+    m.def("keyedev_reset_stats", []() {
+              auto& st = ts::keyed::ev::stats();
+              st.dice = 0; st.picks = 0; st.deals = 0; st.stream_draws = 0; st.pick_misses = 0; st.deal_misses = 0;
+              st.overflow_keys = 0;
+          }, "Zero keyedev_stats().");
     m.def("state_size", []() { return sizeof(ts::GameState); },
           "Bytes of one GameState: the row width of raw_bytes() arrays.");
     m.def("state_from_raw_bytes", [](nb::bytes b) {
@@ -1549,8 +1611,10 @@ NB_MODULE(ts_engine, m) {
             "Written once for the Python searcher and the browser (bindings/rollout_batch.hpp).")
             .def("__init__", [](RB* self, int horizon, bool shared_dice, bool guard, uint32_t features,
                                 uint64_t seed, const std::string& stop, const std::string& leaf, bool keyed, bool oracle,
-                                bool aligned, bool box4, bool keyed2, bool keyedsym) {
+                                bool aligned, bool box4, bool keyed2, bool keyedsym, bool keyedev) {
                      if (keyed2 && keyedsym) throw std::invalid_argument("keyed2 and keyedsym are exclusive packings");
+                     if (keyedev && (keyed2 || keyedsym))
+                         throw std::invalid_argument("keyedev is exclusive with keyed2 and keyedsym");
                      if (horizon < 0) throw std::invalid_argument("horizon must be >= 0");
                      if (features & ~ts::obs_features::ALL) throw std::invalid_argument("unknown obs_features bit");
                      ts::rollout::Stop s;
@@ -1568,13 +1632,13 @@ NB_MODULE(ts_engine, m) {
                      else if (leaf == "own") l = ts::rollout::Leaf::kOwn;
                      else throw std::invalid_argument("leaf must be 'mover', 'decider' or 'own'");
                      new (self) RB(ts::rollout::Config{horizon, shared_dice, guard, features, s, l,
-                                                       keyed || keyed2 || keyedsym, oracle, aligned, box4, keyed2,
-                                                       keyedsym}, seed);
+                                                       keyed || keyed2 || keyedsym || keyedev, oracle, aligned, box4,
+                                                       keyed2, keyedsym, keyedev}, seed);
                  }, nb::arg("horizon") = 4, nb::arg("shared_dice") = true, nb::arg("guard") = true,
                  nb::arg("features") = 0u, nb::arg("seed") = 0ull, nb::arg("stop") = "boundaries",
                  nb::arg("leaf") = "mover", nb::arg("keyed") = false, nb::arg("oracle") = false,
                  nb::arg("aligned") = false, nb::arg("box4") = false, nb::arg("keyed2") = false,
-                 nb::arg("keyedsym") = false)
+                 nb::arg("keyedsym") = false, nb::arg("keyedev") = false)
             .def("add", [](RB& self, const ts::GameState& base, const std::vector<int>& candidates, size_t worlds,
                            std::optional<Hands> hands) {
                      std::vector<uint16_t> c;
