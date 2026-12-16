@@ -275,6 +275,7 @@ against the base's 47.1%.
 | step | against the base's same window | J1's best: width / base | B6's soup: width / base | steps a second: width / base |
 |:---|---:|---:|---:|---:|
 | 800M | 48.2% | 25.0% / 27.6% | 21.3% / 22.2% | 98.7k / 98.3k |
+| 1,600M | 50.4% | 38.0% / 36.4% | 31.3% / 30.6% | 99.5k / 106.7k |
 
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
