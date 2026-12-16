@@ -128,15 +128,30 @@ inline bool same_state(const GameState& a, const GameState& b) {
     return std::memcmp(&a, &b, kStateBytes) == 0;
 }
 
-inline void add_outcome(std::vector<Outcome>& out, const GameState& c, float p) {
+// The member bytes apart from the turn record (P65, GameState::turn_record). No rule reads the record and no
+// observation does unless TURN_RECORD (bit 17) is in the observer's feature set, so two outcomes that differ only in it
+// -- the record keeps each die's value, which made every face of a chain a distinct outcome and pushed a long one past
+// kMaxCompoundOutcomes (the width run's crash, 2026-12-16) -- are the same outcome for every reader that does not
+// read it: they are merged, as they were before the record existed. A reader of the record keeps them apart.
+constexpr size_t kRecordBegin = offsetof(GameState, turn_record);
+constexpr size_t kRecordEnd = kRecordBegin + sizeof(GameState::turn_record);
+static_assert(kRecordEnd <= kStateBytes);
+inline bool same_state_but_record(const GameState& a, const GameState& b) {
+    const auto* pa = reinterpret_cast<const unsigned char*>(&a);
+    const auto* pb = reinterpret_cast<const unsigned char*>(&b);
+    return std::memcmp(pa, pb, kRecordBegin) == 0 &&
+           std::memcmp(pa + kRecordEnd, pb + kRecordEnd, kStateBytes - kRecordEnd) == 0;
+}
+
+inline void add_outcome(std::vector<Outcome>& out, const GameState& c, float p, bool record_apart) {
     for (Outcome& o : out) {
-        if (same_state(o.state, c)) { o.prob += p; return; }
+        if (record_apart ? same_state(o.state, c) : same_state_but_record(o.state, c)) { o.prob += p; return; }
     }
     out.push_back(Outcome{c, p});
 }
 
 inline Status expand(const GameState& g, bool forced, bool compound, float weight, int depth, std::vector<Outcome>& out,
-                     int& dice) {
+                     int& dice, bool record_apart) {
     if (depth >= kMaxRollChain) return Status::CHAIN_TOO_LONG;
     dice = std::max(dice, depth + 1);
     const RollType rt = g.ctx().pending_roll;
@@ -177,13 +192,13 @@ inline Status expand(const GameState& g, bool forced, bool compound, float weigh
         GameState at_die;
         Status err = Status::OK;
         if (compound && waits_on_die(level_states[depth][j], forced, at_die, err)) {
-            const Status s = expand(at_die, forced, compound, p, depth + 1, out, dice);
+            const Status s = expand(at_die, forced, compound, p, depth + 1, out, dice, record_apart);
             if (s != Status::OK) return s;
         } else {
             if (err != Status::OK) return err;
             GameState c = level_states[depth][j];
             clear_die_record(c);
-            add_outcome(out, c, p);
+            add_outcome(out, c, p, record_apart);
         }
         if (out.size() > kMaxCompoundOutcomes) return Status::TOO_MANY_OUTCOMES;
     }
@@ -196,13 +211,15 @@ inline Status expand(const GameState& g, bool forced, bool compound, float weigh
 //: probabilities summing to 1. `compound`: an outcome that waits on another die is that die's outcomes, recursively.
 //: NONE where `g` rolls no die; otherwise OK or the error that stopped the enumeration (`out` then incomplete).
 //: `dice`, if given, receives the longest chain of dice met (1 for a plain roll).
+//: `record_apart`: keep outcomes that differ only in the turn record apart (a reader of TURN_RECORD); by default they are
+//: merged, the record being invisible to every other reader.
 inline Status compound_outcomes(const GameState& g, bool forced, bool compound, std::vector<Outcome>& out,
-                                int* dice = nullptr) {
+                                int* dice = nullptr, bool record_apart = false) {
     out.clear();
     int d = 0;
     if (dice) *dice = 0;
     if (!rolls_a_die(g)) return Status::NONE;
-    const Status s = detail::expand(g, forced, compound, 1.0f, 0, out, d);
+    const Status s = detail::expand(g, forced, compound, 1.0f, 0, out, d, record_apart);
     if (dice) *dice = d;
     return s;
 }

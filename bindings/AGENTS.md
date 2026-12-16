@@ -289,7 +289,7 @@ are cited from elsewhere; keep them.
   waiting on a die, as the observation does not show the pending roll): `bindings/chance_outcomes.hpp` defines a
   state that waits on a die (at one, or forced, through single-choice steps alone: `ts.die_ahead(state, forced)`) and
   enumerates a *compound* chance node -- an outcome that waits on another die is that die's outcomes, recursively,
-  probabilities multiplied, outcome states deduplicated (`ts.roll_outcomes(..., compound=True)`, `ts.roll_chain`) --
+  probabilities multiplied, outcome states deduplicated (`ts.roll_outcomes(..., compound=True)`, `ts.roll_chain`; two outcomes that differ only in the turn record are merged unless the reader's feature set has TURN_RECORD -- the record keeps each die's value, and keeping them apart split ~90% of nodes and pushed a long chain past kMaxCompoundOutcomes, 2026-12-16) --
   and the walk keeps a before-roll row only at a die not already covered by a compound node, never a row that waits
   on a die otherwise; the row after a compound node is the state after its last die, the states between are not kept
   (no V-4 row). A chain past `ts.MAX_ROLL_CHAIN` (4) dice or `ts.MAX_COMPOUND_OUTCOMES` (512) outcomes, or a die

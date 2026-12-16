@@ -285,7 +285,8 @@ ts::chance::Status roll_outcomes(const ts::GameState& g, ts::Player side, uint32
     if (g.ctx().decision_player != ts::Player::NONE || g.ctx().decision_type != ts::DecisionType::ROLL_DIE)
         return ts::chance::Status::NONE;
     thread_local std::vector<ts::chance::Outcome> outs;
-    const ts::chance::Status s = ts::chance::compound_outcomes(g, forced, compound, outs, dice);
+    const ts::chance::Status s = ts::chance::compound_outcomes(g, forced, compound, outs, dice,
+                                                               (features & ts::obs_features::TURN_RECORD) != 0);
     if (s != ts::chance::Status::OK) return s;
     thread_local std::vector<float> row;
     row.resize(width);
