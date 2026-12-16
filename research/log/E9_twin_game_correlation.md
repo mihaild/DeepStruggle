@@ -52,5 +52,25 @@ the baseline training already has. US critic / USSR critic; standard errors 0.03
 * The advantages training uses are per decision, and the twins part within one to three decisions, so they
   would couple less than whole-game results do.
 
+## Follow-up: a better keying, for the search and for matches (owner's go, 2026-12-16)
+
+The measurement shows where today's keying loses its coupling: a coup at one country agrees with its twin only
+56% of the time because the key holds the card and the steps left; a random discard shares an index, not a
+card; a deal runs down one deck order alternately, so one missing card shifts every later one. A new mode,
+beside the existing ones, built in the bindings with no rule change:
+
+* **dice keyed by the event alone** -- the kind of roll, its target, the roller, the turn and which occurrence
+  of that event it is this turn (from the turn record), so a coup paid with a different card rolls the same die;
+* **random picks keyed by card** -- each candidate card a priority from the world, the event and its
+  occurrence, the top one present taken. Owner: different worlds must still get different cards, "so we don't
+  get that say grain sales always draws the same card whenever ussr has it" -- uniform over the candidates
+  across worlds and independent between occurrences in one world, by test;
+* **deals stable under small differences**, with exactly the distribution of a uniform shuffle.
+
+It is for the search (candidates compared in the same worlds) and for evaluation matches (a deal's two seatings
+staying close), not for a training baseline. To be measured before anything changes mode: the spread of the
+difference between the search's top two candidates at 64 worlds, and the correlation between the two games of a
+seat-swapped pair in a greedy match of two close networks.
+
 **What it does not show.** One network at the plateau and one early; whole-game results, not the per-decision
 GAE advantages; nothing about a baseline learned from the shared chance by other means.
