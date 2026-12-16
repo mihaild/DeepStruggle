@@ -117,6 +117,28 @@ $630 for the central case at the first two, $1,150 to $2,000 at the last, and th
 the poor case. What it leaves out: whether people rated 2000 and over use the Europe hole the specialists
 found, and what a larger search budget adds at play time without any training.
 
+## Width from scratch (owner's go, 2026-12-16)
+
+**The one clean test of capacity: the base's recipe from scratch at twice the width.** Grouped projections 256
+to 512 and the fusion trunk 480 to 960 (2.97M to 6.70M parameters; about 12 to 14% slower), seed 45, R219's
+recipe and learning-rate schedule unchanged, alone on the GPU.
+
+* **Why now.** The line stands on a plateau that late recipe changes, a lower learning rate, one play of memory
+  and width grown in place all failed to move ([`../log/P63_clean_base.md`](../log/P63_clean_base.md)); the
+  overlap was rejected; the turn record's readers cost more than half the training speed
+  ([`P65_turn_history.md`](P65_turn_history.md)). Width trained from the start has never been run on this
+  recipe: the in-place probe began from copies at half the step, and the earlier wide runs were on an old one.
+* **What differs from the base besides width** (owner: "all recent changes are included as needed"): the merged
+  engine (three short cuts deleted), the early-stop global gated to the decider, and `coup_loss_slot`. Raw play
+  reads the decider's view, which the gate leaves alone; the slot's change is expected to be small against an
+  effect worth having.
+* **Reads:** its 80M SWA against the base's at the same step at 800M, 1,600M, 3,200M, 6,400M and every 2,400M
+  after, with J1's best and B6's soup for both.
+* **Rule:** stopped if clearly behind at 6,400M or 7,200M (under 45%); otherwise run to the base's length. The
+  question is the doubling from 14,400M to 28,800M, where the base gained 35 Elo after about 75 a doubling.
+* **Not in it:** the overlap, any memory or record reader, the fall to 3e-5 (to be applied at its plateau, as
+  R226 did, so that reads at equal steps stay like for like).
+
 ## What it does not show
 
 One seed. A run that differs from R185 in five ways at once says whether the clean recipe is at least as good,
