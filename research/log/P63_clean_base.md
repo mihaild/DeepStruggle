@@ -294,5 +294,16 @@ The run continues under the same name, folder and flags. The fault was present i
 since the record was merged -- the overlap test and this run's first 4,074M; that it changed work and not
 values is the running session's reading, to be shown on the trainer's stored rows before it is relied on.
 
+**Shown: the split never reached what the trainer stores.** The outcome rows are merged a second time by their
+observation, and an observation without the record's bit does not read the record; so the rows, their number,
+their order and their weights were the same, and only the crash was new. Through the real trainer at the base
+recipe's options, the unfixed build against the fixed one on one seed, 16 iterations (131,072 decisions): 30,301
+of 30,303 stored arrays identical bit for bit, the other two one probability and its average at a single node of
+26,347, one unit in the last place, absorbed before the advantages -- every advantage, target and network after
+every update identical; with the overlap's options all 30,312 identical. In the unfixed build 94% of chance
+nodes held more distinct states than rows (up to 110). The overlap's verdict and this run's reads at 800M,
+1,600M and 3,200M stand. A golden test of the trainer's stored arrays and of the outcome states a node now
+guards the capture path, which seed-matched games do not exercise.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
