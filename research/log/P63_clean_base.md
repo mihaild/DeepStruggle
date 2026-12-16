@@ -284,5 +284,15 @@ and 1,600M were plain. At 3,200M: ahead by 3.7 standard errors head to head (US 
 base window's own 47.9% / 52.1%), 51.4% ± 0.43 from the K1 positions against the base's same SWA, 2.4 points
 up on B6's soup, level on J1. The window's speed includes 100 minutes of a searched match on the same GPU.
 
+**Stopped by a fault at 4,074M and resumed in place 22 minutes later (2026-12-16 21:19 to 21:41 UTC).** The
+afterstate capture raised on a chance node with more than 512 distinct outcomes. Cause: the turn record
+([`P65_turn_history.md`](P65_turn_history.md)) lies inside the bytes the capture compares to merge outcomes and
+keeps each die's value, so faces that leave the same position were kept apart (up to 66 outcomes where 12 merge;
+90% of chance nodes split). Fixed in the bindings: outcomes that differ only in the record are merged unless the
+reader's features include the record; the merged outcomes equal the empty-record position's on over 500 nodes.
+The run continues under the same name, folder and flags. The fault was present in every run with the capture on
+since the record was merged -- the overlap test and this run's first 4,074M; that it changed work and not
+values is the running session's reading, to be shown on the trainer's stored rows before it is relied on.
+
 **What it does not show.** One seed; five differences from R185's line at once (each read alone in P60 and P61);
 whether the bend at the last doubling is the network's ceiling, the fixed learning rate, or the recipe.
