@@ -1,6 +1,7 @@
 # Self-play methods for imperfect-information games: what 2026's papers add (2026-12-17)
 
-**Conclusion.** Three things in the recent literature are not in our recipe and are cheap enough to test: an
+**Conclusion.** Three things in the recent literature are not in our recipe, or only in a weaker form, and are
+cheap enough to test: an
 advantage estimator built on action values in place of GAE (new in May 2026, aimed at exactly the noise our twin
 measurement found dominant); the parts of the superhuman Stratego agent's recipe we lack (training only on the
 quarter of moves with the largest advantages, a much shorter trace, a learning rate and a regulariser that both
@@ -57,6 +58,12 @@ H100s for a week; pure self-play, no league. Its training details are (s) throug
 | network | a transformer encoder, 8 layers, width 384, 14.7M parameters | 2.97M, no attention |
 | steps | 208B | 40B |
 
+* **The advantage filter has been tried here, at half its strength.** The trainer has the flag
+  (`--adv-filter-quantile`); as a branch of the earlier line at 2,400M, keeping each side's upper half
+  (R203) read 51.1% at 3,200M and 50.1% at 4,000M -- level
+  ([`../log/P60_recipe_branches.md`](../log/P60_recipe_branches.md)). Ataraxos keeps the top quarter, from the
+  start of training; that form is untested. The same screen found a slow reference level at the ceiling
+  (49.6%), which answers the moving-average reference of section 4 as far as a branch can.
 * The authors report that removing the advantage filter raised the policy's entropy and cost sample efficiency,
   and that it cut the time of an iteration about 2.5 times; that removing the learning-rate decay lowered
   strength; and that recurrent or temporal networks helped the belief model but not the reinforcement learner.
