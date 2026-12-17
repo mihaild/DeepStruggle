@@ -38,6 +38,10 @@ built on them.**
   two policies' own sampling, the term this estimator removes. The similar idea in the outside notes was judged
   low-yield here on the ground that the noise is the game's outcome, not the action; that judgement did not
   separate the outcome's chance from the future actions' sampling and is withdrawn.
+* **Measured the same day: it removes nothing here.** The trainer's afterstate advantage already carries the
+  value of the move taken, exact over the dice, and differs from the paper's estimator by one term; in its exact
+  form the paper's has 0.994 of our variance ([`../log/E9_action_value_advantage.md`](../log/E9_action_value_advantage.md)).
+  What the measurement leaves open is a shorter trace.
 * **A cheap test before any run.** On logged self-play (the 200,000-game set of P65), fit an action-value head
   and compare, on held-out games, the variance of the two estimators of the same advantage.
 
