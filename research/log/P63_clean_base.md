@@ -288,6 +288,8 @@ up on B6's soup, level on J1. The window's speed includes 100 minutes of a searc
 At 6,400M (the rule's first check, passed): US 50.0% / USSR 55.5% against the base window's own 46.8% / 53.2%,
 so +3.2 and +2.3 a seat; 51.3% ± 0.44 from the K1 positions; ahead on J1 and on B6's soup by 1.9 and 1.4 points,
 each within its error. The lead of 3,200M is held, not grown.
+At 7,200M, the rule's second check: 52.0% ± 0.66 (US 51.3% / USSR 52.8%). Both checks passed; the run goes on to
+the base's length.
 
 **Stopped by a fault at 4,074M and resumed in place 22 minutes later (2026-12-16 21:19 to 21:41 UTC).** The
 afterstate capture raised on a chance node with more than 512 distinct outcomes. Cause: the turn record
