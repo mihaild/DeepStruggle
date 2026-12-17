@@ -277,12 +277,17 @@ against the base's 47.1%.
 | 800M | 48.2% | 25.0% / 27.6% | 21.3% / 22.2% | 98.7k / 98.3k |
 | 1,600M | 50.4% | 38.0% / 36.4% | 31.3% / 30.6% | 99.5k / 106.7k |
 | 3,200M | 52.4% ± 0.65 | 47.4% / 47.8% | 42.9% / 40.5% | 97.0k / 106.4k |
+| 6,400M | 52.8% ± 0.64 | 58.4% / 56.5% | 50.5% / 49.1% | 96.7k / 104.4k |
 
 From 3,200M the matches are played with keyed chance for a deal's two seatings (the tournament tool's default
 since 2026-12-16; the same expectation, a smaller error) and carry the paired standard error; the reads at 800M
 and 1,600M were plain. At 3,200M: ahead by 3.7 standard errors head to head (US 50.0% / USSR 54.9% against the
 base window's own 47.9% / 52.1%), 51.4% ± 0.43 from the K1 positions against the base's same SWA, 2.4 points
 up on B6's soup, level on J1. The window's speed includes 100 minutes of a searched match on the same GPU.
+
+At 6,400M (the rule's first check, passed): US 50.0% / USSR 55.5% against the base window's own 46.8% / 53.2%,
+so +3.2 and +2.3 a seat; 51.3% ± 0.44 from the K1 positions; ahead on J1 and on B6's soup by 1.9 and 1.4 points,
+each within its error. The lead of 3,200M is held, not grown.
 
 **Stopped by a fault at 4,074M and resumed in place 22 minutes later (2026-12-16 21:19 to 21:41 UTC).** The
 afterstate capture raised on a chance node with more than 512 distinct outcomes. Cause: the turn record
