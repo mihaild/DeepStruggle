@@ -279,6 +279,7 @@ against the base's 47.1%.
 | 3,200M | 52.4% ± 0.65 | 47.4% / 47.8% | 42.9% / 40.5% | 97.0k / 106.4k |
 | 6,400M | 52.8% ± 0.64 | 58.4% / 56.5% | 50.5% / 49.1% | 96.7k / 104.4k |
 | 8,800M | 52.2% ± 0.64 | 65.5% / 63.8% | 59.2% / 56.9% | 99.8k / 104.9k |
+| 11,200M | 52.5% ± 0.63 | 67.9% / 66.1% | 62.3% / 60.1% | 98.9k / 101.1k |
 
 From 3,200M the matches are played with keyed chance for a deal's two seatings (the tournament tool's default
 since 2026-12-16; the same expectation, a smaller error) and carry the paired standard error; the reads at 800M
