@@ -283,6 +283,16 @@ against the base's 47.1%.
 | 13,600M | 53.1% ± 0.65 | 68.5% / 66.0% | 63.3% / 59.3% | 100.2k / 104.1k |
 | 16,000M | 53.8% ± 0.64 | 71.5% / 66.4% | 64.5% / 60.9% | 98.5k / 103.0k |
 
+**Against R185's 20,000M SWA, the network behind Ames** (owner, 2026-12-19; raw, greedy, in its own views; keyed
+chance, 1,000 deals a side; the width run / the base at the same step):
+
+| step | width | base |
+|:---|---:|---:|
+| 13,600M | 52.8% ± 0.91 | 47.3% ± 0.94 |
+| 16,000M | 53.3% ± 0.93 | 51.1% ± 0.92 |
+
+The width run is past that network at 13,600M, where the base at equal steps is still under it.
+
 From 3,200M the matches are played with keyed chance for a deal's two seatings (the tournament tool's default
 since 2026-12-16; the same expectation, a smaller error) and carry the paired standard error; the reads at 800M
 and 1,600M were plain. At 3,200M: ahead by 3.7 standard errors head to head (US 50.0% / USSR 54.9% against the
