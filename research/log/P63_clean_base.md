@@ -282,6 +282,7 @@ against the base's 47.1%.
 | 11,200M | 52.5% ± 0.63 | 67.9% / 66.1% | 62.3% / 60.1% | 98.9k / 101.1k |
 | 13,600M | 53.1% ± 0.65 | 68.5% / 66.0% | 63.3% / 59.3% | 100.2k / 104.1k |
 | 16,000M | 53.8% ± 0.64 | 71.5% / 66.4% | 64.5% / 60.9% | 98.5k / 103.0k |
+| 18,400M | 54.3% ± 0.65 | 71.9% / 67.3% | 64.0% / 61.6% | 99.9k / 103.4k |
 
 **Against R185's 20,000M SWA, the network behind Ames** (owner, 2026-12-19; raw, greedy, in its own views; keyed
 chance, 1,000 deals a side; the width run / the base at the same step):
@@ -290,6 +291,7 @@ chance, 1,000 deals a side; the width run / the base at the same step):
 |:---|---:|---:|
 | 13,600M | 52.8% ± 0.91 | 47.3% ± 0.94 |
 | 16,000M | 53.3% ± 0.93 | 51.1% ± 0.92 |
+| 18,400M | 55.4% ± 0.94 | 50.3% ± 0.89 |
 
 The width run is past that network at 13,600M, where the base at equal steps is still under it.
 
