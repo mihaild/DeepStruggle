@@ -139,6 +139,11 @@ recipe and learning-rate schedule unchanged, alone on the GPU.
 * **Not in it:** the overlap, any memory or record reader, the fall to 3e-5 (to be applied at its plateau, as
   R226 did, so that reads at equal steps stay like for like).
 
+**Its end (owner, 2026-12-21):** if the read at 30,400M shows no improvement on the last two, the width run is
+stopped there and the GPU goes to the two-level network's tests ([`P67_two_level_network.md`](P67_two_level_network.md)).
+Taken as: stop unless the mean of its three scores against the fixed opponents reaches 66.4% (65.5% and 65.4% at
+25,600M and 28,000M) or the head-to-head against the base 56.3% (55.0% at both).
+
 ## What it does not show
 
 One seed. A run that differs from R185 in five ways at once says whether the clean recipe is at least as good,

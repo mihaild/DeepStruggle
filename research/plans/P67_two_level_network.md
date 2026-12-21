@@ -108,6 +108,13 @@ the stored log-probabilities, the afterstate advantage and the compiled update k
   and the step-size arms on level 1 alone; the trainer's diagnostic probes unavailable for such a network in
   snapshot evaluations; whether to put level 1 under the rollout's CUDA graphs, after the speed is measured.
 
+**Decided by the owner (2026-12-21):** the pre-deal rows read the side's own kept output, outdated or not; the
+two levels train at separate rates; and level 2 is told how old the kept output is -- his suggestion: a flag
+that something other than the side's own decision has happened since the pass, with the count of its own and of
+the opponent's decisions since, read through weights that start at zero. **The tests on our own card are
+approved**, in the order above, as soon as the GPU is free: the width run is stopped after its 30,400M read
+unless that read is clearly above its last two.
+
 ## What it does not show
 
 That attention helps at all here; that advice kept from the card choice is worth what a fresh pass at every
