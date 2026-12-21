@@ -27,6 +27,7 @@ from ai.models.ladder_net import (LadderNet, create_ladder_net, grow_level1, kep
 from ai.models.level1 import Level1
 from ai.training import NashPGTrainer
 from ai.training.nash_pg import BaseNashPGTrainer, make_optimizer
+from ai.training.side_split import SplitForward
 from ai.training.train import _ladder_config, build_parser
 from ai.training.two_level import (KeptPlayer, KeptState, TwoLevelRows, card_choice_rows, headline_revealed_rows,
                                    partition_plays, point_reference, self_contained, setup_rows, tag)
@@ -376,3 +377,30 @@ def test_level_1_can_have_its_own_groups_rate_and_warmup() -> None:
         assert bool(g.get("level1", False)) == own and g["lr_mult"] == (0.5 if own else 1.0)
     assert [p for g in opt.param_groups for p in g["params"]] == list(net.parameters())
     assert len(make_optimizer(net, 1e-3, 0.1).param_groups) == 1
+
+
+def test_the_compiled_side_split_update_with_level_1() -> None:
+    """--compile-update's side split (dynamo, aot_eager on the CPU) over level 2's rows with the kept columns, level 1
+    chunked and run beside it once a play: a step trains both levels of both sides."""
+    torch.manual_seed(0)
+    np.random.seed(0)
+    net = _small()
+    for m in net.modules():
+        if isinstance(m, Level1):
+            m.token_chunk = 16
+    t = _trainer(net, no_decay=token_vector_names(net))
+    torch._dynamo.reset()
+    t.compile_update = "default"
+    for n_ in (t.active_net, t.reference_net):
+        t._compiled_methods[(id(n_), "forward")] = (
+            n_, SplitForward(n_, "forward", {"backend": "aot_eager"} if n_ is t.active_net else None, bucket=8))
+    t.collect_rollouts()
+    m = t.train_step()
+    # The read-ins start at zero, so the first step's gradient reaches level 1 through them: both sides' move off zero.
+    readins = [p for n, p in net.named_parameters() if n.endswith("level1.readin_global.weight")]
+    assert np.isfinite(m["loss"]) and len(readins) == 2 and all(float(p.abs().sum()) > 0 for p in readins)
+    t.collect_rollouts()
+    blocks = {n: p.detach().clone() for n, p in net.named_parameters() if "level1.tok_main.blocks.0.qkv.weight" in n}
+    t.train_step()
+    assert len(blocks) == 2 and all(not torch.allclose(blocks[n], net.get_parameter(n), rtol=0, atol=1e-7)
+                                    for n in blocks)
