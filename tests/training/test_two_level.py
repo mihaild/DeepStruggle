@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import random
-from typing import Any, Dict, List
+from typing import Any, Dict, List, cast
 
 import numpy as np
 import pytest
@@ -393,7 +393,7 @@ def test_the_compiled_side_split_update_with_level_1() -> None:
     t.compile_update = "default"
     for n_ in (t.active_net, t.reference_net):
         t._compiled_methods[(id(n_), "forward")] = (
-            n_, SplitForward(n_, "forward", {"backend": "aot_eager"} if n_ is t.active_net else None, bucket=8))
+            n_, SplitForward(cast(LadderNet, n_), "forward", {"backend": "aot_eager"} if n_ is t.active_net else None, bucket=8))
     t.collect_rollouts()
     m = t.train_step()
     # The read-ins start at zero, so the first step's gradient reaches level 1 through them: both sides' move off zero.

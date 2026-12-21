@@ -55,7 +55,9 @@ _NOT_FLAGS = {
 
 
 #: Settings derived from another one's recorded value rather than recorded themselves.
-_DERIVED = {"obs_rules": "obs_features", "obs_view": "obs_features"}
+_DERIVED = {"obs_rules": "obs_features", "obs_view": "obs_features",
+            # P67: level 1's settings, recorded together in ladder_config["level1"] (`_LADDER["level1"]`).
+            **{f"ladder_level1_{k}": "ladder_level1_layers" for k in ("dim", "heads", "mlp_mult", "registers")}}
 
 
 def _split_rules(flags: dict) -> dict:
@@ -132,6 +134,8 @@ _LADDER = {
     "token_main": "ladder_token_main", "token_heads": "ladder_token_heads", "token_mlp_mult": "ladder_token_mlp_mult",
     "token_card_memory": "ladder_token_card_memory",
     "token_registers": "ladder_token_registers", "token_readout": "ladder_token_readout",
+    # P67: a dict, one flag a key (`recorded`); its other keys are _DERIVED from this one.
+    "level1": "ladder_level1_layers",
     "branch_head": "ladder_branch_head", "play_mode_head": "ladder_play_mode_head",
     "logit_cap": "ladder_logit_cap", "logit_cap_grad": "ladder_logit_cap_grad",
     "res_dropout": "ladder_res_dropout", "trunk_norm": "ladder_trunk_norm",
@@ -340,12 +344,12 @@ def recorded(run_dir: str, split: bool = True) -> dict:
             out[dest] = conv(v)
         elif k == "ladder_config" and isinstance(v, dict):
             for ck, cv in v.items():
-                if ck in _LADDER:
-                    out[_LADDER[ck]] = cv
-                elif ck == "level1" and isinstance(cv, dict):
+                if ck == "level1" and isinstance(cv, dict):
                     # P67: level 1's configuration, one flag a key.
                     for lk, lv in cv.items():
                         out[f"ladder_level1_{lk}"] = lv
+                elif ck in _LADDER:
+                    out[_LADDER[ck]] = cv
             out.setdefault("ladder_level1_layers", 0)
             # added 2026-09-25; every ladder config before it had uncentred heads
             out.setdefault("ladder_head_center", bool(v.get("head_center", False)))
@@ -533,7 +537,7 @@ def check_command(flags: List[str], settings: Dict[str, Any]) -> List[str]:
 def _flag_name(dest: str) -> str:
     """How `--diff` names a setting: its train.py option (the positive one of a pair), or, for the rule and view bits
     recorded apart from `--obs-features`, that flag and which bits."""
-    if dest in _DERIVED:
+    if dest in _DERIVED and _DERIVED[dest] == "obs_features":
         return f"--{_DERIVED[dest].replace('_', '-')} ({ {'obs_rules': 'rule', 'obs_view': 'view'}.get(dest, dest)} bits)"
     opts = [s for a in _actions(build_parser()).get(dest, []) for s in a.option_strings]
     pos = [s for s in opts if not s.startswith("--no-")]

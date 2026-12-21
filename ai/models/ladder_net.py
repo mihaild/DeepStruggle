@@ -1528,7 +1528,8 @@ class LadderNet(ColdWarNetV2):
         country_in = torch.cat([h_board, board_nodes], dim=-1)
         if region_attn is not None:
             country_in = region_attn(country_in)
-        country_corr = (self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s), kept_country)
+        _kc = {} if kept_country is None else {"add": kept_country}    # P67; absent, the call it always was
+        country_corr = (self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s), **_kc)
                         if pe_country is not None else country_block * 0.0)
         parts = [card_corr, gap_mid, country_corr, gap_end]
         if base.shape[-1] > _A.BASE_ACTION_SIZE:      # P42's until-control slots
