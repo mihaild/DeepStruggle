@@ -76,6 +76,13 @@ design below does not rely on it being current.
 
 Steps 2 to 4 replace P66's rented run to its first decision: the same question, on our own card, at no cost.
 
+**Step 0 done (2026-12-21): the estimate holds.** The expensive network would run at 26% of training rows and
+22 to 29% of the search's; what it keeps is out of date at 10.6% of a play's later decisions, most of that in
+headlines and where an opponent's Event or a realignment die intervenes, never in the plays that place
+influence; 1.8% of rows cross a rollout boundary ([`../log/P67_card_play_counts.md`](../log/P67_card_play_counts.md)).
+One thing it adds to the design: a side's first setup placement is a natural point of its own, and the headline,
+where the kept output is usually out of date by the time it matters, may deserve a second pass at the reveal.
+
 ## What it does not show
 
 That attention helps at all here; that advice kept from the card choice is worth what a fresh pass at every
