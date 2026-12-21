@@ -1,4 +1,4 @@
-# P67 — two levels: an expensive network once a card play, the present one at every step (proposal, 2026-12-21)
+# P67 — two levels: an expensive network once a card play, the present one at every step (proposal, 2026-12-21; step 1's code approved)
 
 **Proposal, nothing approved.** The token transformer runs once at each card choice and its output is kept for
 the rest of that play; every decision is still made by the present plain network, on the fresh position, with
@@ -82,6 +82,10 @@ headlines and where an opponent's Event or a realignment die intervenes, never i
 influence; 1.8% of rows cross a rollout boundary ([`../log/P67_card_play_counts.md`](../log/P67_card_play_counts.md)).
 One thing it adds to the design: a side's first setup placement is a natural point of its own, and the headline,
 where the kept output is usually out of date by the time it matters, may deserve a second pass at the reveal.
+
+**Step 1 approved (owner, 2026-12-21), with the headline re-encoded after the second reveal:** a side's first
+decision once both headlines are revealed refreshes what it keeps. The trainer's code only, on the CPU; the
+search, the export and every run still need his word.
 
 ## What it does not show
 
