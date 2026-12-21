@@ -29,7 +29,8 @@ from ai.training import NashPGTrainer
 from ai.training.nash_pg import BaseNashPGTrainer, make_optimizer
 from ai.training.side_split import SplitForward
 from ai.training.train import _ladder_config, build_parser
-from ai.training.two_level import (KeptPlayer, KeptState, TwoLevelRows, card_choice_rows, headline_revealed_rows,
+from ai.training.two_level import (KeptPlayer, KeptState, TwoLevelRows, applied_steps, card_choice_rows,
+                                   headline_revealed_rows,
                                    partition_plays, point_reference, self_contained, setup_rows, tag)
 from bindings.action_encoder import ActionEncoder
 from bindings.ts_env import TsVectorizedEnv, legal_mask, observe
@@ -124,7 +125,7 @@ def test_the_headline_reencode_fires_once_a_side_and_headline() -> None:
             m = torch.from_numpy(np.asarray(legal_mask(s, False, None, False)))[None]
             code = 1 if p == ts.Player.US else -1
             pt = bool(ks.points(o, m, torch.tensor([code]))[0])
-            ks.advance(net, o, m, torch.tensor([code]))
+            ks.advance(net, o, m, torch.tensor([code]), torch.zeros(1, dtype=torch.long))
             if s.current_phase == ts.Phase.HEADLINE and s.headline_stage in (1, 2):
                 seen.setdefault(hash((g, int(s.turn), code)), []).append(pt)
             ts.Engine.step_flat(s, rng.choice(ActionEncoder.get_legal_indices(s)))
@@ -298,7 +299,7 @@ def test_a_finished_game_keeps_nothing() -> None:
     kp = KeptPlayer(net, 2, int(ts.OBS_SIZE), torch.device("cpu"))
     kp.state.valid.fill_(True)
     kp.left_setup.fill_(True)
-    kp.inputs(o[:1], m[:1], torch.tensor([code]), torch.tensor([1]))
+    kp.inputs(o[:1], m[:1], torch.tensor([code]), torch.tensor([1]), torch.zeros(1, dtype=torch.long))
     side = 0 if code == 1 else 1
     assert bool(kp.state.valid[:, 0].all())                                     # env 0 untouched
     assert bool(kp.state.valid[side, 1]) and not bool(kp.state.valid[1 - side, 1])   # env 1 reset, its decider filed
@@ -427,18 +428,19 @@ def test_the_compiled_side_split_update_with_level_1() -> None:
 
 def test_the_age_against_the_engines_step_stream() -> None:
     """Random games stepped as the runner steps them (the decision, then Engine.auto_advance_step's forced steps and
-    dice), every decision row through KeptState: the own and opponent counts since each side's pass are exact; the
-    flag is set only where something other than the side's own decisions was applied (never a false alarm); what it
-    misses -- dice and forced steps with no opponent decision or turn change after them -- is measured, not hidden."""
+    dice), every decision row through KeptState with the stream's applied-step count: the own and opponent counts
+    since each side's pass are exact, and the flag is exactly "applied steps since the pass > own decision rows since
+    the pass" -- no miss, no false alarm."""
     net = _small().eval()
     rng = random.Random(5)
-    rows = missed = exact_set = 0
+    rows = flagged = 0
     for g in range(10):
         ks = KeptState(1, int(ts.OBS_SIZE), kept_width(net), torch.device("cpu"))
         s = ts.GameState()
         ts.Engine.init_game(s, 1300 + g)
         ts.Engine.auto_advance_step(s)
-        ref: Dict[int, Dict[str, int]] = {}       # per side since its pass: own rows, opponent rows, other micro-steps
+        applied = 0
+        ref: Dict[int, Dict[str, int]] = {}       # per side since its pass: own rows, opponent rows, every applied step
         while not ts.Engine.is_terminal(s):
             p = s.ctx().decision_player
             if p == ts.Player.NONE:
@@ -447,23 +449,133 @@ def test_the_age_against_the_engines_step_stream() -> None:
             o = torch.from_numpy(np.asarray(observe(s, p, 0), dtype=np.float32))[None]
             m = torch.from_numpy(np.asarray(legal_mask(s, False, None, False)))[None]
             pt = bool(ks.points(o, m, torch.tensor([code]))[0])
-            _, _, age = ks.advance(net, o, m, torch.tensor([code]))
+            _, _, age = ks.advance(net, o, m, torch.tensor([code]), torch.tensor([applied]))
             if pt:
-                ref[code] = {"own": 0, "opp": 0, "other": 0}
+                ref[code] = {"own": 0, "opp": 0, "all": 0}
             elif code in ref:
                 r = ref[code]
-                want = torch.tensor([min(r["own"], AGE_CAP) / AGE_CAP, min(r["opp"], AGE_CAP) / AGE_CAP])
-                assert torch.allclose(age[0, 1:], want), (g, r, age)
-                exact = r["opp"] > 0 or r["other"] > 0
+                exact = float(r["all"] > r["own"])
+                want = torch.tensor([exact, min(r["own"], AGE_CAP) / AGE_CAP, min(r["opp"], AGE_CAP) / AGE_CAP])
+                assert torch.allclose(age[0], want), (g, r, age)
                 rows += 1
-                exact_set += int(exact)
-                assert not (bool(age[0, 0] > 0.5) and not exact), (g, r)        # never a false alarm
-                missed += int(exact and not bool(age[0, 0] > 0.5))
+                flagged += int(exact)
             ts.Engine.step_flat(s, rng.choice(ActionEncoder.get_legal_indices(s)))
-            advanced = int(ts.Engine.auto_advance_step(s))
+            step = 1 + int(ts.Engine.auto_advance_step(s))
+            applied += step
             for side, r in ref.items():
                 r["own" if side == code else "opp"] += 1
-                r["other"] += advanced
-    assert rows > 1000 and exact_set > 0
-    print(f"age flag: {rows} rows after a pass, exact flag set at {exact_set}, missed {missed} "
-          f"({missed / max(exact_set, 1):.1%} of the set ones)")
+                r["all"] += step
+    assert rows > 1000 and 0 < flagged < rows
+
+
+def _splitmix(state: int) -> "tuple[int, int]":
+    """ts::Prng::next_u64: (the new state, the output)."""
+    m = (1 << 64) - 1
+    state = (state + 0x9E3779B97F4A7C15) & m
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & m
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & m
+    return state, z ^ (z >> 31)
+
+
+@pytest.mark.parametrize("chance", ["plain", "keyedev", "keyedsym"])
+def test_the_runners_applied_step_counter_is_the_engine_stream(chance: str) -> None:
+    """VectorizedBatchRunner.get_applied_steps: each env's steps since the runner was made. Plain: against a copy of
+    each env stepped by Engine.step_flat and Engine.auto_advance_step. Keyed: every keyed step draws the env's visible
+    PRNG once (rng_state = its output) -- the auto-advance's closing call too, which finds nothing to step -- so a step's
+    count is the advance of the env's rng_state in that sequence, less that call where the game goes on."""
+    n = 12
+    r = ts.VectorizedBatchRunner(n, 77)
+    seq: Dict[int, Dict[int, int]] = {}
+    if chance != "plain":
+        r.set_chance(chance)
+        for i in range(n):
+            r.set_world_key(i, 5000 + i)
+            st, pos, table = int(r.get_state(i).rng_state), 0, {}
+            for k in range(1, 6000):
+                st, out = _splitmix(st)
+                table[out] = k
+            seq[i] = table
+    base = np.asarray(r.get_applied_steps()).astype(np.int64).copy()
+    rng = np.random.default_rng(1)
+    checked = 0
+    for _ in range(250):
+        before = np.asarray(r.get_applied_steps()).astype(np.int64).copy()
+        states = [r.get_state(i) for i in range(n)]
+        masks = np.asarray(r.get_action_masks())
+        acts = [int(rng.choice(np.flatnonzero(m))) if m.any() else 0 for m in masks]
+        r.step_flat_all(acts, True)
+        after = np.asarray(r.get_applied_steps()).astype(np.int64)
+        for i in range(n):
+            if ts.Engine.is_terminal(states[i]):
+                assert after[i] == before[i]
+                continue
+            if chance == "plain":
+                s = states[i]
+                ts.Engine.step_flat(s, acts[i], False)
+                assert after[i] - before[i] == 1 + int(ts.Engine.auto_advance_step(s))
+            else:
+                # Each keyed call draws once, the auto-advance's last one too (it finds nothing to step) unless the
+                # game is over: draws this step = steps + (0 if it ended else 1).
+                now = r.get_state(i)
+                draws = seq[i][int(now.rng_state)]
+                seq_prev = seq[i].get(int(states[i].rng_state), 0)
+                assert after[i] - before[i] == (draws - seq_prev) - (0 if ts.Engine.is_terminal(now) else 1)
+            checked += 1
+    assert checked > 1000
+
+
+def test_the_exact_flag_under_keyed_chance() -> None:
+    """KeptState driven over a keyedev runner with the runner's counter: the age against a reference whose step counts
+    come from the envs' visible PRNG alone (see the counter test) -- no miss, no false alarm."""
+    net = _small().eval()
+    n = 8
+    r = ts.VectorizedBatchRunner(n, 91)
+    r.set_chance("keyedev")
+    tables: List[Dict[int, int]] = []
+    for i in range(n):
+        r.set_world_key(i, 7000 + i)
+        st, table = int(r.get_state(i).rng_state), {int(r.get_state(i).rng_state): 0}
+        for k in range(1, 6000):
+            st, out = _splitmix(st)
+            table[out] = k
+        tables.append(table)
+    ks = KeptState(n, int(ts.OBS_SIZE), kept_width(net), torch.device("cpu"))
+    ref: Dict[tuple, Dict[str, int]] = {}
+    steps_ref = np.zeros(n, dtype=np.int64)
+    rng = np.random.default_rng(4)
+    rows = flagged = 0
+    for _ in range(300):
+        obs = torch.from_numpy(np.asarray(r.get_observations(), dtype=np.float32).copy())
+        masks_np = np.asarray(r.get_action_masks()).copy()
+        players = torch.from_numpy(np.asarray(r.get_decision_players(), dtype=np.int64))
+        term = np.asarray(r.get_terminals())
+        pts = ks.points(obs, torch.from_numpy(masks_np), players)
+        _, _, age = ks.advance(net, obs, torch.from_numpy(masks_np), players, applied_steps(r, torch.device("cpu")))
+        for i in range(n):
+            if term[i]:
+                continue
+            key = (i, int(players[i]))
+            if bool(pts[i]):
+                ref[key] = {"own": 0, "opp": 0, "all": 0}
+            elif key in ref:
+                q = ref[key]
+                want = torch.tensor([float(q["all"] > q["own"]), min(q["own"], AGE_CAP) / AGE_CAP,
+                                     min(q["opp"], AGE_CAP) / AGE_CAP])
+                assert torch.allclose(age[i], want), (i, q, age[i])
+                rows += 1
+                flagged += int(q["all"] > q["own"])
+        prev = [int(r.get_state(i).rng_state) for i in range(n)]
+        acts = [int(rng.choice(np.flatnonzero(m))) if m.any() else 0 for m in masks_np]
+        r.step_flat_all(acts, True)
+        for i in range(n):
+            if term[i]:
+                continue
+            now = r.get_state(i)
+            step = tables[i][int(now.rng_state)] - tables[i][prev[i]] - (0 if ts.Engine.is_terminal(now) else 1)
+            steps_ref[i] += step
+            for (e, side), q in ref.items():
+                if e == i:
+                    q["own" if side == int(players[i]) else "opp"] += 1
+                    q["all"] += step
+    assert rows > 500 and 0 < flagged < rows

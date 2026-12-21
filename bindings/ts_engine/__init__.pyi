@@ -1722,6 +1722,11 @@ class VectorizedBatchRunner:
 
     def get_decision_players(self) -> list[int]: ...
 
+    def get_applied_steps(self) -> Annotated[NDArray[numpy.uint64], dict(shape=(None,))]:
+        """
+        P67: per env, the steps step_flat_all has applied since the runner was made -- each accepted action, then each auto-advanced forced step and die (Engine::auto_advance_step's count), plain or keyed chance -- as a numpy uint64 array. Monotonic; read differences.
+        """
+
     def get_env_scalars(self) -> tuple:
         """
         (decision players, turns, victory points, terminals, terminal utilities) per env as numpy arrays in one call: get_decision_players / get_turns / get_victory_points / get_terminals / get_terminal_utilities without five Python lists.

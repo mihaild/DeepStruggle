@@ -2390,12 +2390,15 @@ NB_MODULE(ts_engine, m) {
             if (!keyed()) return slots[i].auto_advance(1);
             return keyed_step(i, -1) ? 1 : 0;
         }
-        // The full auto-advance (Engine::auto_advance_step's drain), keyed or plain.
-        void advance_all(size_t i) {
-            if (!keyed()) { slots[i].auto_advance(); return; }
+        // The full auto-advance (Engine::auto_advance_step's drain), keyed or plain; the steps it applied.
+        size_t advance_all(size_t i) {
+            if (!keyed()) return slots[i].auto_advance();
+            size_t n = 0;
             for (size_t k = 0; k < 4096; ++k) {
                 if (ts::Engine::is_terminal(st(i)) || advance_one(i) == 0) break;
+                ++n;
             }
+            return n;
         }
         SharedBuffer<float> obs_buffer;
         SharedBuffer<uint8_t> mask_buffer;
@@ -2406,6 +2409,10 @@ NB_MODULE(ts_engine, m) {
         // The action view each side decides in, per env (ts::ActionView as a byte: E4, MERGED, MACRO).
         std::vector<uint8_t> view_us;
         std::vector<uint8_t> view_ussr;
+        /// P67: per env, every step step_flat_all has applied since the runner was made -- each accepted action, then
+        /// each auto-advanced forced step and die -- whatever the chance mode. Monotonic (a game reset keeps it);
+        /// a caller reads differences (get_applied_steps).
+        std::vector<uint64_t> applied_steps;
         size_t num_envs;
         //: The widest observation any env's decider is configured for: the base layout plus the
         //: blocks of the largest feature set in use. Every row is written in its own decider's
@@ -2747,6 +2754,7 @@ NB_MODULE(ts_engine, m) {
             feat_ussr.assign(n, 0u);
             world_key.assign(n, 0);
             visible_rng.assign(n, 0);
+            applied_steps.assign(n, 0);
             for (size_t i = 0; i < n; ++i) {
                 const uint64_t seed = base_seed + i * 10007 + 1;
                 slots[i].modify([&](ts::GameState& g) { ts::StateMachine::init_new_game(g, seed); });
@@ -2780,23 +2788,28 @@ NB_MODULE(ts_engine, m) {
         // Rolls every unattended die in front of env `idx`. Without the check a refused ROLL_DIE
         // leaves the loop condition unchanged and this spins forever; breaking leaves the chance
         // node in place, where the empty mask reports it loudly.
-        void drain_chance(size_t idx) {
+        size_t drain_chance(size_t idx) {
+            size_t n = 0;
             while (!ts::Engine::is_terminal(st(idx)) &&
                    st(idx).ctx().decision_player == ts::Player::NONE &&
                    st(idx).ctx().decision_type == ts::DecisionType::ROLL_DIE) {
                 if (keyed()) {
                     if (advance_one(idx) == 0) break;
                     add_tracks(idx);
+                    ++n;
                     continue;
                 }
                 const ts::MicroAction chance_ma{ts::DecisionType::ROLL_DIE, 0, 0, 0};
                 if (!slots[idx].step(chance_ma)) break;
                 add_tracks(idx);
+                ++n;
             }
+            return n;
         }
 
-        void refresh_single(size_t idx) {
-            drain_chance(idx);
+        /// The chance steps it drained (P67's applied-step counter counts them).
+        size_t refresh_single(size_t idx) {
+            const size_t drained = drain_chance(idx);
             ts::Player p = (st(idx).ctx().decision_player != ts::Player::NONE)
                 ? st(idx).ctx().decision_player : st(idx).phasing_player;
             float* row = &obs_buffer[idx * obs_width];
@@ -2809,6 +2822,7 @@ NB_MODULE(ts_engine, m) {
             } else {
                 std::memcpy(mask_row, slots[idx].legal_mask(), ts::FLAT_ACTION_SPACE_SIZE);
             }
+            return drained;
         }
 
         void refresh_all() {
@@ -2850,6 +2864,9 @@ NB_MODULE(ts_engine, m) {
                 const bool ok = keyed()
                     ? keyed_step(static_cast<size_t>(i), static_cast<int>(actions[i]))
                     : slots[i].step_flat(actions[i], view_for(static_cast<size_t>(i), who));
+                // P67: every step applied to the env this call -- the action, then each auto-advanced forced step and
+                // die (and the chance refresh_single drains) -- counted into applied_steps.
+                uint64_t applied = ok ? 1u : 0u;
                 if (ok) {
                     add_tracks(static_cast<size_t>(i));
                     if (walk) {
@@ -2861,6 +2878,7 @@ NB_MODULE(ts_engine, m) {
                             for (size_t k = 0; k < 256; ++k) {
                                 if (ts::rollout::at_turn_cleanup(st(i))) record_predeal(static_cast<size_t>(i));
                                 if (advance_one(static_cast<size_t>(i)) == 0) break;
+                                ++applied;
                                 add_tracks(static_cast<size_t>(i));
                             }
                         }
@@ -2868,17 +2886,19 @@ NB_MODULE(ts_engine, m) {
                             // auto_advance()'s 128 micro-steps, one at a time, to read each one's record.
                             for (size_t k = 0; k < 128; ++k) {
                                 if (advance_one(static_cast<size_t>(i)) == 0) break;
+                                ++applied;
                                 add_tracks(static_cast<size_t>(i));
                             }
                         } else {
-                            advance_all(static_cast<size_t>(i));
+                            applied += advance_all(static_cast<size_t>(i));
                         }
                     } else {
-                        drain_chance(static_cast<size_t>(i));
+                        applied += drain_chance(static_cast<size_t>(i));
                     }
                 }
                 results[i] = ok ? 1 : 0;
-                refresh_single(static_cast<size_t>(i));
+                applied += refresh_single(static_cast<size_t>(i));
+                applied_steps[static_cast<size_t>(i)] += applied;
             });
             if (capture_roll_faces) {
                 // Raised here, not in the parallel loop: an exact walk that met a chain or outcome count past its bound.
@@ -2920,6 +2940,8 @@ NB_MODULE(ts_engine, m) {
             slots[idx].modify([&](ts::GameState& g) { ok = ts::canonical::set_run_priority(g, r); });
             if (!ok) throw std::invalid_argument("set_run_priority: no CANONICAL_LEARNED run pending, or not a permutation");
         }
+
+        std::vector<uint64_t> get_applied_steps() const { return applied_steps; }
 
         std::vector<int8_t> get_decision_players() const {
             std::vector<int8_t> res(num_envs);
@@ -3391,6 +3413,18 @@ NB_MODULE(ts_engine, m) {
         .def("get_observations", &VectorizedBatchRunner::get_observations)
         .def("get_action_masks", &VectorizedBatchRunner::get_action_masks)
         .def("get_decision_players", &VectorizedBatchRunner::get_decision_players)
+        .def("get_applied_steps", [](const VectorizedBatchRunner& self) {
+                 const size_t n = self.num_envs;
+                 uint64_t* out = new uint64_t[std::max<size_t>(1, n)];
+                 const std::vector<uint64_t> v = self.get_applied_steps();
+                 std::copy(v.begin(), v.end(), out);
+                 size_t shape[1] = { n };
+                 nb::capsule own(out, [](void* q) noexcept { delete[] static_cast<uint64_t*>(q); });
+                 return nb::ndarray<nb::numpy, uint64_t, nb::ndim<1>>(out, 1, shape, own);
+             },
+             "P67: per env, the steps step_flat_all has applied since the runner was made -- each accepted action, "
+             "then each auto-advanced forced step and die (Engine::auto_advance_step's count), plain or keyed chance -- "
+             "as a numpy uint64 array. Monotonic; read differences.")
         .def("get_env_scalars", [](const VectorizedBatchRunner& self) {
                  const size_t n = self.num_envs;
                  int8_t* players = new int8_t[std::max<size_t>(1, n)];

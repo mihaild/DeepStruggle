@@ -37,7 +37,8 @@ from ai.models.level1 import AGE_WIDTH
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
 from ai.training.opponent_heads import OpponentTargets, opponent_head_losses
-from ai.training.two_level import (KeptState, PlayPartition, TwoLevelRows, partition_plays, rows_with_kept,
+from ai.training.two_level import (KeptState, PlayPartition, TwoLevelRows, applied_steps, partition_plays,
+                                   rows_with_kept,
                                    self_contained, tag, two_level_blockers, untag, with_kept)
 from ai.training.afterstate_critic import KIND_NAMES as AFTERSTATE_KINDS
 from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
@@ -2930,12 +2931,13 @@ class BaseNashPGTrainer:
         assert self._kept is not None
         envs, sides = np.asarray(rows.envs), np.asarray(rows.sides)
         plays = self._kept.plays_of(envs, sides).to(rows.obs.device)
-        rows.obs = tag(rows.obs, plays, self._kept.age_of(envs, sides, rows.obs).to(rows.obs.device))
+        applied = applied_steps(self.env.runner, self.device)          # after this step: the moments' count
+        rows.obs = tag(rows.obs, plays, self._kept.age_of(envs, sides, applied).to(rows.obs.device))
         if rows.face_obs is not None:
             fr_np = np.asarray(rows.face_row, dtype=np.int64)
             fr = torch.from_numpy(fr_np).to(rows.face_obs.device)
             rows.face_obs = tag(rows.face_obs, plays.to(rows.face_obs.device).index_select(0, fr),
-                                self._kept.age_of(envs[fr_np], sides[fr_np], rows.face_obs).to(rows.face_obs.device))
+                                self._kept.age_of(envs[fr_np], sides[fr_np], applied).to(rows.face_obs.device))
 
     def _rows_with_own_kept(self, net: nn.Module, obs: torch.Tensor, sel: Any) -> torch.Tensor:
         """Buffer rows `sel` (a slice or an index tensor) as `net`'s level-2 input, its own level 1 run once on each
@@ -3161,7 +3163,7 @@ class BaseNashPGTrainer:
                 _dp_l = (_dp_dev if _dp_dev is not None else torch.from_numpy(_dp).to(self.device)).long()
                 assert self._row_age is not None
                 _obs_in, _row_play, _row_age = self._kept.advance(cast(LadderNet, self.active_net), obs_t, masks_t,
-                                                                  _dp_l)
+                                                                  _dp_l, applied_steps(self.env.runner, self.device))
                 self._row_plays[self.buffer.step] = _row_play
                 self._row_age[self.buffer.step] = _row_age
             with torch.no_grad():
@@ -3498,9 +3500,10 @@ class BaseNashPGTrainer:
                         # P67: each side's view of the park reads that side's kept output (its own, possibly from an
                         # earlier turn: what it holds at that moment).
                         _ones = np.ones(_pe.size)
-                        _pd_us = tag(_pd_us, self._kept.plays_of(_pe, _ones), self._kept.age_of(_pe, _ones, _pd_us))
+                        _applied = applied_steps(self.env.runner, self.device)
+                        _pd_us = tag(_pd_us, self._kept.plays_of(_pe, _ones), self._kept.age_of(_pe, _ones, _applied))
                         _pd_ussr = tag(_pd_ussr, self._kept.plays_of(_pe, -_ones),
-                                       self._kept.age_of(_pe, -_ones, _pd_ussr))
+                                       self._kept.age_of(_pe, -_ones, _applied))
                     _ended_at_park = np.asarray(self._dones_np)[_pe] > 0.5
                     if self.explore is not None:
                         # P64 3c: the park is the turn boundary -- after the turn's last action round, before the
@@ -3758,7 +3761,7 @@ class BaseNashPGTrainer:
             self._play_obs, self._play_kept = self._kept.table()
             _lp = torch.from_numpy(np.asarray(self.env.runner.get_decision_players(), dtype=np.int64)).to(self.device)
             _last_in, _, _ = self._kept.advance(cast(LadderNet, self.active_net), last_obs_t, last_masks_t, _lp,
-                                                commit=False)
+                                                applied_steps(self.env.runner, self.device), commit=False)
         with torch.no_grad():
             _, last_v_win, last_v_vp = self.active_net(_last_in, last_masks_t)
 

@@ -21,7 +21,7 @@ from tools.lib.learner_rules import RuleTracker
 from bindings.ts_env import CANONICAL_LEARNED, agent_view, give_run_priorities, refuse_learned_order
 from tools.lib.player_agent import BatchActor, BatchSelector, NeuralAgent, PlayerAgent, resolve_device
 from ai.models.ladder_net import LadderNet, kept_width
-from ai.training.two_level import KeptPlayer
+from ai.training.two_level import KeptPlayer, applied_steps
 from ai.game_length import ply as game_ply
 from ai.search.turn_pricing import Candidate, price, priceable
 from tools.lib.game_ending import classify_game_ending_reason
@@ -235,9 +235,10 @@ def _choose_actions(
             net_in = obs_t
             if kept_width(agent.model):
                 # P67: a network with level 1 keeps each game's and side's output between its level-1 points.
+                _e = torch.from_numpy(np.asarray(indices, dtype=np.int64)).to(dev)
                 net_in = _kept_player(agent, runner, dev).inputs(
-                    obs_t, mask_t, torch.from_numpy(np.asarray(d_players)[indices].astype(np.int64)).to(dev),
-                    torch.from_numpy(np.asarray(indices, dtype=np.int64)).to(dev))
+                    obs_t, mask_t, torch.from_numpy(np.asarray(d_players)[indices].astype(np.int64)).to(dev), _e,
+                    applied_steps(runner, dev).index_select(0, _e))
             act_t, _, _, _, _ = agent.model.sample_action(net_in, mask_t, temperature=temperature,
                                                           deterministic=greedy)
             if agent.obs_features & CANONICAL_LEARNED:
