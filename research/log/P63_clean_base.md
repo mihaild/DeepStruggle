@@ -286,6 +286,7 @@ against the base's 47.1%.
 | 20,800M | 53.4% ± 0.65 | 71.5% / 69.4% | 65.0% / 61.6% | 99.6k / 103.6k |
 | 23,200M | 54.6% ± 0.65 | 73.0% / 69.0% | 66.2% / 64.1% | 98.2k / 100.1k |
 | 25,600M | 55.0% ± 0.63 | 73.1% / 68.0% | 66.7% / 62.9% | 99.3k / 116.1k |
+| 28,000M | 55.0% ± 0.64 | 72.7% / 68.3% | 66.2% / 63.5% | 98.5k / |
 
 **Against R185's 20,000M SWA, the network behind Ames** (owner, 2026-12-19; raw, greedy, in its own views; keyed
 chance, 1,000 deals a side; the width run / the base at the same step):
@@ -298,6 +299,7 @@ chance, 1,000 deals a side; the width run / the base at the same step):
 | 20,800M | 55.7% ± 0.94 | 49.3% ± 0.92 |
 | 23,200M | 55.8% ± 0.93 | 52.4% ± 0.92 |
 | 25,600M | 56.6% ± 0.94 | 52.3% ± 0.95 |
+| 28,000M | 57.2% ± 0.88 | 53.6% ± 0.94 |
 
 **Under search, against Ames as deployed** (owner's request, 2026-12-20): the width run's 23,120-23,200M SWA
 under the raced 64-world root with the event-keyed mode, against the site's player (R185's SWA, `keyed`, the same
