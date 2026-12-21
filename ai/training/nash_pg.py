@@ -1619,8 +1619,9 @@ class BaseNashPGTrainer:
         self._pd_gather: Optional[PinnedGather] = None
         if cuda_graphs and self.device.type == "cuda":
             # P64: the learner's rollout forward carries its rows' temperature inputs after the observation.
-            self._graphs = GraphCache(self.num_envs, self.buffer.obs_dim + value_input_width(self.active_net),
-                                      ActionEncoder.FLAT_ACTION_SIZE, self.device)
+            # P67: and a level-1 network's rows their decider's kept output.
+            self._graphs = GraphCache(self.num_envs, self.buffer.obs_dim + value_input_width(self.active_net)
+                                      + kept_width(self.active_net), ActionEncoder.FLAT_ACTION_SIZE, self.device)
             # GAE's backward recursion too: ~5,000 elementwise launches per rollout, same kernels.
             self.buffer.graph_gae = True
         self.buffer.setup_block_lambda = bool(setup_block_lambda)

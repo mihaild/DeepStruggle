@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P66's day on our own card (research/plans/P66_clean_transformer.md, "A day on our own card"): the commands, derived
+"""P66's and P67's days on our own card (research/plans/P66_clean_transformer.md, "A day on our own card"): the commands, derived
 from the base's own launch, and the read of what they wrote. **Prints by default; runs only with --go.** Nothing here is
 approved to run: the owner approved the CPU code work (2026-12-21), not the smoke test or any GPU run.
 
@@ -31,6 +31,19 @@ runs write under /workspace/data/scratch/p66/ with no --run-name.
     PYTHONPATH=.:build/release .venv/bin/python tools/scripts/p66_smoke.py rate-report
     PYTHONPATH=.:build/release .venv/bin/python tools/scripts/p66_smoke.py fast-start --lr 1.5e-4 [--go]
     PYTHONPATH=.:build/release .venv/bin/python tools/scripts/p66_smoke.py read [--go]
+
+**P67** (research/plans/P67_two_level_network.md; the owner's go for the CPU work 2026-12-21, the GPU steps not approved):
+the two-level network -- level 2 exactly the width run's network (A53: projections 512, fusion 960, a network a side,
+coup_loss_slot), level 1 P66's S or M with 8 registers -- derived from the WIDTH RUN's launch (E9-A53-R219-S45), with only
+level 1's flags, its compile / chunk / precision, --token-no-decay, its rate and warm-up and bookkeeping changed:
+
+* ``p67-diff``; ``p67-speed`` / ``speed-report``: S and M, fp32 / bf16 level 1, compiled, batches 32,768 and 65,536;
+* ``p67-rate`` / ``rate-report``: 30M steps with level 2 at R219's 3e-4 and level 1 at x1, x0.5, x0.25 of it
+  (--level1-lr-mult), level 1 alone warmed up over 10M (--level1-warmup-steps; level 2 trains as the width run did);
+* ``p67-fast-start --level1-mult X`` to 400M; ``read`` (the newest fast start, P66's or P67's) against the base's and the
+  width run's snapshots at 200M and 400M and J1's best.
+
+Expected speed on the 4090 (estimate, research note in the P67 report): S about 18k to 30k steps a second, M 9k to 15k.
 """
 
 from __future__ import annotations
@@ -67,6 +80,30 @@ SIZES: Dict[str, Dict[str, Any]] = {
 #: tokens' activations do not fit a 32,768-row minibatch in 24 GB (J5 ran 1,024 rows at 16,384).
 CHUNK = {"S": 2048, "M": 1024}
 RATES = (3e-4, 1.5e-4, 7.5e-5)
+#: P67: the width run, whose network is level 2 and whose launch the two-level runs are derived from.
+WIDTH = os.path.join(CHECKPOINTS, "E9-A53-R219-S45_20261216_084126")
+#: P67: level 1's rate as a multiple of level 2's (R219's 3e-4): 3e-4, 1.5e-4, 7.5e-5.
+LEVEL1_MULTS = (1.0, 0.5, 0.25)
+LEVEL1 = {"S": dict(ladder_level1_layers=3, ladder_level1_dim=128, ladder_level1_heads=4),
+          "M": dict(ladder_level1_layers=4, ladder_level1_dim=192, ladder_level1_heads=6)}
+
+
+def level1_settings(size: str, precision: str, mult: float, warmup: int, batch: Optional[int] = None
+                    ) -> Dict[str, Any]:
+    """The width run's settings with level 1 of `size` added: its compile, chunk and precision, the token-path decay
+    exclusions, its rate multiple and its own warm-up; level 2 and everything else as the width run."""
+    s = dict(launch_flags.launch_settings(WIDTH))
+    s.update(LEVEL1[size])
+    s.update(ladder_level1_mlp_mult=2, ladder_level1_registers=8, ladder_token_compile=True,
+             ladder_token_chunk=CHUNK[size], token_no_decay=True, level1_lr_mult=float(mult),
+             level1_warmup_steps=int(warmup))
+    if precision != "bf16":
+        s["ladder_token_precision"] = "fp32"           # bf16 is the GPU default ("auto")
+    if "leaky_stop" in list(s.get("obs_features") or []):
+        raise SystemExit("the width run reads leaky_stop; the smoke runs the gated engine's view")
+    if batch is not None:
+        s["batch_size"] = int(batch)
+    return s
 WARMUP = 10_000_000
 
 
@@ -178,6 +215,42 @@ def cmd_speed(a: argparse.Namespace) -> None:
     run(cmds, a.go)
 
 
+def cmd_p67_diff(_: argparse.Namespace) -> None:
+    b = dict(launch_flags.launch_settings(WIDTH))
+    for size in LEVEL1:
+        print(f"# P67 {size}, level 1 at x0.5 -- what differs from {os.path.basename(WIDTH)}:")
+        for cat, k, x, y in settings_diff(b, level1_settings(size, "bf16", 0.5, WARMUP)):
+            print(f"  {cat}  {k}: {x!r} -> {y!r}")
+
+
+def cmd_p67_speed(a: argparse.Namespace) -> None:
+    cmds = []
+    for size in LEVEL1:
+        for precision in ("fp32", "bf16"):
+            for batch in (32768, 65536):
+                label = f"speed_p67_{size}_{precision}_{batch}"
+                cmds.append(command(level1_settings(size, precision, 1.0, 0, batch), f"{OUT}/{label}_{_stamp()}",
+                                    a.speed_steps, f"P67 smoke (i): {label}, not a training run",
+                                    {"snapshot_every_steps": 10 ** 12, "snapshot_eval_every_steps": 10 ** 12,
+                                     "eval_games_per_side": 2}))
+    run(cmds, a.go)
+
+
+def cmd_p67_rate(a: argparse.Namespace) -> None:
+    cmds = [command(level1_settings(a.size, a.precision, m, WARMUP), f"{OUT}/rate_p67_{a.size}_x{m:g}_{_stamp()}",
+                    30_000_000, f"P67 smoke (ii): {a.size}, level 1 at x{m:g} of 3e-4 (10M warm-up), 30M", {})
+            for m in LEVEL1_MULTS]
+    run(cmds, a.go)
+
+
+def cmd_p67_fast_start(a: argparse.Namespace) -> None:
+    cmd = command(level1_settings(a.size, a.precision, a.level1_mult, WARMUP),
+                  f"{OUT}/fast_start_p67_{a.size}_x{a.level1_mult:g}_{_stamp()}", 400_000_000,
+                  f"P67 smoke (iii): {a.size}, level 1 at x{a.level1_mult:g} (10M warm-up) from scratch to 400M, read "
+                  "at 200M and 400M", {"snapshot_every_steps": 10_000_000})
+    run([cmd], a.go)
+
+
 def cmd_speed_report(_: argparse.Namespace) -> None:
     for d in _latest("speed_*"):
         rows = _rows(d)
@@ -199,7 +272,7 @@ KEYS = ("approx_kl_us", "approx_kl_ussr", "clip_frac", "entropy", "value_loss")
 
 def cmd_rate_report(a: argparse.Namespace) -> None:
     base = {round(r["total_steps"] / 1e6): r for r in _rows(BASE, 30.5e6)}
-    for d in _latest("rate_S_*"):
+    for d in _latest("rate_S_*") + _latest("rate_p67_*"):
         rows = _rows(d, 30.5e6)
         print(f"# {os.path.basename(d)} against the base at the same steps "
               f"({' / '.join(KEYS)}; the base in brackets)")
@@ -237,14 +310,15 @@ def nearest_snapshot(run_dir: str, target: int) -> str:
 
 
 def cmd_read(a: argparse.Namespace) -> None:
-    runs = _latest("fast_start_S_*")
+    runs = sorted(_latest("fast_start_S_*") + _latest("fast_start_p67_*"), key=os.path.getmtime)
     if not runs and not a.run:
         raise SystemExit("no fast-start run under " + OUT)
     run_dir = a.run or runs[-1]
     cmds = []
     for step in (200_000_000, 400_000_000):
         mine = nearest_snapshot(run_dir, step)
-        for label, other in (("base", nearest_snapshot(BASE, step)), ("j1best", J1_BEST)):
+        for label, other in (("base", nearest_snapshot(BASE, step)), ("width", nearest_snapshot(WIDTH, step)),
+                             ("j1best", J1_BEST)):
             out = f"{run_dir}/read_{step // 1_000_000}M_vs_{label}"
             cmds.append("tools/scripts/check_engine_fresh.sh && PYTHONPATH=.:build/release .venv/bin/python "
                         f"tools/tournament.py --models {shlex.quote(mine)} {shlex.quote(other)} "
@@ -256,7 +330,8 @@ def cmd_read(a: argparse.Namespace) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="step", required=True)
-    for name in ("diff", "speed", "speed-report", "rate", "rate-report", "fast-start", "read"):
+    for name in ("diff", "speed", "speed-report", "rate", "rate-report", "fast-start", "read",
+                 "p67-diff", "p67-speed", "p67-rate", "p67-fast-start"):
         q = sub.add_parser(name)
         q.add_argument("--go", action="store_true", help="run the commands (default: print them)")
         q.add_argument("--precision", choices=["bf16", "fp32"], default="bf16",
@@ -266,9 +341,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         q.add_argument("--every", type=int, default=4, help="rate-report: print every n-th update")
         q.add_argument("--games-per-side", type=int, default=1000, help="read: games per side per match")
         q.add_argument("--run", type=str, default=None, help="read: the fast-start run (default: the newest)")
+        q.add_argument("--size", choices=["S", "M"], default="S", help="P67: level 1's size for rate / fast-start")
+        q.add_argument("--level1-mult", type=float, default=0.5,
+                       help="P67 fast-start: level 1's rate multiple that p67 rate-report chose")
     a = p.parse_args(argv)
     {"diff": cmd_diff, "speed": cmd_speed, "speed-report": cmd_speed_report, "rate": cmd_rate,
-     "rate-report": cmd_rate_report, "fast-start": cmd_fast_start, "read": cmd_read}[a.step](a)
+     "rate-report": cmd_rate_report, "fast-start": cmd_fast_start, "read": cmd_read, "p67-diff": cmd_p67_diff,
+     "p67-speed": cmd_p67_speed, "p67-rate": cmd_p67_rate, "p67-fast-start": cmd_p67_fast_start}[a.step](a)
     return 0
 
 
