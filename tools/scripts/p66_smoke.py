@@ -85,6 +85,8 @@ def token_settings(size: str, precision: str, lr: float, warmup: int, batch: Opt
              ladder_entity_proj_dim=0, ladder_token_compile=True,
              ladder_token_precision="auto" if precision == "bf16" else "fp32",
              ladder_token_chunk=CHUNK[size], token_no_decay=True, lr=float(lr), lr_warmup_steps=int(warmup))
+    if s["ladder_token_precision"] == "auto":
+        s.pop("ladder_token_precision")                # the default: no flag
     feats = list(s.get("obs_features") or [])
     if "coup_loss_slot" not in feats:
         feats.append("coup_loss_slot")                 # the width run's observation (A53), on the gated engine
@@ -172,7 +174,7 @@ def cmd_speed(a: argparse.Namespace) -> None:
                 cmds.append(command(token_settings(size, precision, 3e-4, 0, batch), f"{OUT}/{label}_{_stamp()}",
                                     a.speed_steps, f"P66 smoke (i): {label}, not a training run",
                                     {"snapshot_every_steps": 10 ** 12, "snapshot_eval_every_steps": 10 ** 12,
-                                     "eval_opponents": []}))
+                                     "eval_games_per_side": 2}))
     run(cmds, a.go)
 
 
