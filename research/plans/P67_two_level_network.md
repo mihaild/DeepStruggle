@@ -1,0 +1,83 @@
+# P67 — two levels: an expensive network once a card play, the present one at every step (proposal, 2026-12-21)
+
+**Proposal, nothing approved.** The token transformer runs once at each card choice and its output is kept for
+the rest of that play; every decision is still made by the present plain network, on the fresh position, with
+that kept output as one more input. It makes the transformer of [`P66_clean_transformer.md`](P66_clean_transformer.md)
+about four times cheaper in training and at play time, and it can be grown onto the wide network as the same
+function.
+
+## Why
+
+* **Our games are long in decisions, not in plays.** A game is 464 decisions (measured) and about 125 card
+  plays: a play is a card choice, a mode choice and the targets, points or choices that follow, about four
+  decisions. The transformer agent that reached top human level on one H100 in a week plays a game of about 60
+  decisions; per decision it is no faster than ours (about 10k a second against 6.5k on our card), per game
+  about eight times cheaper.
+* **A network a row 16 times dearer cannot be paid at every step.** P66's own figures: about 15k steps a second
+  on a rented H100, two weeks to 20,000M, and 25 s of network time a decision in the browser.
+* **Most steps inside a play change one country.** Nothing random and nothing of the opponent's happens between
+  the points of one placement or between a card choice and its mode.
+
+## Precedent
+
+The pattern -- encode the position once, decide the parts of a compound action with cheap heads -- is standard;
+keeping an expensive encoding across several environment steps is less common, and no published agent does it
+for a card-driven board game.
+
+| system | what is computed once | what runs for each part |
+|:---|:---|:---|
+| AlphaStar ([Vinyals et al. 2019](https://www.nature.com/articles/s41586-019-1724-z); [AlphaStar Unplugged](https://arxiv.org/pdf/2308.03526)) | entity transformer and LSTM core, once a step | six heads in sequence -- action type, delay, queue, units by a pointer network, target unit, target point -- each fed an embedding of the choices before it |
+| the attention model for routing ([Kool et al. 2019](https://arxiv.org/abs/1803.08475)) | a transformer encoder over all nodes, once an episode | a one-layer pointer decoder at every step, reading the kept node embeddings and a small context of what has changed |
+| no-press Diplomacy agents ([Paquette et al. 2019](https://arxiv.org/abs/1909.02128); later ones) | a graph or transformer encoder of the board, once a phase | a recurrent decoder writing one unit's order at a time |
+| Ataraxos, setup ([Sokota et al. 2025](https://arxiv.org/abs/2511.07312)) | | a decoder placing the 40 pieces one by one |
+| FeUdal Networks ([Vezhnevets et al. 2017](https://arxiv.org/abs/1703.01161)) | a manager at a lower temporal resolution | a worker at every tick -- there for credit assignment, not for cost |
+| a staged strategy card game ([two-step RL, 2023](https://www.researchgate.net/publication/376072446_Two-Step_Reinforcement_Learning_for_Multistage_Strategy_Card_Game)) | | the state re-encoded at every card of a turn: the form we have now |
+
+The routing model is the closest: one expensive encoding, many cheap steps that see what changed since. What
+differs here is that the opponent and the dice act inside some plays, so the kept encoding can go stale; the
+design below does not rely on it being current.
+
+## The design
+
+* **Level 1, once a card play:** the token transformer of P66 (203 tokens, registers) on the observation at the
+  card-choice decision, at the headline choice and at setup. Its global and register tokens, and each country's
+  token, are kept for that side until its next card choice.
+* **Level 2, every decision, as now:** the plain network on the current observation, with level 1's kept output
+  added through zero-initialised read-ins -- the global part into the fusion layer, each country's kept token
+  into the per-country head. It decides everything, the card choice included, and holds the value heads.
+* **Staleness is harmless by construction:** level 2 always reads the true current position. If the opponent's
+  Event or a die has changed the board since the card choice, the kept output is older advice, not the state.
+* **Grown as the same function:** with the read-ins at zero the pair computes what the plain network computes,
+  so it can start from the wide network's weights or from scratch.
+* **What it costs:** the transformer at about 27% of decisions. With a row 16 times the plain network's, a
+  decision costs about 5 times the plain network on average instead of 16: about 20k steps a second on our card,
+  40k to 50k on an H100; in the browser about 7 s a decision instead of 25.
+
+## What has to be built
+
+* **The trainer:** the kept output held for each environment and side through a rollout; in the update, rows
+  grouped by play so that level 1 is computed once for a play's rows and gradients reach it from all of them;
+  the first rows of a rollout, whose card choice lies in the one before, carry their card-choice observation.
+* **The search:** each playout world carries its side's kept output; a world that has none (a position loaded
+  from a save) computes level 1 on its current observation.
+* **Export and the page:** two models and a kept tensor a side.
+* None of it touches the engine or the observation.
+
+## Order
+
+| | what | where | decides |
+|:---|:---|:---|:---|
+| 0 | count on logged games: card choices a game, decisions a play, and how often the opponent or a die acts between a card choice and the play's later decisions | CPU, an hour | the real saving, and how often the kept output is stale |
+| 1 | the trainer's part only (raw play, no search, no export), with the tests of P66's kind: zero read-ins equal the plain network bit for bit; a play's rows share one level-1 pass; rollout boundaries | CPU, days | nothing runs before it |
+| 2 | speed in the real trainer on our card, sizes S and M | GPU, 30 min | whether 3,200M fits on our own card in about two days |
+| 3 | the step size, then from scratch to 400M against the base's own snapshots at 200M and 400M (P66's day) | GPU, about a day | that it learns and is not behind |
+| 4 | on to 3,200M on our own card, read against the base and the width run at the same steps | GPU, about two days | stop if level with or behind the width run at 3,200M |
+| 5 | only then: the search, the export, and a long run -- on a rented card if the speed asks for it | | |
+
+Steps 2 to 4 replace P66's rented run to its first decision: the same question, on our own card, at no cost.
+
+## What it does not show
+
+That attention helps at all here; that advice kept from the card choice is worth what a fresh pass at every
+step would be -- the comparison with P66's full form is not in this plan; and the saving is an estimate until
+step 0.
