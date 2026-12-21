@@ -29,12 +29,14 @@ import ts_engine as ts
 
 from ai.models.coldwar_net_v2 import VP_LIMIT, ColdWarNetV2, set_on_every_copy
 from ai.models.head_registry import is_side_split
-from ai.models.ladder_net import (LadderNet, has_value_temp_inputs, set_value_temp_play, temperature_value_inputs,
-                                  value_input_width, with_value_inputs)
+from ai.models.ladder_net import (LadderNet, has_value_temp_inputs, kept_width, level1_kept, set_value_temp_play,
+                                  temperature_value_inputs, value_input_width, with_value_inputs)
 from ai.models.hyperspherical import register_sphere_projection
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
 from ai.training.opponent_heads import OpponentTargets, opponent_head_losses
+from ai.training.two_level import (KeptState, PlayPartition, TwoLevelRows, partition_plays, rows_with_kept,
+                                   self_contained, tag, two_level_blockers, untag, with_kept)
 from ai.training.afterstate_critic import KIND_NAMES as AFTERSTATE_KINDS
 from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
 from ai.training.afterstate_critic import build_targets_with_prior as build_afterstate_targets
@@ -1208,6 +1210,15 @@ class BaseNashPGTrainer:
             action_dim=ActionEncoder.FLAT_ACTION_SIZE,
             device=self.device,
         )
+        #: P67 (research/plans/P67_two_level_network.md): a network with level 1 (ai/models/level1.py). Each env's and
+        #: side's kept output (`_kept`), each buffer row's play (`_row_plays`), and the rollout's play table -- each
+        #: play's level-1 observation and its rollout-time kept output. None without level 1.
+        self.two_level = kept_width(active_net) > 0
+        self._kept: Optional[KeptState] = None
+        self._row_plays: Optional[torch.Tensor] = None
+        self._play_obs: Optional[torch.Tensor] = None
+        self._play_kept: Optional[torch.Tensor] = None
+        self._two_level_checked = False
         self.buffer.per_seat_adv_norm = bool(per_seat_adv_norm)
         self.buffer.adv_norm_learner_only = bool(adv_norm_learner_only)
         #: P24: the temperature pool opponents play at in rollouts; None samples them exactly as
@@ -2878,6 +2889,77 @@ class BaseNashPGTrainer:
             self._readback = ReadBack()
             self._pd_gather = PinnedGather(self.device)
 
+    # ------------------------------------------------------------------ P67: level 1 in the rollout
+
+    def _two_level_begin(self) -> None:
+        """A rollout of a network with level 1: the configuration checked once (`two_level_blockers`), the kept state made
+        once, and every kept play re-filed with its output recomputed by the current weights."""
+        if not self._two_level_checked:
+            why = two_level_blockers(self)
+            if why:
+                raise ValueError("a network with level 1 (P67) trains on the base recipe's options only; off them: "
+                                 + ", ".join(why))
+            self._two_level_checked = True
+        if self._kept is None:
+            self._kept = KeptState(self.num_envs, self.buffer.obs_dim, kept_width(self.active_net), self.device)
+        shape = (self.buffer.buffer_size, self.num_envs)
+        if self._row_plays is None or tuple(self._row_plays.shape) != shape:
+            self._row_plays = torch.full(shape, -1, dtype=torch.long, device=self.device)
+        self._row_plays.fill_(-1)
+        self._kept.begin_rollout(cast(LadderNet, self.active_net))
+
+    def _tag_afterstates(self, rows: AfterstateRows) -> None:
+        """Each captured moment (and each of its roll outcomes) tagged with the play its side holds now."""
+        assert self._kept is not None
+        plays = self._kept.plays_of(np.asarray(rows.envs), np.asarray(rows.sides)).to(rows.obs.device)
+        rows.obs = tag(rows.obs, plays)
+        if rows.face_obs is not None:
+            fr = torch.from_numpy(np.asarray(rows.face_row, dtype=np.int64)).to(rows.face_obs.device)
+            rows.face_obs = tag(rows.face_obs, plays.to(rows.face_obs.device).index_select(0, fr))
+
+    def _rows_with_own_kept(self, net: nn.Module, obs: torch.Tensor, sel: Any) -> torch.Tensor:
+        """Buffer rows `sel` (a slice or an index tensor) as `net`'s level-2 input, its own level 1 run once on each
+        distinct play among them (no gradient where none is enabled): pi_ref's pass over the buffer."""
+        assert self._row_plays is not None and self._play_obs is not None
+        plays = self._row_plays.view(-1)[sel]
+        return rows_with_kept(cast(LadderNet, net), tag(obs, plays), self._play_obs)
+
+    def _minibatch_kept(self, pp: PlayPartition, j: int) -> Callable[[torch.Tensor], torch.Tensor]:
+        """Level 1 of the active network on minibatch `j`'s plays, once each, with gradient; returned as the function
+        that turns any tagged row of the minibatch (a decision, afterstate or pre-deal row) into level 2's input."""
+        assert self._play_obs is not None
+        plays = pp.plays(j)
+        lo = int(pp.bounds[j])
+        n = int(plays.numel())
+        with self._amp():
+            kept_mb = (level1_kept(cast(LadderNet, self.active_net), self._play_obs.index_select(0, plays)).float()
+                       if n else None)
+        width = kept_width(self.active_net)
+
+        def to_input(tagged: torch.Tensor) -> torch.Tensor:
+            obs, p = untag(tagged)
+            has = p >= 0
+            local = pp.rank.index_select(0, p.clamp(min=0)) - lo
+            if bool(((local < 0) | (local >= n)).logical_and(has).any()):
+                raise RuntimeError("P67: a row of the minibatch belongs to a play outside it")
+            if kept_mb is None:
+                kept = obs.new_zeros((obs.shape[0], width))
+            else:
+                kept = kept_mb.index_select(0, local.clamp(min=0, max=max(n - 1, 0)))
+                kept = torch.where(has.unsqueeze(1), kept, torch.zeros_like(kept))
+            return torch.cat([obs, kept.to(obs.dtype)], dim=1)
+
+        return to_input
+
+    def _rollout_value_fn(self, fn: Callable[[nn.Module, torch.Tensor], torch.Tensor]
+                          ) -> Callable[[torch.Tensor], torch.Tensor]:
+        """`fn(active_net, obs)` for the rollout's captured moments; with level 1 their tagged rows read the kept output
+        the rollout computed for their play."""
+        if self._play_kept is None:
+            return lambda _o: fn(self.active_net, _o)
+        table = self._play_kept
+        return lambda _o: fn(self.active_net, with_kept(_o, table.to(_o.device)))
+
     def collect_rollouts(self) -> Dict[str, Any]:
         """Collects on-policy rollouts across all parallel environments."""
         if self.temp_pairs is not None and not self._pairs_checked:
@@ -2908,6 +2990,8 @@ class BaseNashPGTrainer:
             self._selfplay_mask &= ~self.searched_opp.is_searched
         self._apply_views()
         self.buffer.reset()
+        if self.two_level:
+            self._two_level_begin()
         if self._opp_targets is not None:
             self._opp_targets.reset()
         # P64: each env's game's pair (a device copy, refreshed when a game ends), the rows' records, and the sums the
@@ -3049,6 +3133,13 @@ class BaseNashPGTrainer:
                     _t_row = torch.where(_hl, torch.ones_like(_t_row), _t_row)
                     _hl_rows += (_hl & learner_t).sum()
 
+            if self._kept is not None:
+                # P67: level 1 on this step's level-1 points, and each row's input to level 2 -- the observation and its
+                # decider's kept output -- with the row's play.
+                assert self._row_plays is not None
+                _dp_l = (_dp_dev if _dp_dev is not None else torch.from_numpy(_dp).to(self.device)).long()
+                _obs_in, _row_play = self._kept.advance(cast(LadderNet, self.active_net), obs_t, masks_t, _dp_l)
+                self._row_plays[self.buffer.step] = _row_play
             with torch.no_grad():
                 if self._graphs is not None:
                     logits, v_win_t, v_vp_t = self._graphed_forward(_obs_in, masks_t, learner_np)
@@ -3347,6 +3438,8 @@ class BaseNashPGTrainer:
                 _asr = self.afterstate.after(self.env.runner, self.buffer.step, np.asarray(self._dones_np) > 0.5,
                                              self.device)
                 if _asr is not None:
+                    if self._kept is not None:
+                        self._tag_afterstates(_asr)
                     _face_fn = getattr(self.env.reward_calc, "terminal_face_values", None)
                     if _face_fn is not None and bool(getattr(self.env.reward_calc, "per_side", False)):
                         # P57: a die face that ends the game is worth what this step would pay that side (read now,
@@ -3377,6 +3470,11 @@ class BaseNashPGTrainer:
                     else:
                         _pd_us = torch.from_numpy(np.array(np.asarray(_pus)[_pe, :_w])).to(self.device)
                         _pd_ussr = torch.from_numpy(np.array(np.asarray(_pussr)[_pe, :_w])).to(self.device)
+                    if self._kept is not None:
+                        # P67: each side's view of the park reads that side's kept output (its own, possibly from an
+                        # earlier turn: what it holds at that moment).
+                        _pd_us = tag(_pd_us, self._kept.plays_of(_pe, np.ones(_pe.size)))
+                        _pd_ussr = tag(_pd_ussr, self._kept.plays_of(_pe, -np.ones(_pe.size)))
                     _ended_at_park = np.asarray(self._dones_np)[_pe] > 0.5
                     if self.explore is not None:
                         # P64 3c: the park is the turn boundary -- after the turn's last action round, before the
@@ -3404,6 +3502,9 @@ class BaseNashPGTrainer:
                         _pd_ussr = with_value_inputs(_pd_ussr, _pvin[_pe.size:])
                     self._predeal_rows.append(PredealRows(self.buffer.step, _pe, _pd_us, _pd_ussr))
 
+            if self._kept is not None:
+                # After this step's afterstate and pre-deal rows took their plays: a finished game keeps nothing.
+                self._kept.reset(np.flatnonzero(np.asarray(self._dones_np) > 0.5))
             if self.learner_rule is not None:
                 self.learner_rule.reset(np.flatnonzero(self._dones_np > 0.5))
             if self.temp_pairs is not None:
@@ -3625,6 +3726,12 @@ class BaseNashPGTrainer:
             # P64: the side to move at the end, with its value inputs in its env's current game.
             _last_in = with_value_inputs(last_obs_t, self._pair_inputs(
                 np.arange(self.num_envs), np.asarray(self.env.runner.get_decision_players()), self.device))
+        if self._kept is not None:
+            # P67: the play table, and the last observation's value with its decider's kept output -- level 1 run there
+            # if it is a point (not filed: the next rollout files it).
+            self._play_obs, self._play_kept = self._kept.table()
+            _lp = torch.from_numpy(np.asarray(self.env.runner.get_decision_players(), dtype=np.int64)).to(self.device)
+            _last_in, _ = self._kept.advance(cast(LadderNet, self.active_net), last_obs_t, last_masks_t, _lp, commit=False)
         with torch.no_grad():
             _, last_v_win, last_v_vp = self.active_net(_last_in, last_masks_t)
 
@@ -3640,10 +3747,10 @@ class BaseNashPGTrainer:
         # averages and the last-moment bootstraps below are the same critic as the decision rows' stored values.
         _node_prior = self._shift_node_values if self.critic_prior else None
         if self.critic_prior and self.per_player_gae and not self.afterstate_advantage:
-            read_all_node_values(self._as_rows, lambda _o: _value_only(self.active_net, _o), prior_fn=_node_prior)
+            read_all_node_values(self._as_rows, self._rollout_value_fn(_value_only), prior_fn=_node_prior)
         if self.afterstate_advantage:
             # P56: the rows' values and the rolls' averages from the rollout-time network, read in a few large batches.
-            read_all_node_values(self._as_rows, lambda _o: _value_only(self.active_net, _o), prior_fn=_node_prior)
+            read_all_node_values(self._as_rows, self._rollout_value_fn(_value_only), prior_fn=_node_prior)
             # On the host: the per-player pass that takes them runs there.
             _u, _post, _ex, _nt = node_tensors(self._as_rows, self.buffer.buffer_size, self.num_envs,
                                                torch.device("cpu"))
@@ -3656,8 +3763,7 @@ class BaseNashPGTrainer:
             # Audit T-4(2): the side not to move at the end bootstraps from its own last captured moment (only those rows
             # are read when --afterstate-advantage has not read them all).
             _pl_np = self.buffer.players[:self.buffer.buffer_size].cpu().numpy()
-            _ls = last_moment_values(self._as_rows, _pl_np, self.num_envs,
-                                     lambda _o: _value_only(self.active_net, _o))
+            _ls = last_moment_values(self._as_rows, _pl_np, self.num_envs, self._rollout_value_fn(_value_only))
             # Fix verification V-5: never the negated value of the side to move instead (a walk cut at MAX_WALK).
             _pp_cuts = self.buffer.per_player_cuts(self.slice_turn_boundaries)
             if self._cut_win is not None:
@@ -3675,8 +3781,7 @@ class BaseNashPGTrainer:
             _last_side = torch.from_numpy(_ls)
             # 2026-11-24: the VP head's return too -- each side's own v_vp at its own last moment, through its own
             # network; never the negated v_vp of the side to move (RolloutBuffer._vp_returns_per_player).
-            _last_side_vp = last_moment_vp_values(self._as_rows, _pl_np, self.num_envs,
-                                                  lambda _o: _vp_only(self.active_net, _o))
+            _last_side_vp = last_moment_vp_values(self._as_rows, _pl_np, self.num_envs, self._rollout_value_fn(_vp_only))
             _miss_vp = missing_last_moments(_last_side_vp, _pl_np, _pp_cuts,
                                             np.asarray(_last_info["decision_players"]))
             if _miss_vp.any():
@@ -3712,8 +3817,13 @@ class BaseNashPGTrainer:
 
         # Freeze the entropy probe pool from the first rollout only.
         if not self.entropy_probe.is_filled:
+            _probe_obs = self.buffer.obs.reshape(-1, self.buffer.obs_dim)
+            if self._kept is not None:
+                # P67: self-contained rows (each with its play's level-1 observation), read through TwoLevelRows.
+                assert self._row_plays is not None and self._play_obs is not None
+                _probe_obs = self_contained(_probe_obs, self._row_plays.reshape(-1), self._play_obs)
             self.entropy_probe.fill_from(
-                self.buffer.obs.reshape(-1, self.buffer.obs_dim),
+                _probe_obs,
                 self.buffer.masks.reshape(-1, self.buffer.action_dim),
             )
 
@@ -4287,7 +4397,8 @@ class BaseNashPGTrainer:
         # Fixed-probe entropy: evaluated on the frozen pool every N iterations, so it is
         # directly comparable across the run unlike the on-policy "entropy" above.
         if self.total_iterations == 1 or self.total_iterations % self.entropy_probe_interval == 0:
-            probe_entropy = self.entropy_probe.mean_entropy(self.active_net)
+            probe_entropy = self.entropy_probe.mean_entropy(
+                TwoLevelRows(cast(LadderNet, self.active_net)) if self.two_level else self.active_net)
             if probe_entropy is not None:
                 combined["entropy_fixed_probe"] = probe_entropy
 
@@ -5075,7 +5186,13 @@ class NashPGTrainer(BaseNashPGTrainer):
                 return full
 
             with torch.no_grad(), self._amp():
-                if self.temp_pairs is None:
+                if self.two_level:
+                    # P67: pi_ref reads its own level 1, once a play of each chunk (the plays cut by a chunk boundary
+                    # twice), on the plays' level-1 observations.
+                    ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(_ref_fwd(
+                        self._rows_with_own_kept(self.reference_net, _all_obs[sel], sel), _all_masks[sel])[0].float(),
+                        dim=-1), (self.buffer.action_dim,))
+                elif self.temp_pairs is None:
                     ref_log_p_all = _rows_pass(lambda sel: F.log_softmax(
                         _ref_fwd(_all_obs[sel], _all_masks[sel])[0].float(), dim=-1), (self.buffer.action_dim,))
                 else:
@@ -5158,7 +5275,8 @@ class NashPGTrainer(BaseNashPGTrainer):
             step's last). K = 1: each minibatch of get_batches is a step of one chunk, as before."""
             if _store is None:
                 for _b in self.buffer.get_batches(self.batch_size, self.priority_alpha, rows=_upd_rows,
-                                                  num_batches=None if _upd_rows is None else _n_mb):
+                                                  num_batches=None if _upd_rows is None else _n_mb,
+                                                  parts=_play_parts):
                     yield UpdateChunk(_b), None, 0, True
                 return
             yield from self._store_steps(_store, _pd_chunks, _as_chunks, _upd_rows, _n_mb, _act_fwd, _seat_state,
@@ -5171,6 +5289,18 @@ class NashPGTrainer(BaseNashPGTrainer):
                 list(torch.tensor_split(torch.randperm(_pd_rows, device=_idx_dev), _n_mb)) if _pd_rows else [])
             _as_chunks: List[torch.Tensor] = (
                 list(torch.tensor_split(torch.randperm(_as_rows_n, device=_idx_dev), _n_mb)) if _as_rows_n else [])
+            # P67: minibatches of whole plays, shuffled by play; each play's afterstate and pre-deal rows in its play's.
+            _pp: Optional[PlayPartition] = None
+            _play_parts: Optional[List[torch.Tensor]] = None
+            if self.two_level:
+                assert self._row_plays is not None and self._play_obs is not None
+                _rp = self._row_plays.view(-1)
+                _pp = partition_plays(_rp, int(self._play_obs.shape[0]), self.batch_size)
+                if _pp.n != _n_mb:
+                    raise RuntimeError(f"P67: {_pp.n} play minibatches against {_n_mb} row minibatches")
+                _play_parts = _pp.chunks_of(_rp)
+                _pd_chunks = _pp.chunks_of(untag(self._pd_obs)[1]) if _pd_rows and self._pd_obs is not None else []
+                _as_chunks = _pp.chunks_of(untag(self._as_obs)[1]) if _as_rows_n and self._as_obs is not None else []
             _mb = 0
             # One optimiser step per minibatch: its gradient accumulated over the step's chunks (K = 1: one) before it.
             for _chunk, _den, _ci, _last in _steps(_pd_chunks, _as_chunks):
@@ -5182,6 +5312,13 @@ class NashPGTrainer(BaseNashPGTrainer):
                 b_temp: Optional[torch.Tensor] = None
                 b_pair: Optional[torch.Tensor] = None
                 b_obs_in = b_obs
+                # P67: this minibatch's plays through level 1, once each, with gradient; every row of the minibatch reads
+                # its play's output from it (`_tl_in`).
+                _tl_in: Callable[[torch.Tensor], torch.Tensor] = lambda _t: _t     # noqa: E731
+                if _pp is not None:
+                    assert self._row_plays is not None
+                    _tl_in = self._minibatch_kept(_pp, _mb)
+                    b_obs_in = _tl_in(tag(b_obs, self._row_plays.view(-1).index_select(0, b_idx)))
                 if self.temp_pairs is not None:
                     assert self._row_temp is not None and self._row_vin is not None and self._row_pair is not None
                     b_temp = self._row_temp.view(-1).index_select(0, b_idx)
@@ -5609,7 +5746,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _sel = _pd_chunks[_mb]
                     with self._amp():
                         _pd_v = self._win_in(
-                            _value_only(self.active_net, self._pd_obs.index_select(0, _sel)).squeeze(-1).float())
+                            _value_only(self.active_net, _tl_in(self._pd_obs.index_select(0, _sel))).squeeze(-1).float())
                     if self._pd_prior is not None:
                         # The critic prior on the prediction (the target is the return against the game's opponent).
                         _pd_v = self._prior_on_rows(self._pd_obs.index_select(0, _sel), _pd_v,
@@ -5642,7 +5779,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                     _sel = _as_chunks[_mb]
                     with self._amp():
                         _as_v = self._win_in(
-                            _value_only(self.active_net, self._as_obs.index_select(0, _sel)).squeeze(-1).float())
+                            _value_only(self.active_net, _tl_in(self._as_obs.index_select(0, _sel))).squeeze(-1).float())
                     if self._as_prior is not None:
                         # The critic prior on the prediction (the target is the return against the game's opponent).
                         _as_v = self._prior_on_rows(self._as_obs.index_select(0, _sel), _as_v,

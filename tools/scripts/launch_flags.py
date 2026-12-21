@@ -342,6 +342,11 @@ def recorded(run_dir: str, split: bool = True) -> dict:
             for ck, cv in v.items():
                 if ck in _LADDER:
                     out[_LADDER[ck]] = cv
+                elif ck == "level1" and isinstance(cv, dict):
+                    # P67: level 1's configuration, one flag a key.
+                    for lk, lv in cv.items():
+                        out[f"ladder_level1_{lk}"] = lv
+            out.setdefault("ladder_level1_layers", 0)
             # added 2026-09-25; every ladder config before it had uncentred heads
             out.setdefault("ladder_head_center", bool(v.get("head_center", False)))
             # P30 C1 (2026-10-01): recorded only when on; off, the width is inert at its default

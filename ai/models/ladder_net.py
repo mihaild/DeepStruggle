@@ -42,6 +42,7 @@ import ts_engine as ts
 
 from ai.models.coldwar_net_v2 import (STATIC_BOARD_SLOTS, STATIC_CARD_SLOTS,
                                       ColdWarNetV2, pad_mask, static_input_mask)
+from ai.models.level1 import Level1
 from ai.models.token_transformer import RMSNorm, TokenTransformer
 from ai.models.head_registry import HEAD_NORMS, NORM_HEADS, SIDE_HEAD_MODULES, SIDE_HEADS_COPY, SIDE_NET_COPY
 from ai.models.hyperspherical import SphereTrunk
@@ -407,6 +408,7 @@ class LadderNet(ColdWarNetV2):
                  opp_card_aux: bool = False,
                  opp_hand_aux: bool = False,
                  value_temp_inputs: bool = False,
+                 level1: Dict[str, int] | None = None,
                  **kwargs: Any) -> None:
         if input_mode not in INPUT_MODES:
             raise ValueError(f"input_mode must be one of {INPUT_MODES}; got {input_mode!r}")
@@ -1011,6 +1013,23 @@ class LadderNet(ColdWarNetV2):
             _first = _win[0]
             assert isinstance(_first, nn.Linear)
             self.value_temp = ValueTempInputs(int(_first.out_features))
+        # P67 (research/plans/P67_two_level_network.md): level 1, the token transformer run once a card play, whose
+        # kept output this network (level 2) reads through two zero-initialised additive read-ins -- into the fusion's
+        # pre-activation and into the per-country head's (ai/models/level1.py). Registered last before the side copies,
+        # so --ladder-side-nets' USSR network has its own, and every key of the plain network keeps its name (a plain
+        # state loads into it: `grow_level1`). The kept output arrives as KEPT_WIDTH columns after the observation; a row
+        # without them reads none, which is the plain network bit for bit.
+        self.level1: Level1 | None = None
+        if level1 is not None:
+            if input_mode != "grouped" or self.token_main:
+                raise ValueError("level 1 feeds the grouped plain network (level 2); this one is not")
+            if self.pe_country is None or not self.head_context:
+                raise ValueError("level 1's country read-in feeds the per-country head with its trunk context; this "
+                                 "network has none")
+            if value_temp_inputs or side_heads or self.macro_influence:
+                raise ValueError("level 1 is not defined with value_temp_inputs, side_heads or macro_influence")
+            self.level1 = Level1(dict(level1), self.row_features, self.card_features, self.GLOBAL_SIZE,
+                                 int(hidden_dim), self.per_entity_heads)
         if side_heads and side_nets:
             raise ValueError("side_heads and side_nets are alternatives: side_nets already gives each side its own heads")
         self.side_heads = bool(side_heads)
@@ -1316,7 +1335,8 @@ class LadderNet(ColdWarNetV2):
     # ------------------------------------------------------------------ config
 
     def _entity_out(self, head: nn.Module, x: torch.Tensor,
-                    ctx: torch.Tensor | None = None, norm: nn.Module | None = None) -> torch.Tensor:
+                    ctx: torch.Tensor | None = None, norm: nn.Module | None = None,
+                    add: torch.Tensor | None = None) -> torch.Tensor:
         """A per-entity head over [batch, entities, features] -> [batch, entities]; under
         head_center the hidden features are centred across entities before the last layer.
 
@@ -1338,6 +1358,8 @@ class LadderNet(ColdWarNetV2):
             kx = x.shape[-1]
             pre = (F.linear(x, first.weight[:, :kx])
                    + F.linear(ctx, first.weight[:, kx:], first.bias).unsqueeze(1))
+        if add is not None:                        # P67: level 1's kept addend, (batch, entities, k)
+            pre = pre + add
         if norm is not None:                       # --ladder-head-norm, per entity over the hidden features
             pre = norm(pre)
         f = head[1:-1](pre)
@@ -1410,6 +1432,7 @@ class LadderNet(ColdWarNetV2):
             **({"opp_card_aux": True} if self.opp_card_aux else {}),
             **({"opp_hand_aux": True} if self.opp_hand_aux else {}),
             **({"value_temp_inputs": True} if self.value_temp is not None else {}),
+            **({"level1": dict(self.level1.cfg)} if self.level1 is not None else {}),
         )
 
 
@@ -1476,7 +1499,8 @@ class LadderNet(ColdWarNetV2):
         if not self.per_entity_heads or tokens is None:
             return base
 
-        h_board, board_nodes, h_cards, card_nodes = tokens
+        h_board, board_nodes, h_cards, card_nodes = tokens[:4]
+        kept_country = tokens[4] if len(tokens) > 4 else None       # P67: level 1's per-country addend
         if not self.head_static:
             board_nodes = self._dynamic_slice(board_nodes, STATIC_BOARD_SLOTS)
             card_nodes = self._dynamic_slice(card_nodes, STATIC_CARD_SLOTS)
@@ -1504,7 +1528,7 @@ class LadderNet(ColdWarNetV2):
         country_in = torch.cat([h_board, board_nodes], dim=-1)
         if region_attn is not None:
             country_in = region_attn(country_in)
-        country_corr = (self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s))
+        country_corr = (self._entity_out(pe_country, country_in, ctx, self._head_norm("pe_country", s), kept_country)
                         if pe_country is not None else country_block * 0.0)
         parts = [card_corr, gap_mid, country_corr, gap_end]
         if base.shape[-1] > _A.BASE_ACTION_SIZE:      # P42's until-control slots
@@ -1555,6 +1579,12 @@ class LadderNet(ColdWarNetV2):
                                                   tuple[torch.Tensor, ...] | None]:
         if self.value_temp is not None and obs.shape[-1] == self.TOTAL_OBS_SIZE + VALUE_TEMP_INPUTS:
             obs = obs[:, :self.TOTAL_OBS_SIZE].contiguous()   # a training-only head's pass over rows with the inputs
+        kept: torch.Tensor | None = None
+        if self.level1 is not None and obs.shape[-1] == self.TOTAL_OBS_SIZE + self.level1.kept_width:
+            # P67: level 1's kept output after the observation. Contiguous copies, so the trunk runs on the memory layout
+            # it has without them (a matmul over a strided view rounds differently on the CPU).
+            kept = obs[:, self.TOTAL_OBS_SIZE:].contiguous()
+            obs = obs[:, :self.TOTAL_OBS_SIZE].contiguous()
         if obs.shape[-1] != self.TOTAL_OBS_SIZE:
             raise ValueError(
                 f"observation is {obs.shape[-1]} floats wide; this model reads "
@@ -1591,7 +1621,11 @@ class LadderNet(ColdWarNetV2):
                     t_out = self._token_path(board_raw, card_raw, glob, b)
                     tok_country, tok_cards = t_out[:, 1:85], t_out[:, 85:]
                     pre = torch.cat([pre, t_out[:, 0]], dim=-1)
-            h = self.fusion_in(pre)
+            if kept is None:
+                h = self.fusion_in(pre)
+            else:
+                hid = self.ladder_hidden_dim
+                h = self.fusion_in[2](self.fusion_in[1](self.fusion_in[0](pre) + kept[:, :hid]))
             if self.raw_tokens:
                 # The tokens are the raw slots themselves. `_policy_logits` concatenates
                 # (token, raw, trunk context); with raw tokens the first two would be the same
@@ -1608,6 +1642,8 @@ class LadderNet(ColdWarNetV2):
                     tok_b = torch.cat([tok_b, tok_country], dim=-1)
                     tok_c = torch.cat([tok_c, tok_cards], dim=-1)
                 tokens = (tok_b, b_nodes, tok_c, c_nodes)
+                if kept is not None:
+                    tokens = tokens + (kept[:, self.ladder_hidden_dim:].view(b, 84, self.per_entity_heads),)
 
         else:  # entity
             board_nodes = obs[:, :self.BOARD_SIZE].view(b, 84, self.board_features)
@@ -1891,6 +1927,7 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         **({"opp_card_aux": True} if any(k.startswith("opp_card_head.") for k in sd) else {}),
         **({"opp_hand_aux": True} if any(k.startswith("opp_hand_head.") for k in sd) else {}),
         **({"value_temp_inputs": True} if "value_temp.win" in sd else {}),
+        **({"level1": level1_config_from_state_dict(sd)} if "level1.tok_main.heads_buf" in sd else {}),
     )
 
 
@@ -1903,10 +1940,57 @@ def token_vector_names(model: nn.Module) -> list[str]:
     """The names of the token path's identities, register vectors and RMSNorm gains, in every copy of the network (a
     --ladder-side-nets network's USSR copy under its prefix), in the model's parameter order. Empty without a main token
     path: the A18 path (`tok_enc`) normalises with LayerNorm and is not covered."""
-    if not getattr(model, "token_main", False):
+    if not (getattr(model, "token_main", False) or getattr(model, "level1", None) is not None):
         return []
     gains = {f"{n}.gain" for n, m in model.named_modules() if isinstance(m, RMSNorm)}
     return [n for n, _ in model.named_parameters() if n in gains or n.rsplit(".", 1)[-1] in TOKEN_VECTORS]
+
+
+def level1_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, int]:
+    """P67: a level 1's configuration from its weights (the US copy's keys, `level1.*`)."""
+    t = int(sd["level1.tok_country_in.weight"].shape[0])
+    reg = sd.get("level1.tok_registers")
+    return {"layers": len({k.split(".")[3] for k in sd if k.startswith("level1.tok_main.blocks.")}), "dim": t,
+            "heads": int(sd["level1.tok_main.heads_buf"]),
+            "mlp_mult": int(sd["level1.tok_main.blocks.0.mlp_card.0.weight"].shape[0]) // t,
+            "registers": 0 if reg is None else int(reg.shape[0])}
+
+
+def level1_kept(net: LadderNet, obs: torch.Tensor) -> torch.Tensor:
+    """P67: (B, KEPT) -- level 1's output on each row's observation (the plain width), each row through its own side's
+    network under --ladder-side-nets."""
+    if net.level1 is None:
+        raise ValueError("this network has no level 1")
+    return net._routed(obs, None, _level1_one)
+
+
+def _level1_one(net: LadderNet, obs: torch.Tensor, _mask: torch.Tensor | None) -> torch.Tensor:
+    assert net.level1 is not None
+    return net.level1(*net._split_input(obs))
+
+
+def kept_width(net: nn.Module) -> int:
+    """The columns of level 1's kept output a P67 network reads after the observation; 0 without level 1."""
+    l1 = getattr(net, "level1", None)
+    return int(l1.kept_width) if isinstance(l1, Level1) else 0
+
+
+def grow_level1(plain_state: Dict[str, Any], level1: Dict[str, int], seed: int = 0) -> LadderNet:
+    """P67: a plain LadderNet's state (A53's, say) as a network with level 1: every plain key loads unchanged and level 1
+    starts fresh with its read-ins at zero, so the result computes exactly what the plain network did."""
+    cfg = ladder_config_from_state_dict(plain_state)
+    if cfg is None:
+        raise ValueError("not a LadderNet state")
+    if "level1" in cfg:
+        raise ValueError("the state already has a level 1")
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(int(seed))
+        net = LadderNet(**cfg, level1=dict(level1))
+    missing, unexpected = net.load_state_dict(plain_state, strict=False)
+    if unexpected or any(".level1." not in f".{k}" for k in missing):
+        raise ValueError(f"the plain state does not map onto the network: missing {missing[:4]}, unexpected "
+                         f"{unexpected[:4]}")
+    return net
 
 
 def create_ladder_net(device: torch.device | str, **config: Any) -> LadderNet:

@@ -144,6 +144,11 @@ def _ladder_config(args: argparse.Namespace) -> "dict[str, object] | None":
             "token_mlp_mult": int(args.ladder_token_mlp_mult)} if getattr(args, "ladder_token_main", False) else {}),
         **({"token_card_memory": int(args.ladder_token_card_memory)}
            if getattr(args, "ladder_token_card_memory", 0) else {}),
+        # P67: level 1. Recorded only when on.
+        **({"level1": {"layers": int(args.ladder_level1_layers), "dim": int(args.ladder_level1_dim),
+                       "heads": int(args.ladder_level1_heads), "mlp_mult": int(args.ladder_level1_mlp_mult),
+                       "registers": int(args.ladder_level1_registers)}}
+           if getattr(args, "ladder_level1_layers", 0) else {}),
         # P66. Recorded only when on.
         **({"token_registers": int(args.ladder_token_registers)} if getattr(args, "ladder_token_registers", 0) else {}),
         **({"token_readout": str(args.ladder_token_readout)}
@@ -397,6 +402,16 @@ def build_parser() -> argparse.ArgumentParser:
                           "learned empty status for unused ones); the 110 cards are a read-only memory every block "
                           "attends (keys and values only, no FFN, no update). ~half the 195-token cost. 0 (default): "
                           "every card a token.")
+    lad.add_argument("--ladder-level1-layers", type=int, default=0, metavar="L",
+                     help="P67: level 1 -- P66's token transformer run once a card play (each action-round and headline "
+                          "card choice, a side's first setup placement, its first decision after the headlines are "
+                          "revealed), its global, register and country tokens kept until the side's next such point and "
+                          "read by this (plain) network through zero-initialised read-ins into the fusion and the "
+                          "per-country head. L blocks; 0 (default): none. ai/models/level1.py, ai/training/two_level.py.")
+    lad.add_argument("--ladder-level1-dim", type=int, default=128, help="P67: level 1's token width.")
+    lad.add_argument("--ladder-level1-heads", type=int, default=4, help="P67: level 1's attention heads.")
+    lad.add_argument("--ladder-level1-mlp-mult", type=int, default=2, help="P67: level 1's MLP width over its token width.")
+    lad.add_argument("--ladder-level1-registers", type=int, default=8, help="P67: level 1's register tokens.")
     lad.add_argument("--ladder-token-registers", type=int, default=0, metavar="R",
                      help="P66, with --ladder-token-main: R register tokens after the global one -- learned vectors, the "
                           "same for every row, attending like any token, through the global token's MLP. 0 (default): "

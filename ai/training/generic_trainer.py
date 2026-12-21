@@ -32,6 +32,7 @@ from ai.models.grow import (MACRO_START_BIAS, POLICY_OUT, SPLIT, check_widenable
 from ai.models.hyperspherical import SphereTrunk, register_sphere_projection
 from ai.models.ladder_net import (TOKEN_PRECISIONS, VALUE_TEMP_PREFIXES, LadderNet, create_ladder_net,
                                   has_value_temp_inputs, token_vector_names, value_temp_play)
+from ai.models.level1 import Level1
 from ai.models.token_transformer import TokenTransformer
 from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, policy_head_lr_mults,
                            zero_output_layers)
@@ -3263,22 +3264,32 @@ def train_pipeline(
                                      "prior_gain": critic_prior_gain == "learned",
                                      **({"value_temp_inputs": True} if _row_temps else {}),
                                      "obs_features": int(obs_features)})
+        # P67: with level 1 the token settings are its own (the plain network has no token path).
+        _l1s = [m for m in model.modules() if isinstance(m, Level1)]
         if token_chunk:
-            if not getattr(model, "token_layers", 0):
-                raise ValueError("--ladder-token-chunk needs --ladder-token-layers")
-            set_on_every_copy(model, "token_chunk", int(token_chunk))     # a --ladder-side-nets copy reads its own
+            if not (getattr(model, "token_layers", 0) or _l1s):
+                raise ValueError("--ladder-token-chunk needs --ladder-token-layers or level 1")
+            if _l1s:
+                for _m in _l1s:
+                    _m.token_chunk = int(token_chunk)
+            else:
+                set_on_every_copy(model, "token_chunk", int(token_chunk))     # a --ladder-side-nets copy reads its own
         if token_compile:
-            if not getattr(model, "token_main", False):
-                raise ValueError("--ladder-token-compile needs --ladder-token-main")
+            if not (getattr(model, "token_main", False) or _l1s):
+                raise ValueError("--ladder-token-compile needs --ladder-token-main or level 1")
             for _m in model.modules():
                 if isinstance(_m, TokenTransformer):
                     _m.compiled = True
         if token_precision != "auto":
-            if not getattr(model, "token_layers", 0):
-                raise ValueError("--ladder-token-precision needs --ladder-token-layers")
+            if not (getattr(model, "token_layers", 0) or _l1s):
+                raise ValueError("--ladder-token-precision needs --ladder-token-layers or level 1")
             if token_precision not in TOKEN_PRECISIONS:
                 raise ValueError(f"--ladder-token-precision must be one of {TOKEN_PRECISIONS}, not {token_precision!r}")
-            set_on_every_copy(model, "token_precision", str(token_precision))   # a --ladder-side-nets copy reads its own
+            if _l1s:
+                for _m in _l1s:
+                    _m.token_precision = str(token_precision)
+            else:
+                set_on_every_copy(model, "token_precision", str(token_precision))   # a --ladder-side-nets copy reads its own
             print(f"[token path] arithmetic: {'bf16 autocast on every device' if token_precision == 'bf16' else 'float32'}"
                   f" (--ladder-token-precision {token_precision}; auto is bf16 on the GPU only)", flush=True)
         if is_side_split(model):

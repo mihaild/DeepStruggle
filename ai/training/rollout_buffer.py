@@ -981,7 +981,7 @@ class RolloutBuffer:
 
     def get_batches(
         self, batch_size: int, priority_alpha: float = 0.0, rows: Optional[torch.Tensor] = None,
-        num_batches: Optional[int] = None,
+        num_batches: Optional[int] = None, parts: Optional[List[torch.Tensor]] = None,
     ) -> Generator[Tuple[torch.Tensor, ...], None, None]:
         """Yields mini-batches for inner-loop SGD updates.
 
@@ -1001,9 +1001,12 @@ class RolloutBuffer:
         ``rows`` (a bool mask over the flat buffer) keeps only those rows (--update-learner-rows-only: the learner's);
         ``num_batches`` then splits them, shuffled, into that many minibatches of near-equal size instead of
         ``batch_size``-row ones.
+
+        ``parts`` gives the minibatches' flat indices instead (P67: whole plays, `ai.training.two_level`).
         """
         total_steps = self.buffer_size * self.num_envs
-        parts = self.batch_index_parts(batch_size, priority_alpha, rows, num_batches)
+        if parts is None:
+            parts = self.batch_index_parts(batch_size, priority_alpha, rows, num_batches)
 
         flat_obs = self.obs.view(total_steps, self.obs_dim)
         flat_masks = self.masks.view(total_steps, self.action_dim)
