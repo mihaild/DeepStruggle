@@ -150,10 +150,15 @@ class KeptState:
         with torch.no_grad():
             return level1_kept(net, obs)[:n].float()
 
-    def points(self, obs: torch.Tensor, masks: torch.Tensor, players: torch.Tensor) -> torch.Tensor:
-        """(E,) bool: whether each env's decision is its decider's level-1 point."""
+    def _envs(self, envs: Optional[torch.Tensor]) -> torch.Tensor:
+        return torch.arange(self.num_envs, device=self.device) if envs is None else envs.to(self.device).long()
+
+    def points(self, obs: torch.Tensor, masks: torch.Tensor, players: torch.Tensor,
+               envs: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """(B,) bool: whether each row's decision (row i of env envs[i]; every env in order by default) is its
+        decider's level-1 point."""
         s = side_index(players)
-        e = torch.arange(self.num_envs, device=self.device)
+        e = self._envs(envs)
         valid, refreshed = self.valid[s, e], self.refreshed[s, e]
         has_decider = players != 0
         return has_decider & (card_choice_rows(obs, masks)
@@ -161,13 +166,13 @@ class KeptState:
                               | (headline_revealed_rows(obs) & valid & ~refreshed))
 
     def advance(self, net: LadderNet, obs: torch.Tensor, masks: torch.Tensor, players: torch.Tensor,
-                commit: bool = True) -> Tuple[torch.Tensor, torch.Tensor]:
+                commit: bool = True, envs: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         """(level 2's input -- the observation and the decider's kept output --, each row's play) for one step of
-        every env. `commit=False` computes the point rows' output without filing it (the bootstrap value at a
-        rollout's last observation, which the next rollout files)."""
-        pts = self.points(obs, masks, players)
+        every env (or of the envs `envs`, one row each). `commit=False` computes the point rows' output without
+        filing it (the bootstrap value at a rollout's last observation, which the next rollout files)."""
+        e = self._envs(envs)
+        pts = self.points(obs, masks, players, e)
         s = side_index(players)
-        e = torch.arange(self.num_envs, device=self.device)
         kept = self.kept[s, e]
         idx = torch.nonzero(pts).squeeze(1)
         if idx.numel():
@@ -175,15 +180,15 @@ class KeptState:
             kept = kept.index_copy(0, idx, new)
             if commit:
                 self.points_seen += int(idx.numel())
-                si = s.index_select(0, idx)
-                self.kept[si, idx] = new
-                self.valid[si, idx] = True
-                self.l1_obs[si, idx] = obs.index_select(0, idx)
+                si, ei = s.index_select(0, idx), e.index_select(0, idx)
+                self.kept[si, ei] = new
+                self.valid[si, ei] = True
+                self.l1_obs[si, ei] = obs.index_select(0, idx)
                 hl = headline_choice_point(obs.index_select(0, idx))
                 rv = headline_revealed_rows(obs.index_select(0, idx))
                 # A headline choice opens the turn's re-encode; the re-encode closes it.
-                self.refreshed[si, idx] = torch.where(hl, torch.zeros_like(hl), self.refreshed[si, idx] | rv)
-                self._file(si, idx, obs.index_select(0, idx), new)
+                self.refreshed[si, ei] = torch.where(hl, torch.zeros_like(hl), self.refreshed[si, ei] | rv)
+                self._file(si, ei, obs.index_select(0, idx), new)
         plays = self.play[s, e] if commit else self.play[s, e].clone()
         if not commit and idx.numel():
             plays.index_fill_(0, idx, -1)
@@ -355,3 +360,29 @@ def two_level_blockers(trainer: object) -> List[str]:
         if not ok:
             out.append(f"{name}={v!r}")
     return out
+
+
+class KeptPlayer:
+    """Raw play of a P67 network outside the trainer (tournaments, the trainer's evaluations): a KeptState over a
+    runner's envs, reset when an env's game starts again -- a SETUP decision of a side that had left setup -- since a
+    match runner may reuse its envs. Holds no play table."""
+
+    def __init__(self, net: LadderNet, num_envs: int, obs_dim: int, device: torch.device) -> None:
+        self.net = net
+        self.state = KeptState(num_envs, obs_dim, int(net.level1.kept_width) if net.level1 is not None else 0, device)
+        self.left_setup = torch.zeros((2, num_envs), dtype=torch.bool, device=device)
+
+    def inputs(self, obs: torch.Tensor, masks: torch.Tensor, players: torch.Tensor, envs: torch.Tensor) -> torch.Tensor:
+        """Level 2's input for these rows (env envs[i] deciding row i), level 1 run on the point rows."""
+        e = envs.to(self.state.device).long()
+        s = side_index(players)
+        setup = setup_rows(obs)
+        restart = setup & self.left_setup[s, e]
+        if bool(restart.any()):
+            ee = e[restart].cpu().numpy()
+            self.state.reset(ee)
+            self.left_setup[:, torch.from_numpy(ee).to(self.state.device)] = False
+        self.left_setup[s, e] = self.left_setup[s, e] | ~setup
+        out, _ = self.state.advance(self.net, obs, masks, players, envs=e)
+        self.state._tables, self.state._kept_rows, self.state.n_plays = [], [], 0   # raw play keeps no table
+        return out

@@ -106,7 +106,7 @@ class Level1(nn.Module):
             if self.tok_registers is not None:
                 g = torch.cat([g, self.tok_registers.unsqueeze(0).expand(b, -1, -1)], dim=1)
             out = self.tok_main(torch.cat([g, c, k], dim=1))
-        return out.float()
+        return out.to(board_raw.dtype)          # out of bf16 (when autocast ran) into the input's precision
 
     def forward(self, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor) -> torch.Tensor:
         """(B, kept_width): the fusion's addend (hidden), then each country's head addend (84 x k), flattened."""

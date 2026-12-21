@@ -1585,6 +1585,11 @@ class LadderNet(ColdWarNetV2):
             # it has without them (a matmul over a strided view rounds differently on the CPU).
             kept = obs[:, self.TOTAL_OBS_SIZE:].contiguous()
             obs = obs[:, :self.TOTAL_OBS_SIZE].contiguous()
+        elif self.level1 is not None:
+            # Refused, not read as "nothing kept": a caller that does not carry the kept output (a searcher, a one-state
+            # agent, an export) would otherwise play the network without its level 1, silently. Nothing kept is zeros.
+            raise ValueError("this network has level 1 (P67): its rows carry the kept output after the observation "
+                             f"({self.level1.kept_width} columns, zeros for none; ai/training/two_level.py)")
         if obs.shape[-1] != self.TOTAL_OBS_SIZE:
             raise ValueError(
                 f"observation is {obs.shape[-1]} floats wide; this model reads "

@@ -5,7 +5,7 @@ import time
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import (Any, Callable, Dict, List, NotRequired, Optional, Sequence, Tuple,
+from typing import (Any, Callable, Dict, List, NotRequired, Optional, Sequence, Tuple, cast,
                     TypedDict, Union)
 import numpy as np
 import numpy.typing as npt
@@ -20,6 +20,8 @@ from tools.lib.scripted_rules import SCRIPTS
 from tools.lib.learner_rules import RuleTracker
 from bindings.ts_env import CANONICAL_LEARNED, agent_view, give_run_priorities, refuse_learned_order
 from tools.lib.player_agent import BatchActor, BatchSelector, NeuralAgent, PlayerAgent, resolve_device
+from ai.models.ladder_net import LadderNet, kept_width
+from ai.training.two_level import KeptPlayer
 from ai.game_length import ply as game_ply
 from ai.search.turn_pricing import Candidate, price, priceable
 from tools.lib.game_ending import classify_game_ending_reason
@@ -230,7 +232,13 @@ def _choose_actions(
         obs_t = torch.from_numpy(sel_obs).float().to(dev)
         mask_t = torch.from_numpy(masks[indices]).to(dev)
         with torch.no_grad():
-            act_t, _, _, _, _ = agent.model.sample_action(obs_t, mask_t, temperature=temperature,
+            net_in = obs_t
+            if kept_width(agent.model):
+                # P67: a network with level 1 keeps each game's and side's output between its level-1 points.
+                net_in = _kept_player(agent, runner, dev).inputs(
+                    obs_t, mask_t, torch.from_numpy(np.asarray(d_players)[indices].astype(np.int64)).to(dev),
+                    torch.from_numpy(np.asarray(indices, dtype=np.int64)).to(dev))
+            act_t, _, _, _, _ = agent.model.sample_action(net_in, mask_t, temperature=temperature,
                                                           deterministic=greedy)
             if agent.obs_features & CANONICAL_LEARNED:
                 # P43 V3: the runs opening here take their order from this network's own logits.
@@ -271,6 +279,16 @@ def _choose_actions(
         apply_script(str(script), indices, masks, runner, actions)
     if getattr(agent, "pricing", None) is not None:
         apply_pricing(agent, indices, runner, actions, dev)
+
+
+def _kept_player(agent: NeuralAgent, runner: "ts.VectorizedBatchRunner", dev: torch.device) -> KeptPlayer:
+    """The agent's kept outputs over this runner's envs (P67), made at the runner's first step."""
+    held = getattr(agent, "_kept_player", None)
+    if held is None or held[0] is not runner:
+        n = len(runner.get_decision_players())
+        held = (runner, KeptPlayer(cast(LadderNet, agent.model), n, int(agent.obs_size), dev))
+        setattr(agent, "_kept_player", held)
+    return held[1]
 
 
 def rule_trackers(agents: Sequence[Any], num_envs: int) -> List[Optional[RuleTracker]]:

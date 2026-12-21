@@ -851,6 +851,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Leave LayerNorm gains and biases (every parameter of fewer than two dimensions) "
                              "undecayed, in their own optimiser groups (contiguous runs in model order). Default: "
                              "one group, everything decayed, as before P38.")
+    parser.add_argument("--level1-lr-mult", type=float, default=1.0,
+                        help="P67: level 1's peak rate as a multiple of --lr (1, the default: one rate for both levels).")
+    parser.add_argument("--level1-warmup-steps", type=int, default=0,
+                        help="P67: level 1's own linear warm-up over the first N env steps; 0 (default): it follows "
+                             "--lr-warmup-steps with the rest.")
     parser.add_argument("--token-no-decay", action="store_true", default=False,
                         help="P66: take the main token path's identities (tok_country_id, tok_card_id), register vectors "
                              "and RMSNorm gains out of AdamW's weight decay, whatever their shape (identities are "
@@ -2174,6 +2179,8 @@ def main():
             token_compile=args.ladder_token_compile,
             token_precision=args.ladder_token_precision,
             token_no_decay=args.token_no_decay,
+            level1_lr_mult=args.level1_lr_mult,
+            level1_warmup_steps=args.level1_warmup_steps,
             cuda_graphs=not args.no_cuda_graphs,
             fast_host_copies=not args.no_fast_host_copies,
             overlap_rollout=args.overlap_rollout,

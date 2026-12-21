@@ -2573,6 +2573,8 @@ def train_pipeline(
     token_compile: bool = False,
     token_precision: str = "auto",
     token_no_decay: bool = False,
+    level1_lr_mult: float = 1.0,
+    level1_warmup_steps: int = 0,
     inject_setup_only: bool = False,
     cuda_graphs: bool = True,
     fast_host_copies: bool = True,
@@ -3181,6 +3183,9 @@ def train_pipeline(
         # P66: recorded only off their defaults, so every earlier run's metadata is unchanged.
         **({"token_precision": str(token_precision)} if token_precision != "auto" else {}),
         **({"token_no_decay": True} if token_no_decay else {}),
+        # P67: recorded only off their defaults.
+        **({"level1_lr_mult": float(level1_lr_mult)} if level1_lr_mult != 1.0 else {}),
+        **({"level1_warmup_steps": int(level1_warmup_steps)} if level1_warmup_steps else {}),
         "setup_block_lambda": bool(setup_block_lambda),
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
@@ -3508,12 +3513,22 @@ def train_pipeline(
     # P46c: the prior-gain head may learn faster than the rest (the plan allows it; recorded in metadata).
     _gain_mults = ({n: float(critic_prior_gain_lr_mult) for n, _ in model.named_parameters()
                     if n.startswith("prior_gain_head.")} if critic_prior_gain_lr_mult != 1.0 else None)
-    _lr_mults = combine_lr_mults(_mup_mults, policy_head_lr_mults(model, float(policy_head_lr_mult)), _gain_mults)
+    # P67: level 1's own peak rate (a multiple of --lr) and warm-up, when asked for.
+    _l1_names = [n for n, _ in model.named_parameters() if ".level1." in f".{n}"]
+    if (level1_lr_mult != 1.0 or level1_warmup_steps) and not _l1_names:
+        raise ValueError("--level1-lr-mult / --level1-warmup-steps need a network with level 1 (--ladder-level1-layers)")
+    _l1_mults = {n: float(level1_lr_mult) for n in _l1_names} if level1_lr_mult != 1.0 else None
+    _lr_mults = combine_lr_mults(_mup_mults, policy_head_lr_mults(model, float(policy_head_lr_mult)), _gain_mults,
+                                 _l1_mults)
+    if _l1_names:
+        print(f"[level 1] {len(_l1_names)} tensors at x{level1_lr_mult:g} the rate, warm-up "
+              f"{int(level1_warmup_steps) if level1_warmup_steps else int(lr_warmup_steps):,} steps"
+              f"{' (its own)' if level1_warmup_steps else ' (--lr-warmup-steps)'}", flush=True)
     _tok_names = [n for n, _ in model.named_parameters() if ".tok_" in f".{n}"]
     if mup and _tok_names:
         # P66: muP's base is this network at the base fusion and projection widths with its own token width, so no
         # parameter of the token path has a base fan-in other than its own: the whole path keeps the plain rate.
-        _tok_scaled = sorted(n for n in _tok_names if (_lr_mults or {}).get(n, 1.0) != 1.0)
+        _tok_scaled = sorted(n for n in _tok_names if (_mup_mults or {}).get(n, 1.0) != 1.0)
         print(f"[mup] token path: {len(_tok_names)} tensors, "
               + (f"{len(_tok_scaled)} off the plain rate: {_tok_scaled[:4]}" if _tok_scaled
                  else "every one at the plain rate (the base keeps the token width)"), flush=True)
@@ -3559,6 +3574,7 @@ def train_pipeline(
         adam_eps=float(adam_eps),
         lr_mults=_lr_mults,
         no_decay=_no_decay,
+        optimizer_apart=_l1_names if level1_warmup_steps else None,
         eta=eta,
         vf_coef=vf_coef,
         value_dist_coef=value_dist_coef,
@@ -4341,6 +4357,12 @@ def train_pipeline(
     _lr_start = resolve_lr_schedule_start(lr_schedule_start, int(trainer.total_env_steps), _legs, bool(in_place))
     record_lr_schedule_start(metadata_path, _lr_start)
 
+    def _lr_now_flat(steps: int) -> float:
+        """The scheduled rate without the warm-up."""
+        return scheduled_lr(steps, lr, lr_schedule, start=_lr_start, every=int(lr_schedule_every),
+                            values=tuple(float(v) for v in lr_schedule_values),
+                            span=int(lr_schedule_span), lr_min=float(lr_min))
+
     def _lr_now(steps: int) -> float:
         return scheduled_lr(steps, lr, lr_schedule, start=_lr_start, every=int(lr_schedule_every),
                             values=tuple(float(v) for v in lr_schedule_values),
@@ -4509,9 +4531,14 @@ def train_pipeline(
 
         it += 1
         _cur_lr = _lr_now(int(trainer.total_env_steps))
-        if lr_schedule != "constant" or lr_warmup_steps > 0:
+        if lr_schedule != "constant" or lr_warmup_steps > 0 or level1_warmup_steps > 0:
+            # P67: level 1's groups (`level1`) ramp on --level1-warmup-steps when it is given.
+            _wf1 = warmup_factor(int(trainer.total_env_steps), int(level1_warmup_steps))
             for _g in trainer.optimizer.param_groups:
-                _g["lr"] = _cur_lr * float(_g.get("lr_mult", 1.0))
+                if level1_warmup_steps > 0 and _g.get("level1", False):
+                    _g["lr"] = _lr_now_flat(int(trainer.total_env_steps)) * _wf1 * float(_g.get("lr_mult", 1.0))
+                else:
+                    _g["lr"] = _cur_lr * float(_g.get("lr_mult", 1.0))
         if zero_avoid_ramp_steps > 0:
             setattr(trainer, "zero_avoid_coef",
                     _za_full * warmup_factor(int(trainer.total_env_steps), int(zero_avoid_ramp_steps)))
