@@ -87,6 +87,27 @@ where the kept output is usually out of date by the time it matters, may deserve
 decision once both headlines are revealed refreshes what it keeps. The trainer's code only, on the CPU; the
 search, the export and every run still need his word.
 
+**Step 1 built (2026-12-21; CPU, a branch, not merged).** Nothing forced a stop: the side-independent update,
+the stored log-probabilities, the afterstate advantage and the compiled update keep their meaning.
+
+* **As built:** level 1 belongs to each side's network; what is kept is the read-ins' image of the global,
+  register and country tokens, 6,336 floats a side and game; the wide network's weights load into the pair and
+  give its outputs bit for bit, through a real trainer iteration too. The points where level 1 runs are read
+  from each row's observation and mask (no mismatch against the engine's rule over 47,000 decisions; 27% of
+  rows). The headline is re-encoded at a side's first decision inside the headlines' resolution.
+* **The rollout** runs level 1 on the point rows only, padded to multiples of 64 (31% of rows run). A play
+  carried over a rollout boundary has its kept output recomputed with the current weights, so the stored
+  log-probabilities stay the behaviour policy's.
+* **The update** shuffles plays, not rows; level 1 runs once a play in a minibatch and takes the gradient of all
+  the play's rows; the reference runs its own, about 8% more level-1 work.
+* **Size, a side:** the wide network 3.35M; with level 1 at size S 5.30M, at size M 7.46M.
+* **Cost on the CPU:** size S about 10 times the wide network a row, a quarter of P66's full transformer.
+  Estimated on our card: 18k to 30k steps a second at S, 9k to 15k at M -- unmeasured.
+* **For the owner:** the pre-deal critic rows read the side's own kept output, old as it may be (proposed, so
+  the critic never sees an input no decision row has); the two levels on separate rates, level 2 at the base's
+  and the step-size arms on level 1 alone; the trainer's diagnostic probes unavailable for such a network in
+  snapshot evaluations; whether to put level 1 under the rollout's CUDA graphs, after the speed is measured.
+
 ## What it does not show
 
 That attention helps at all here; that advice kept from the card choice is worth what a fresh pass at every
