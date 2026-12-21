@@ -1893,6 +1893,7 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         **({"value_temp_inputs": True} if "value_temp.win" in sd else {}),
     )
 
+
 #: The token path's vectors, by attribute name: the identities, the register tokens and the asymmetric layout's empty
 #: slot (P66: what --token-no-decay takes out of weight decay, with the token path's norm gains).
 TOKEN_VECTORS: Tuple[str, ...] = ("tok_country_id", "tok_card_id", "tok_registers", "tok_empty_slot")
