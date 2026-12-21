@@ -78,6 +78,32 @@ run at the same steps and against J1's best, B6's soup and R185's 20,000M networ
 * **Cost** at $1.7 to $2.9 an hour: the benchmark $20 to $70; to 3,200M at 20k to 40k steps a second, 22 to 44
   hours, $40 to $130; to 20,000M, 140 to 280 hours, $240 to $810.
 
+## The code is built; what it corrected in this plan (2026-12-21)
+
+Built by the running session on the CPU, on a branch, not merged: register tokens, the choice of read-out, the
+token path with a network a side (one fault fixed: chunked token passes inside the side-split compiled update),
+identities, registers and norm gains out of weight decay behind a flag, the smoke driver written and not run.
+Every default reproduces the earlier function; J5's own checkpoints no longer exist, so that is pinned against
+the code before the change. The code contradicts this plan in five places:
+
+* **J5 had no per-card head** (its recorded flags name the country head only). That row of the table above is
+  wrong: nothing changes there.
+* **J5's token blocks already ran in 16-bit on the GPU.** 16-bit is not a new gain, so the rented card's
+  expected speed is its 2 to 2.5 times over our card and no more: about 13k to 16k steps a second at size S
+  against J5's 6.5k, not the 20k to 40k assumed. At 15k the read at 3,200M takes about 59 hours ($100 to $170)
+  and 20,000M about 15 days ($630 to $1,070).
+* **Sizes:** S is 1.99M parameters a side (the wider read-out) and M 3.89M; an update of M costs about 2.5
+  times one of S.
+* **A 32,768-row minibatch needs the token pass chunked**, recomputation the estimates did not include; GPU
+  memory is not measured.
+* **Two of the four handicaps remain:** the read-out and the single network. The step size and the recipe are
+  the other real differences.
+
+**The cost at play time**, measured: rows a second at batch 128, one thread in the browser's runtime -- the
+present network 4,337, size S 73, size M 28. A decision of about 1,800 rows takes the network 0.4 s today, about
+25 s at S (about 12 s if the page ran each row through its own side's network only) and 65 s at M. Natively on
+four threads: 26,133 against 495 and 209.
+
 ## What it does not show
 
 That attention wins here: under noisy policy-gradient targets it is a hypothesis, and the earlier stall may not
