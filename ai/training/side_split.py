@@ -20,6 +20,12 @@ forward+backward at 16.1 ms dynamic, 15.7 ms with a static compile per bucket (w
 and piles bucket after bucket onto dynamo's recompile limit), and the both-copies path at 26.7 ms (2026-11-24, GPU
 shared with two trainers).
 
+A token-path network chunked for memory (--ladder-token-chunk ROWS, P66) is chunked here, outside the compiled region:
+the chunk loop over a dynamic batch dimension cannot be traced (dynamo specialises the marked-dynamic size and refuses),
+so each side's rows are padded to a multiple of ROWS as well and run ROWS at a time, each piece one call of the compiled
+part at a static shape, checkpointed under autograd (recomputed in the backward, not held) -- what the network's own
+chunk loop does eagerly, with the heads inside the checkpoint too. One compiled graph per side and grad mode.
+
 The rollout keeps its whole-network CUDA graph (every row through both copies). A per-side graph pair was measured
 and is slower there: the rollout forward is launch-bound, so a 256-row graph costs about what a 512-row one does and
 two of them, plus the gather and scatter, cost more (0.83 ms a step against 0.65 at 512 envs, A8 0.46).
@@ -27,10 +33,12 @@ two of them, plus the gather and scatter, cost more (0.83 ms a step against 0.65
 
 from __future__ import annotations
 
+import math
 import types
 from typing import Any, Callable, List, Mapping, Tuple
 
 import torch
+from torch.utils.checkpoint import checkpoint
 
 from ai.models.head_registry import is_side_split
 from ai.models.ladder_net import SIDE_ROW_FNS, LadderNet
@@ -69,6 +77,14 @@ def _merge(parts: List[Tuple[torch.Tensor, Any]]) -> Any:
     (i0, a), (i1, b) = parts
     order = torch.argsort(torch.cat([i0, i1]))
     return _cat_select(a, b, order)
+
+
+def _cat_rows(parts: List[Any]) -> Any:
+    """The pieces' outputs (tensors, or tuples of them; None stays None) concatenated along the rows."""
+    first = parts[0]
+    if isinstance(first, tuple):
+        return tuple(_cat_rows([p[k] for p in parts]) for k in range(len(first)))
+    return None if first is None else torch.cat(parts, dim=0)
 
 
 def _cat_select(a: Any, b: Any, order: torch.Tensor) -> Any:
@@ -113,17 +129,38 @@ class SplitForward:
             n = int(idx.numel())
             if n == 0:
                 continue
-            rows = padded_rows(idx, bucket_size(n, self.bucket))
+            chunk = int(getattr(self.net.side_net(s), "token_chunk", 0) or 0)
+            chunked = self.compiled and 0 < chunk < n
+            step = self.bucket * chunk // math.gcd(self.bucket, chunk) if chunked else self.bucket
+            rows = padded_rows(idx, bucket_size(n, step))
             o = obs.index_select(0, rows)
             m = None if mask is None else mask.index_select(0, rows)
-            if self.compiled:
-                torch._dynamo.mark_dynamic(o, 0)
-                if m is not None:
-                    torch._dynamo.mark_dynamic(m, 0)
             with self.net.fixed_side(s):
-                out = self._parts[s](o, m)
+                if chunked:
+                    out = self._chunked(s, o, m, chunk)
+                else:
+                    if self.compiled:
+                        torch._dynamo.mark_dynamic(o, 0)
+                        if m is not None:
+                            torch._dynamo.mark_dynamic(m, 0)
+                    out = self._parts[s](o, m)
             parts.append((idx, _head(out, n)))
         return _merge(parts)
+
+    def _chunked(self, s: int, o: torch.Tensor, m: torch.Tensor | None, chunk: int) -> Any:
+        """Side `s`'s compiled part over `o` (a multiple of `chunk` rows), `chunk` rows a call at a static shape, each call
+        checkpointed under autograd: --ladder-token-chunk's memory bound, outside the compiled region."""
+        def piece(oi: torch.Tensor, mi: torch.Tensor | None) -> Any:
+            # The side is set here, not only around the loop: the backward's recompute runs outside the caller's context.
+            with self.net.fixed_side(s):
+                return self._parts[s](oi, mi)
+
+        pieces: List[Any] = []
+        for i in range(0, o.shape[0], chunk):
+            oi = o[i:i + chunk]
+            mi = None if m is None else m[i:i + chunk]
+            pieces.append(checkpoint(piece, oi, mi, use_reentrant=False) if torch.is_grad_enabled() else piece(oi, mi))
+        return _cat_rows(pieces)
 
 
 def _side_part(net: LadderNet, fn: Callable[..., Any], name: str) -> Callable[..., Any]:

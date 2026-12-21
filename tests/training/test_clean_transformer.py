@@ -10,8 +10,10 @@ change behind a flag whose default is today's function.
   registers changes nothing under the mean read-out, and under the register read-out nothing once the fusion's input
   columns are permuted with them.
 * A network a side with the token path: construct, forward, backward (each side's copy learns from its rows), the
-  configuration from the weights, the side-split compiled update (dynamo, aot_eager) against the static path, the
-  compiled token blocks, and the ONNX export the workbench runs.
+  configuration from the weights, the side-split compiled update (dynamo, aot_eager) against the static path -- also
+  with --ladder-token-chunk and compiled token blocks, which failed to trace before P66 (the chunk loop over a dynamic
+  batch) and is now chunked outside the compiled region -- the compiled token blocks, a side-independent training
+  step, and the ONNX export the workbench runs.
 * Heads: the per-country head only, centred; the play-mode and branch heads read the active card's token, which moves
   by R with registers.
 * The optimiser: --token-no-decay takes exactly the identities, registers and RMSNorm gains out of weight decay;
@@ -309,6 +311,26 @@ def test_a_training_step_side_independent_compiled_split_without_token_decay() -
     m = t.train_step()
     assert np.isfinite(m["loss"])
     assert all(not torch.equal(before[n], net.get_parameter(n)) for n in before) and len(before) == 2
+
+
+def test_the_split_update_with_chunked_compiled_token_blocks_is_the_static_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the GPU smoke runs at a large batch: --ladder-token-chunk (checkpointed passes) and --ladder-token-compile
+    inside the compiled update's side split. Outputs and gradients are the static path's (eager, unchunked)."""
+    torch._dynamo.reset()
+    net = _net(dict(REG, side_nets=True))
+    obs, masks = _batch(37)
+    with torch.no_grad():
+        want = _static(net, "forward", obs, masks, monkeypatch)
+    want_g = _grads(net, lambda: _static(net, "forward", obs, masks, monkeypatch), masks)
+    for copy in (net, net.ussr_net):
+        copy.token_chunk = 8
+        copy.tok_main.compiled = True
+    f = SplitForward(net, "forward", {"backend": "aot_eager"}, bucket=8)
+    with torch.no_grad():
+        _close(f(obs, masks), want)
+    _same_grads(_grads(net, lambda: f(obs, masks), masks), want_g)
+    net.eval()
 
 
 def test_compiled_token_blocks_with_registers_and_a_network_a_side() -> None:
