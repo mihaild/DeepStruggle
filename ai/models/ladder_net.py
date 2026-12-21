@@ -1581,16 +1581,19 @@ class LadderNet(ColdWarNetV2):
         if self.value_temp is not None and obs.shape[-1] == self.TOTAL_OBS_SIZE + VALUE_TEMP_INPUTS:
             obs = obs[:, :self.TOTAL_OBS_SIZE].contiguous()   # a training-only head's pass over rows with the inputs
         kept: torch.Tensor | None = None
-        if self.level1 is not None and obs.shape[-1] == self.TOTAL_OBS_SIZE + self.level1.kept_width:
-            # P67: level 1's kept output after the observation. Contiguous copies, so the trunk runs on the memory layout
-            # it has without them (a matmul over a strided view rounds differently on the CPU).
-            kept = obs[:, self.TOTAL_OBS_SIZE:].contiguous()
+        age: torch.Tensor | None = None
+        if self.level1 is not None and obs.shape[-1] == self.TOTAL_OBS_SIZE + self.level1.input_width:
+            # P67: level 1's kept output and its age after the observation. Contiguous copies, so the trunk runs on the
+            # memory layout it has without them (a matmul over a strided view rounds differently on the CPU).
+            k_end = self.TOTAL_OBS_SIZE + self.level1.kept_width
+            kept = obs[:, self.TOTAL_OBS_SIZE:k_end].contiguous()
+            age = obs[:, k_end:].contiguous()
             obs = obs[:, :self.TOTAL_OBS_SIZE].contiguous()
         elif self.level1 is not None:
             # Refused, not read as "nothing kept": a caller that does not carry the kept output (a searcher, a one-state
             # agent, an export) would otherwise play the network without its level 1, silently. Nothing kept is zeros.
-            raise ValueError("this network has level 1 (P67): its rows carry the kept output after the observation "
-                             f"({self.level1.kept_width} columns, zeros for none; ai/training/two_level.py)")
+            raise ValueError("this network has level 1 (P67): its rows carry the kept output and its age after the "
+                             f"observation ({self.level1.input_width} columns, zeros for none; ai/training/two_level.py)")
         if obs.shape[-1] != self.TOTAL_OBS_SIZE:
             raise ValueError(
                 f"observation is {obs.shape[-1]} floats wide; this model reads "
@@ -1631,7 +1634,9 @@ class LadderNet(ColdWarNetV2):
                 h = self.fusion_in(pre)
             else:
                 hid = self.ladder_hidden_dim
-                h = self.fusion_in[2](self.fusion_in[1](self.fusion_in[0](pre) + kept[:, :hid]))
+                assert self.level1 is not None and age is not None
+                add = kept[:, :hid] + F.linear(age, self.level1.readin_age.weight)
+                h = self.fusion_in[2](self.fusion_in[1](self.fusion_in[0](pre) + add))
             if self.raw_tokens:
                 # The tokens are the raw slots themselves. `_policy_logits` concatenates
                 # (token, raw, trunk context); with raw tokens the first two would be the same
@@ -1976,9 +1981,15 @@ def _level1_one(net: LadderNet, obs: torch.Tensor, _mask: torch.Tensor | None) -
 
 
 def kept_width(net: nn.Module) -> int:
-    """The columns of level 1's kept output a P67 network reads after the observation; 0 without level 1."""
+    """The floats of level 1's kept output (a side and an env) of a P67 network; 0 without level 1."""
     l1 = getattr(net, "level1", None)
     return int(l1.kept_width) if isinstance(l1, Level1) else 0
+
+
+def level1_columns(net: nn.Module) -> int:
+    """The columns a P67 network reads after the observation -- the kept output, then its age; 0 without level 1."""
+    l1 = getattr(net, "level1", None)
+    return int(l1.input_width) if isinstance(l1, Level1) else 0
 
 
 def grow_level1(plain_state: Dict[str, Any], level1: Dict[str, int], seed: int = 0) -> LadderNet:

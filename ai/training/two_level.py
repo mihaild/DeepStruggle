@@ -33,11 +33,16 @@ import torch
 
 import ts_engine as ts
 from ai.models.ladder_net import LadderNet, level1_kept
+from ai.models.level1 import AGE_CAP, AGE_WIDTH
 from ai.training.overlap import SAFE as OVERLAP_SAFE
 
 _CARD_ROWS, _CARD_WIDTH, _GLOBALS = 110, 14, 100
 _ACTIVE_SLOT = 13
 _PHASE_GLOBAL, _DECISION_GLOBAL, _HEADLINE_STAGE_GLOBAL = 9, 72, 72 + 19
+#: Global 6: turn / 10.
+_TURN_GLOBAL = 6
+#: Columns after a captured or stored row's observation: its play, then its kept output's age.
+TAG_WIDTH = 1 + AGE_WIDTH
 #: The level-1 pass in the rollout runs on its point rows padded to a multiple of this (copies of the first): a few
 #: shapes, for compiled blocks and CUDA graphs alike.
 POINT_BUCKET = 64
@@ -83,14 +88,29 @@ def setup_rows(obs: torch.Tensor) -> torch.Tensor:
     return _phase_is(obs, ts.Phase.SETUP)
 
 
-def tag(obs: torch.Tensor, plays: torch.Tensor) -> torch.Tensor:
-    """`obs` with each row's play index (-1: none) as one more column."""
-    return torch.cat([obs, plays.to(obs.dtype).unsqueeze(1)], dim=1)
+def tag(obs: torch.Tensor, plays: torch.Tensor, age: torch.Tensor) -> torch.Tensor:
+    """`obs` with each row's play index (-1: none) and its kept output's age (`kept_age`) after it."""
+    return torch.cat([obs, plays.to(obs.dtype).unsqueeze(1), age.to(obs.dtype)], dim=1)
 
 
-def untag(tagged: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-    """(the observation, each row's play index) of tagged rows."""
-    return tagged[:, :-1], tagged[:, -1].round().long()
+def untag(tagged: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """(the observation, each row's play index, its age) of tagged rows."""
+    w = tagged.shape[1] - TAG_WIDTH
+    return tagged[:, :w], tagged[:, w].round().long(), tagged[:, w + 1:]
+
+
+def obs_turn(obs: torch.Tensor) -> torch.Tensor:
+    return (obs[:, _g0() + _TURN_GLOBAL] * 10.0).round().long()
+
+
+def kept_age(own: torch.Tensor, opp: torch.Tensor, pass_turn: torch.Tensor, turn: torch.Tensor) -> torch.Tensor:
+    """(B, 3), the kept output's age (owner, 2026-12-21): [something else may have changed the game since the pass --
+    the opponent has decided, or the turn has changed (the deal) --, the side's own decisions since the pass, the
+    opponent's], the counts capped at AGE_CAP and divided by it. The runner reports neither its auto-advanced forced
+    steps nor its dice, so a die or a forced step with neither of the two is not seen (see `KeptState`)."""
+    other = ((opp > 0) | (turn != pass_turn)).float()
+    cap = float(AGE_CAP)
+    return torch.stack([other, own.clamp(max=AGE_CAP).float() / cap, opp.clamp(max=AGE_CAP).float() / cap], dim=1)
 
 
 def side_index(players: torch.Tensor) -> torch.Tensor:
@@ -105,7 +125,14 @@ class KeptState:
     their observations as new plays and returns each row's input to level 2 (the observation and its side's kept output)
     and its play. `begin_rollout` re-files every kept play at the head of the next rollout's table and recomputes its
     output with the current weights, so the behaviour policy is the current network's on every row (the 1.8% of rows
-    whose play opened in the rollout before); `reset` clears an env whose game ended."""
+    whose play opened in the rollout before); `reset` clears an env whose game ended.
+
+    The kept output's age is counted here, per env and side: the decisions of each side applied since that side's last
+    pass (`note_applied`: every decision row of the env, whoever made it; `advance` notes its own rows) and the turn of
+    the pass. Exact for what it counts -- decision rows and turns, the same in the rollout, the update (stored with each
+    row), a match and under any chance mode. The env's other applied steps (auto-advanced forced steps, dice) are not
+    reported by the runner (VectorizedBatchRunner.step_flat_all discards CachedState::auto_advance's count), so they
+    enter the age only through an opponent's decision or a turn change after them."""
 
     def __init__(self, num_envs: int, obs_dim: int, kept_width: int, device: torch.device) -> None:
         self.num_envs, self.obs_dim, self.kept_width, self.device = int(num_envs), int(obs_dim), int(kept_width), device
@@ -114,9 +141,14 @@ class KeptState:
         self.refreshed = torch.zeros((2, num_envs), dtype=torch.bool, device=device)
         self.l1_obs = torch.zeros((2, num_envs, obs_dim), device=device)
         self.play = torch.full((2, num_envs), -1, dtype=torch.long, device=device)
+        #: Decisions applied since each side's pass: its own, the opponent's; and the turn of the pass.
+        self.own_n = torch.zeros((2, num_envs), dtype=torch.long, device=device)
+        self.opp_n = torch.zeros((2, num_envs), dtype=torch.long, device=device)
+        self.pass_turn = torch.zeros((2, num_envs), dtype=torch.long, device=device)
         self._tables: List[torch.Tensor] = []
         self._kept_rows: List[torch.Tensor] = []
         self.n_plays = 0
+        self.carried = 0
         #: Level-1 rows run this rollout (padding included) and point rows, for the cost report.
         self.rows_run = 0
         self.points_seen = 0
@@ -128,6 +160,8 @@ class KeptState:
         self.rows_run = self.points_seen = 0
         self.play.fill_(-1)
         s, e = torch.nonzero(self.valid, as_tuple=True)
+        #: Plays re-filed at the head of this rollout's table (opened in an earlier rollout).
+        self.carried = int(s.numel())
         if s.numel():
             obs = self.l1_obs[s, e]
             kept = self._level1(net, obs)
@@ -165,11 +199,30 @@ class KeptState:
                               | (setup_rows(obs) & ~valid)
                               | (headline_revealed_rows(obs) & valid & ~refreshed))
 
+    def note_applied(self, envs: torch.Tensor, players: torch.Tensor) -> None:
+        """These decisions (env envs[i] decided by players[i]) have been applied: one more of its own for the decider,
+        one more of the opponent's for the other side."""
+        e = envs.to(self.device).long()
+        dec = players.to(self.device) != 0
+        e, s = e[dec], side_index(players.to(self.device)[dec])
+        self.own_n.index_put_((s, e), torch.ones_like(e), accumulate=True)
+        self.opp_n.index_put_((1 - s, e), torch.ones_like(e), accumulate=True)
+
+    def age_of(self, envs: np.ndarray, sides: np.ndarray, obs: torch.Tensor) -> torch.Tensor:
+        """The kept output's age for rows captured now (afterstate and pre-deal moments) -- sides as +1 US / -1 USSR,
+        `obs` each row's own observation (its turn); zeros for a side keeping nothing."""
+        e = torch.from_numpy(np.asarray(envs, dtype=np.int64)).to(self.device)
+        s = torch.from_numpy((np.asarray(sides) != 1).astype(np.int64)).to(self.device)
+        age = kept_age(self.own_n[s, e], self.opp_n[s, e], self.pass_turn[s, e], obs_turn(obs).to(self.device))
+        return torch.where(self.valid[s, e].unsqueeze(1), age, torch.zeros_like(age))
+
     def advance(self, net: LadderNet, obs: torch.Tensor, masks: torch.Tensor, players: torch.Tensor,
-                commit: bool = True, envs: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
-        """(level 2's input -- the observation and the decider's kept output --, each row's play) for one step of
-        every env (or of the envs `envs`, one row each). `commit=False` computes the point rows' output without
-        filing it (the bootstrap value at a rollout's last observation, which the next rollout files)."""
+                commit: bool = True, envs: Optional[torch.Tensor] = None
+                ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """(level 2's input -- the observation, the decider's kept output and its age --, each row's play, its age) for
+        one step of every env (or of the envs `envs`, one row each), whose decisions are then noted as applied.
+        `commit=False` computes the point rows' output without filing it or noting anything (the bootstrap value at a
+        rollout's last observation, which the next rollout files)."""
         e = self._envs(envs)
         pts = self.points(obs, masks, players, e)
         s = side_index(players)
@@ -194,7 +247,18 @@ class KeptState:
             plays.index_fill_(0, idx, -1)
         has = (self.valid[s, e] | pts) & (players != 0)
         kept = torch.where(has.unsqueeze(1), kept, torch.zeros_like(kept))
-        return torch.cat([obs, kept], dim=1), torch.where(has, plays, torch.full_like(plays, -1))
+        turn = obs_turn(obs)
+        if commit and idx.numel():
+            si, ei = s.index_select(0, idx), e.index_select(0, idx)
+            self.own_n[si, ei] = 0
+            self.opp_n[si, ei] = 0
+            self.pass_turn[si, ei] = turn.index_select(0, idx)
+        age = kept_age(self.own_n[s, e], self.opp_n[s, e], self.pass_turn[s, e], turn)
+        age = torch.where((has & ~pts).unsqueeze(1), age, torch.zeros_like(age))     # zero at a point
+        if commit:
+            self.note_applied(e, players)
+        plays = torch.where(has, plays, torch.full_like(plays, -1))
+        return torch.cat([obs, kept, age], dim=1), plays, age
 
     def plays_of(self, envs: np.ndarray, sides: np.ndarray) -> torch.Tensor:
         """The current play of each (env, side) -- sides as +1 US / -1 USSR -- for rows captured now (afterstate and
@@ -211,6 +275,9 @@ class KeptState:
         self.valid[:, e] = False
         self.refreshed[:, e] = False
         self.play[:, e] = -1
+        self.own_n[:, e] = 0
+        self.opp_n[:, e] = 0
+        self.pass_turn[:, e] = 0
 
     def table(self) -> Tuple[torch.Tensor, torch.Tensor]:
         """(each play's level-1 observation, its rollout-time kept output), in play order."""
@@ -221,12 +288,13 @@ class KeptState:
 
 
 def with_kept(tagged: torch.Tensor, kept_table: torch.Tensor) -> torch.Tensor:
-    """Tagged rows as level 2's input, each row's kept output read from `kept_table` by its play (zeros for none)."""
-    obs, plays = untag(tagged)
+    """Tagged rows as level 2's input, each row's kept output read from `kept_table` by its play (zeros for none), its
+    stored age after it."""
+    obs, plays, age = untag(tagged)
     has = plays >= 0
     kept = kept_table.index_select(0, plays.clamp(min=0))
     kept = torch.where(has.unsqueeze(1), kept, torch.zeros_like(kept))
-    return torch.cat([obs, kept], dim=1)
+    return torch.cat([obs, kept.to(obs.dtype), age], dim=1)
 
 
 def kept_for_plays(net: LadderNet, table: torch.Tensor, plays: torch.Tensor, chunk: int = 0) -> torch.Tensor:
@@ -238,15 +306,16 @@ def kept_for_plays(net: LadderNet, table: torch.Tensor, plays: torch.Tensor, chu
 
 
 def rows_with_kept(net: LadderNet, tagged: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
-    """Tagged rows as level 2's input with `net`'s own level 1 recomputed once a play (zeros for rows with none)."""
-    obs, plays = untag(tagged)
+    """Tagged rows as level 2's input with `net`'s own level 1 recomputed once a play (zeros for rows with none), their
+    stored age after it."""
+    obs, plays, age = untag(tagged)
     has = plays >= 0
     kept = torch.zeros((obs.shape[0], int(net.level1.kept_width)) if net.level1 is not None else (0, 0),
                        device=obs.device)
     idx = torch.nonzero(has).squeeze(1)
     if idx.numel():
         kept = kept.index_copy(0, idx, kept_for_plays(net, table, plays.index_select(0, idx)).to(kept.dtype))
-    return torch.cat([obs, kept], dim=1)
+    return torch.cat([obs, kept.to(obs.dtype), age], dim=1)
 
 
 @dataclass
@@ -319,28 +388,28 @@ def point_reference(state: "ts.GameState", kept_valid: bool, refreshed: bool) ->
 
 
 class TwoLevelRows(torch.nn.Module):
-    """A P67 network over self-contained rows -- the observation, its play's level-1 observation, and 1.0 where there is
-    one (0.0: nothing kept) -- level 1 run on each row's own level-1 observation: what the update computes once a play,
-    row by row (the fixed entropy probe; the tests' reference)."""
+    """A P67 network over self-contained rows -- the observation, its play's level-1 observation, 1.0 where there is
+    one (0.0: nothing kept), and the age -- level 1 run on each row's own level-1 observation: what the update computes
+    once a play, row by row (the fixed entropy probe; the tests' reference)."""
 
     def __init__(self, net: LadderNet) -> None:
         super().__init__()
         self.net = net
 
     def forward(self, rows: torch.Tensor, mask: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, ...]:
-        w = (rows.shape[1] - 1) // 2
-        obs, l1, has = rows[:, :w], rows[:, w:2 * w], rows[:, 2 * w] > 0.5
+        w = (rows.shape[1] - 1 - AGE_WIDTH) // 2
+        obs, l1, has, age = rows[:, :w], rows[:, w:2 * w], rows[:, 2 * w] > 0.5, rows[:, 2 * w + 1:]
         kept = level1_kept(self.net, l1)
         kept = torch.where(has.unsqueeze(1), kept, torch.zeros_like(kept))
-        return self.net(torch.cat([obs, kept], dim=1), mask)
+        return self.net(torch.cat([obs, kept.to(obs.dtype), age], dim=1), mask)
 
 
-def self_contained(obs: torch.Tensor, plays: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
-    """Rows for `TwoLevelRows`: each observation, its play's level-1 observation (zeros for none) and the flag."""
+def self_contained(obs: torch.Tensor, plays: torch.Tensor, age: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
+    """Rows for `TwoLevelRows`: each observation, its play's level-1 observation (zeros for none), the flag, the age."""
     has = plays >= 0
     l1 = table.index_select(0, plays.clamp(min=0)) if table.shape[0] else torch.zeros_like(obs)
     l1 = torch.where(has.unsqueeze(1), l1, torch.zeros_like(l1))
-    return torch.cat([obs, l1, has.to(obs.dtype).unsqueeze(1)], dim=1)
+    return torch.cat([obs, l1, has.to(obs.dtype).unsqueeze(1), age.to(obs.dtype)], dim=1)
 
 
 #: What a two-level trainer is checked at besides the base recipe's options (ai/training/overlap.SAFE: E9-A48-R219-S45's
@@ -383,6 +452,11 @@ class KeptPlayer:
             self.state.reset(ee)
             self.left_setup[:, torch.from_numpy(ee).to(self.state.device)] = False
         self.left_setup[s, e] = self.left_setup[s, e] | ~setup
-        out, _ = self.state.advance(self.net, obs, masks, players, envs=e)
+        out, _, _ = self.state.advance(self.net, obs, masks, players, envs=e)
         self.state._tables, self.state._kept_rows, self.state.n_plays = [], [], 0   # raw play keeps no table
         return out
+
+    def note_others(self, envs: torch.Tensor, players: torch.Tensor) -> None:
+        """Decisions of these envs made by another agent this step (a match's other seat): applied, for the age."""
+        if envs.numel():
+            self.state.note_applied(envs, players)

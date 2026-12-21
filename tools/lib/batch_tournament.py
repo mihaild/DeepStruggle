@@ -281,6 +281,24 @@ def _choose_actions(
         apply_pricing(agent, indices, runner, actions, dev)
 
 
+def _note_other_seats(jobs: Sequence[Tuple[PlayerAgent, npt.NDArray[np.int64], float, bool]],
+                      d_players: npt.NDArray[Any], dev: torch.device) -> None:
+    """P67: every decision of this step made by another agent, noted for each agent keeping level-1 outputs (the age
+    of its kept output counts the opponent's decisions). Each env has one decider a step, so the jobs' rows are
+    disjoint; a P67 agent notes its own rows itself (KeptPlayer.inputs)."""
+    held = [(a, getattr(a, "_kept_player", None)) for a, _r, _t, _g in jobs]
+    if not any(h is not None for _a, h in held):
+        return
+    for agent, h in held:
+        if h is None:
+            continue
+        others = [np.asarray(r, dtype=np.int64) for a, r, _t, _g in jobs if a is not agent]
+        if others:
+            idx = np.concatenate(others)
+            h[1].note_others(torch.from_numpy(idx).to(dev),
+                             torch.from_numpy(np.asarray(d_players)[idx].astype(np.int64)).to(dev))
+
+
 def _kept_player(agent: NeuralAgent, runner: "ts.VectorizedBatchRunner", dev: torch.device) -> KeptPlayer:
     """The agent's kept outputs over this runner's envs (P67), made at the runner's first step."""
     held = getattr(agent, "_kept_player", None)
@@ -354,6 +372,7 @@ def _choose_all(
     if len(together) < 2 or len({id(j[0]) for j in together}) < len(together):
         together = []
     alone = [j for j in jobs if all(j is not t for t in together)]
+    _note_other_seats(jobs, d_players, dev)
     futures = [_DECIDERS.submit(_choose_actions, a, rows, obs, masks, d_players, runner, t, g, dev, actions)
                for a, rows, t, g in together[1:]]
     try:

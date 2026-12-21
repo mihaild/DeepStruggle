@@ -29,6 +29,11 @@ from ai.models.token_transformer import TokenTransformer
 
 #: The configuration keys of a level 1 (LadderNet's `level1` dict), all required.
 LEVEL1_KEYS = ("layers", "dim", "heads", "mlp_mult", "registers")
+#: The kept output's age, three floats after it in level 2's input (owner, 2026-12-21; ai/training/two_level.py
+#: `kept_age`): whether anything but the side's own decisions may have changed the game since the pass, and the side's
+#: own and the opponent's decisions since it, each capped at AGE_CAP and divided by it. Zero at a level-1 point.
+AGE_WIDTH = 3
+AGE_CAP = 12
 
 
 def _bf16(precision: str, x: torch.Tensor) -> bool:
@@ -69,6 +74,9 @@ class Level1(nn.Module):
         self.readin_country = nn.Linear(t, self.head_width, bias=False)
         nn.init.zeros_(self.readin_global.weight)
         nn.init.zeros_(self.readin_country.weight)
+        #: The age's read-in into the fusion's pre-activation, zero at the start like the others.
+        self.readin_age = nn.Linear(AGE_WIDTH, self.hidden, bias=False)
+        nn.init.zeros_(self.readin_age.weight)
         #: Rows per checkpointed pass (as LadderNet.token_chunk) and the arithmetic (as LadderNet.token_precision):
         #: run-time settings, not configuration.
         self.token_chunk = 0
@@ -78,6 +86,11 @@ class Level1(nn.Module):
     def kept_width(self) -> int:
         """Floats kept a side and an env: the fusion's addend, then 84 per-country head addends."""
         return self.hidden + 84 * self.head_width
+
+    @property
+    def input_width(self) -> int:
+        """The columns level 2 reads after the observation: the kept output, then its age."""
+        return self.kept_width + AGE_WIDTH
 
     def tokens(self, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor) -> torch.Tensor:
         """(B, 1 + R + 84 + 110, t): the global token, the registers, the countries, the cards after the blocks."""

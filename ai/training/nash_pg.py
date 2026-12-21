@@ -29,9 +29,11 @@ import ts_engine as ts
 
 from ai.models.coldwar_net_v2 import VP_LIMIT, ColdWarNetV2, set_on_every_copy
 from ai.models.head_registry import is_side_split
-from ai.models.ladder_net import (LadderNet, has_value_temp_inputs, kept_width, level1_kept, set_value_temp_play,
+from ai.models.ladder_net import (LadderNet, has_value_temp_inputs, kept_width, level1_columns, level1_kept,
+                                  set_value_temp_play,
                                   temperature_value_inputs, value_input_width, with_value_inputs)
 from ai.models.hyperspherical import register_sphere_projection
+from ai.models.level1 import AGE_WIDTH
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
 from ai.training.opponent_heads import OpponentTargets, opponent_head_losses
@@ -1225,6 +1227,8 @@ class BaseNashPGTrainer:
         self.two_level = kept_width(active_net) > 0
         self._kept: Optional[KeptState] = None
         self._row_plays: Optional[torch.Tensor] = None
+        #: Each buffer row's kept output's age (ai/training/two_level.py kept_age), stored as the rollout read it.
+        self._row_age: Optional[torch.Tensor] = None
         self._play_obs: Optional[torch.Tensor] = None
         self._play_kept: Optional[torch.Tensor] = None
         self._two_level_checked = False
@@ -1621,7 +1625,7 @@ class BaseNashPGTrainer:
             # P64: the learner's rollout forward carries its rows' temperature inputs after the observation.
             # P67: and a level-1 network's rows their decider's kept output.
             self._graphs = GraphCache(self.num_envs, self.buffer.obs_dim + value_input_width(self.active_net)
-                                      + kept_width(self.active_net), ActionEncoder.FLAT_ACTION_SIZE, self.device)
+                                      + level1_columns(self.active_net), ActionEncoder.FLAT_ACTION_SIZE, self.device)
             # GAE's backward recursion too: ~5,000 elementwise launches per rollout, same kernels.
             self.buffer.graph_gae = True
         self.buffer.setup_block_lambda = bool(setup_block_lambda)
@@ -2915,24 +2919,31 @@ class BaseNashPGTrainer:
         shape = (self.buffer.buffer_size, self.num_envs)
         if self._row_plays is None or tuple(self._row_plays.shape) != shape:
             self._row_plays = torch.full(shape, -1, dtype=torch.long, device=self.device)
+            self._row_age = torch.zeros((*shape, AGE_WIDTH), device=self.device)
         self._row_plays.fill_(-1)
+        assert self._row_age is not None
+        self._row_age.zero_()
         self._kept.begin_rollout(cast(LadderNet, self.active_net))
 
     def _tag_afterstates(self, rows: AfterstateRows) -> None:
         """Each captured moment (and each of its roll outcomes) tagged with the play its side holds now."""
         assert self._kept is not None
-        plays = self._kept.plays_of(np.asarray(rows.envs), np.asarray(rows.sides)).to(rows.obs.device)
-        rows.obs = tag(rows.obs, plays)
+        envs, sides = np.asarray(rows.envs), np.asarray(rows.sides)
+        plays = self._kept.plays_of(envs, sides).to(rows.obs.device)
+        rows.obs = tag(rows.obs, plays, self._kept.age_of(envs, sides, rows.obs).to(rows.obs.device))
         if rows.face_obs is not None:
-            fr = torch.from_numpy(np.asarray(rows.face_row, dtype=np.int64)).to(rows.face_obs.device)
-            rows.face_obs = tag(rows.face_obs, plays.to(rows.face_obs.device).index_select(0, fr))
+            fr_np = np.asarray(rows.face_row, dtype=np.int64)
+            fr = torch.from_numpy(fr_np).to(rows.face_obs.device)
+            rows.face_obs = tag(rows.face_obs, plays.to(rows.face_obs.device).index_select(0, fr),
+                                self._kept.age_of(envs[fr_np], sides[fr_np], rows.face_obs).to(rows.face_obs.device))
 
     def _rows_with_own_kept(self, net: nn.Module, obs: torch.Tensor, sel: Any) -> torch.Tensor:
         """Buffer rows `sel` (a slice or an index tensor) as `net`'s level-2 input, its own level 1 run once on each
         distinct play among them (no gradient where none is enabled): pi_ref's pass over the buffer."""
-        assert self._row_plays is not None and self._play_obs is not None
+        assert self._row_plays is not None and self._row_age is not None and self._play_obs is not None
         plays = self._row_plays.view(-1)[sel]
-        return rows_with_kept(cast(LadderNet, net), tag(obs, plays), self._play_obs)
+        return rows_with_kept(cast(LadderNet, net), tag(obs, plays, self._row_age.view(-1, AGE_WIDTH)[sel]),
+                              self._play_obs)
 
     def _minibatch_kept(self, pp: PlayPartition, j: int) -> Callable[[torch.Tensor], torch.Tensor]:
         """Level 1 of the active network on minibatch `j`'s plays, once each, with gradient; returned as the function
@@ -2947,7 +2958,7 @@ class BaseNashPGTrainer:
         width = kept_width(self.active_net)
 
         def to_input(tagged: torch.Tensor) -> torch.Tensor:
-            obs, p = untag(tagged)
+            obs, p, age = untag(tagged)
             has = p >= 0
             local = pp.rank.index_select(0, p.clamp(min=0)) - lo
             if bool(((local < 0) | (local >= n)).logical_and(has).any()):
@@ -2957,7 +2968,7 @@ class BaseNashPGTrainer:
             else:
                 kept = kept_mb.index_select(0, local.clamp(min=0, max=max(n - 1, 0)))
                 kept = torch.where(has.unsqueeze(1), kept, torch.zeros_like(kept))
-            return torch.cat([obs, kept.to(obs.dtype)], dim=1)
+            return torch.cat([obs, kept.to(obs.dtype), age], dim=1)
 
         return to_input
 
@@ -3148,8 +3159,11 @@ class BaseNashPGTrainer:
                 # decider's kept output -- with the row's play.
                 assert self._row_plays is not None
                 _dp_l = (_dp_dev if _dp_dev is not None else torch.from_numpy(_dp).to(self.device)).long()
-                _obs_in, _row_play = self._kept.advance(cast(LadderNet, self.active_net), obs_t, masks_t, _dp_l)
+                assert self._row_age is not None
+                _obs_in, _row_play, _row_age = self._kept.advance(cast(LadderNet, self.active_net), obs_t, masks_t,
+                                                                  _dp_l)
                 self._row_plays[self.buffer.step] = _row_play
+                self._row_age[self.buffer.step] = _row_age
             with torch.no_grad():
                 if self._graphs is not None:
                     logits, v_win_t, v_vp_t = self._graphed_forward(_obs_in, masks_t, learner_np)
@@ -3483,8 +3497,10 @@ class BaseNashPGTrainer:
                     if self._kept is not None:
                         # P67: each side's view of the park reads that side's kept output (its own, possibly from an
                         # earlier turn: what it holds at that moment).
-                        _pd_us = tag(_pd_us, self._kept.plays_of(_pe, np.ones(_pe.size)))
-                        _pd_ussr = tag(_pd_ussr, self._kept.plays_of(_pe, -np.ones(_pe.size)))
+                        _ones = np.ones(_pe.size)
+                        _pd_us = tag(_pd_us, self._kept.plays_of(_pe, _ones), self._kept.age_of(_pe, _ones, _pd_us))
+                        _pd_ussr = tag(_pd_ussr, self._kept.plays_of(_pe, -_ones),
+                                       self._kept.age_of(_pe, -_ones, _pd_ussr))
                     _ended_at_park = np.asarray(self._dones_np)[_pe] > 0.5
                     if self.explore is not None:
                         # P64 3c: the park is the turn boundary -- after the turn's last action round, before the
@@ -3741,7 +3757,8 @@ class BaseNashPGTrainer:
             # if it is a point (not filed: the next rollout files it).
             self._play_obs, self._play_kept = self._kept.table()
             _lp = torch.from_numpy(np.asarray(self.env.runner.get_decision_players(), dtype=np.int64)).to(self.device)
-            _last_in, _ = self._kept.advance(cast(LadderNet, self.active_net), last_obs_t, last_masks_t, _lp, commit=False)
+            _last_in, _, _ = self._kept.advance(cast(LadderNet, self.active_net), last_obs_t, last_masks_t, _lp,
+                                                commit=False)
         with torch.no_grad():
             _, last_v_win, last_v_vp = self.active_net(_last_in, last_masks_t)
 
@@ -3830,8 +3847,9 @@ class BaseNashPGTrainer:
             _probe_obs = self.buffer.obs.reshape(-1, self.buffer.obs_dim)
             if self._kept is not None:
                 # P67: self-contained rows (each with its play's level-1 observation), read through TwoLevelRows.
-                assert self._row_plays is not None and self._play_obs is not None
-                _probe_obs = self_contained(_probe_obs, self._row_plays.reshape(-1), self._play_obs)
+                assert self._row_plays is not None and self._row_age is not None and self._play_obs is not None
+                _probe_obs = self_contained(_probe_obs, self._row_plays.reshape(-1),
+                                            self._row_age.reshape(-1, AGE_WIDTH), self._play_obs)
             self.entropy_probe.fill_from(
                 _probe_obs,
                 self.buffer.masks.reshape(-1, self.buffer.action_dim),
@@ -5328,7 +5346,9 @@ class NashPGTrainer(BaseNashPGTrainer):
                 if _pp is not None:
                     assert self._row_plays is not None
                     _tl_in = self._minibatch_kept(_pp, _mb)
-                    b_obs_in = _tl_in(tag(b_obs, self._row_plays.view(-1).index_select(0, b_idx)))
+                    assert self._row_age is not None
+                    b_obs_in = _tl_in(tag(b_obs, self._row_plays.view(-1).index_select(0, b_idx),
+                                          self._row_age.view(-1, AGE_WIDTH).index_select(0, b_idx)))
                 if self.temp_pairs is not None:
                     assert self._row_temp is not None and self._row_vin is not None and self._row_pair is not None
                     b_temp = self._row_temp.view(-1).index_select(0, b_idx)

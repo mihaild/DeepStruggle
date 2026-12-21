@@ -24,7 +24,7 @@ import torch.nn.functional as F
 import ts_engine as ts
 from ai.models.ladder_net import (LadderNet, create_ladder_net, grow_level1, kept_width, ladder_config_from_state_dict,
                                   level1_kept, token_vector_names)
-from ai.models.level1 import Level1
+from ai.models.level1 import AGE_CAP, AGE_WIDTH, Level1
 from ai.training import NashPGTrainer
 from ai.training.nash_pg import BaseNashPGTrainer, make_optimizer
 from ai.training.side_split import SplitForward
@@ -146,10 +146,13 @@ def test_zero_readins_are_a53_bit_for_bit(dtype: torch.dtype) -> None:
     with torch.no_grad():
         kept = level1_kept(two, obs)
         assert kept.abs().max() == 0 and kept.shape[1] == 960 + 84 * 64
-        for a, b in zip(plain(obs, masks), two(torch.cat([obs, kept], 1), masks)):
+        # The age read-in is zero too: any age reads as none.
+        age = torch.rand(obs.shape[0], AGE_WIDTH, dtype=dtype)
+        for a, b in zip(plain(obs, masks), two(torch.cat([obs, kept, age], 1), masks)):
             assert torch.equal(a, b)
         _apart(two)                                            # with level 1 it reads something else
-        moved = two(torch.cat([obs, level1_kept(two, obs)], 1), masks)[0]
+        moved = two(torch.cat([obs, level1_kept(two, obs), age], 1), masks)[0]
+        assert not torch.equal(moved, two(torch.cat([obs, level1_kept(two, obs), age * 0], 1), masks)[0])
         assert not torch.equal(moved, plain(obs, masks)[0])
     cfg = ladder_config_from_state_dict(two.state_dict())
     assert cfg is not None and cfg["level1"] == S_LEVEL1 and cfg["side_nets"] is True
@@ -213,7 +216,9 @@ def test_a_plays_rows_share_one_pass_and_its_gradient_is_the_sum_over_rows() -> 
     net.train(False)
     net.zero_grad()
     ext = t._minibatch_kept(pp, 0)
-    logits, v, _ = net(ext(tag(n_obs[idx], rp[idx])), masks[idx])
+    assert t._row_age is not None
+    ages = t._row_age.view(-1, AGE_WIDTH)
+    logits, v, _ = net(ext(tag(n_obs[idx], rp[idx], ages[idx])), masks[idx])
     (logits.float().logsumexp(-1).sum() + v.sum()).backward()
     for h in hooks:
         h.remove()
@@ -222,7 +227,7 @@ def test_a_plays_rows_share_one_pass_and_its_gradient_is_the_sum_over_rows() -> 
     assert sum(calls) == n_plays and n_plays < int(idx.numel())        # one level-1 row a play, fewer than the rows
     grouped = {n: p.grad.clone() for n, p in net.named_parameters() if p.grad is not None}
     net.zero_grad()
-    rows = self_contained(n_obs[idx], plays, t._play_obs)               # every row with its own level-1 pass
+    rows = self_contained(n_obs[idx], plays, ages[idx], t._play_obs)     # every row with its own level-1 pass
     lg2, v2, _ = TwoLevelRows(net)(rows, masks[idx])
     assert torch.allclose(lg2, logits, atol=1e-5) and torch.allclose(v2, v, atol=1e-6)
     (lg2.float().logsumexp(-1).sum() + v2.sum()).backward()
@@ -245,17 +250,23 @@ def test_the_update_recomputes_the_stored_rows_across_a_rollout_boundary() -> No
     t.collect_rollouts()
     assert t._row_plays is not None and t._play_obs is not None and t._kept is not None
     rp = t._row_plays.view(-1)
-    carried = int(t._kept.valid.sum())                          # plays filed at this rollout's head: at most 2 per env
-    assert bool((rp[: t.num_envs] < 2 * t.num_envs).all()) and carried > 0
+    carried = t._kept.carried                                    # plays filed at this rollout's head: at most 2 per env
+    assert 0 < carried <= 2 * t.num_envs and bool(((rp >= 0) & (rp < carried)).any())
     assert any(float(p.abs().sum()) > 0 for n, p in net.named_parameters() if "readin" in n)
     pp = partition_plays(rp, int(t._play_obs.shape[0]), t.batch_size)
     n = rp.numel()
     obs, masks = t.buffer.obs.view(n, -1), t.buffer.masks.view(n, -1)
+    assert t._row_age is not None
+    ages = t._row_age.view(-1, AGE_WIDTH)
+    assert float(ages[:, 0].sum()) > 0 and float(ages[:, 1].sum()) > 0       # the age is read, and it varies
+    # The counts run on across the boundary: a carried play's first rows here are not at age zero.
+    first = (rp[: t.num_envs] >= 0) & (rp[: t.num_envs] < carried)
+    assert float(ages[: t.num_envs][first].abs().sum()) > 0
     worst = 0.0
     net.eval()
     with torch.no_grad():
         for j, idx in enumerate(pp.chunks_of(rp)):
-            lg, v, _ = net(t._minibatch_kept(pp, j)(tag(obs[idx], rp[idx])), masks[idx])
+            lg, v, _ = net(t._minibatch_kept(pp, j)(tag(obs[idx], rp[idx], ages[idx])), masks[idx])
             lp = F.log_softmax(lg.float(), -1).gather(1, t.buffer.actions.view(n)[idx].unsqueeze(1)).squeeze(1)
             worst = max(worst, float((lp - t.buffer.log_probs.view(n)[idx]).abs().max()),
                         float((v.squeeze(-1) - t.buffer.values_win.view(n)[idx]).abs().max()))
@@ -268,7 +279,11 @@ def test_a_finished_game_keeps_nothing() -> None:
     ks.kept.fill_(1.0)
     ks.valid.fill_(True)
     ks.play.fill_(3)
+    ks.own_n.fill_(3)
+    ks.opp_n.fill_(2)
     ks.reset(np.array([1, 3]))
+    assert bool((ks.own_n[:, [1, 3]] == 0).all()) and bool((ks.opp_n[:, [1, 3]] == 0).all())
+    assert bool((ks.own_n[:, [0, 2]] == 3).all())
     assert bool((ks.kept[:, [1, 3]] == 0).all()) and not bool(ks.valid[:, [1, 3]].any())
     assert bool((ks.kept[:, [0, 2]] == 1).all()) and bool((ks.play[:, [1, 3]] == -1).all())
     # A game's first decision (a setup placement) of a side that keeps nothing is its point.
@@ -304,7 +319,9 @@ def test_nothing_of_one_side_reaches_the_others_gradient() -> None:
     us = obs[idx, I_AM_US] > 0.5
     for side_rows, other in ((idx[us], "ussr_net."), (idx[~us], "")):
         net.zero_grad()
-        lg, v, _ = net(t._minibatch_kept(pp, 0)(tag(obs[side_rows], rp[side_rows])), masks[side_rows])
+        assert t._row_age is not None
+        ages = t._row_age.view(-1, AGE_WIDTH)
+        lg, v, _ = net(t._minibatch_kept(pp, 0)(tag(obs[side_rows], rp[side_rows], ages[side_rows])), masks[side_rows])
         (lg.float().logsumexp(-1).sum() + v.sum()).backward()
         for name, p in net.named_parameters():
             mine = not name.startswith("ussr_net.") if other == "ussr_net." else name.startswith("ussr_net.")
@@ -332,6 +349,8 @@ def test_raw_play_in_the_match_runner(tmp_path: Any) -> None:
     assert res["total_games"] == 2
     held = getattr(agent, "_kept_player")[1]
     assert isinstance(held, KeptPlayer) and held.state.points_seen > 0
+    # The opponent's (random) decisions were noted: the age counts them as the trainer does.
+    assert int(held.state.opp_n.sum()) > 0
 
 
 def test_a_plain_width_row_is_refused() -> None:
@@ -404,3 +423,47 @@ def test_the_compiled_side_split_update_with_level_1() -> None:
     t.train_step()
     assert len(blocks) == 2 and all(not torch.allclose(blocks[n], net.get_parameter(n), rtol=0, atol=1e-7)
                                     for n in blocks)
+
+
+def test_the_age_against_the_engines_step_stream() -> None:
+    """Random games stepped as the runner steps them (the decision, then Engine.auto_advance_step's forced steps and
+    dice), every decision row through KeptState: the own and opponent counts since each side's pass are exact; the
+    flag is set only where something other than the side's own decisions was applied (never a false alarm); what it
+    misses -- dice and forced steps with no opponent decision or turn change after them -- is measured, not hidden."""
+    net = _small().eval()
+    rng = random.Random(5)
+    rows = missed = exact_set = 0
+    for g in range(10):
+        ks = KeptState(1, int(ts.OBS_SIZE), kept_width(net), torch.device("cpu"))
+        s = ts.GameState()
+        ts.Engine.init_game(s, 1300 + g)
+        ts.Engine.auto_advance_step(s)
+        ref: Dict[int, Dict[str, int]] = {}       # per side since its pass: own rows, opponent rows, other micro-steps
+        while not ts.Engine.is_terminal(s):
+            p = s.ctx().decision_player
+            if p == ts.Player.NONE:
+                break
+            code = 1 if p == ts.Player.US else -1
+            o = torch.from_numpy(np.asarray(observe(s, p, 0), dtype=np.float32))[None]
+            m = torch.from_numpy(np.asarray(legal_mask(s, False, None, False)))[None]
+            pt = bool(ks.points(o, m, torch.tensor([code]))[0])
+            _, _, age = ks.advance(net, o, m, torch.tensor([code]))
+            if pt:
+                ref[code] = {"own": 0, "opp": 0, "other": 0}
+            elif code in ref:
+                r = ref[code]
+                want = torch.tensor([min(r["own"], AGE_CAP) / AGE_CAP, min(r["opp"], AGE_CAP) / AGE_CAP])
+                assert torch.allclose(age[0, 1:], want), (g, r, age)
+                exact = r["opp"] > 0 or r["other"] > 0
+                rows += 1
+                exact_set += int(exact)
+                assert not (bool(age[0, 0] > 0.5) and not exact), (g, r)        # never a false alarm
+                missed += int(exact and not bool(age[0, 0] > 0.5))
+            ts.Engine.step_flat(s, rng.choice(ActionEncoder.get_legal_indices(s)))
+            advanced = int(ts.Engine.auto_advance_step(s))
+            for side, r in ref.items():
+                r["own" if side == code else "opp"] += 1
+                r["other"] += advanced
+    assert rows > 1000 and exact_set > 0
+    print(f"age flag: {rows} rows after a pass, exact flag set at {exact_set}, missed {missed} "
+          f"({missed / max(exact_set, 1):.1%} of the set ones)")
