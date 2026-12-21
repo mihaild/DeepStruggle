@@ -1,0 +1,29 @@
+{
+ "a35": {
+  "outputs": "cf6d55e18fcdc02f7099ef2b16c0c3594f6a553f351e99358be1fd841aa1c2b5",
+  "sums": [
+   -37.8768,
+   1.0294,
+   0.3565
+  ],
+  "weights": "61f2b81f75813b5c33e95f8e51e9ac904f9171f42e64471b882f70b410e6f137"
+ },
+ "a35_mem": {
+  "outputs": "c6fc6477cd274e90b47f86fd578660efe2a8c2822f770f7a439089f51b6a1da7",
+  "sums": [
+   -3.488,
+   0.1745,
+   1.0738
+  ],
+  "weights": "5b640220e4892da5ab5e22799fbf81865a88f4b0acefda66165fb2ade151afa7"
+ },
+ "a35_side": {
+  "outputs": "df8ff47b8ef5a60e82b144ac53652b9d4bf3a6e8ecce3741cc1d612ba91a90e9",
+  "sums": [
+   -37.8769,
+   1.0294,
+   0.3565
+  ],
+  "weights": "ebeaa3da5490983fa50b50ad6790a5f199754a0295be343997155c3e9ad441fc"
+ }
+}

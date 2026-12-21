@@ -42,7 +42,7 @@ import ts_engine as ts
 
 from ai.models.coldwar_net_v2 import (STATIC_BOARD_SLOTS, STATIC_CARD_SLOTS,
                                       ColdWarNetV2, pad_mask, static_input_mask)
-from ai.models.token_transformer import TokenTransformer
+from ai.models.token_transformer import RMSNorm, TokenTransformer
 from ai.models.head_registry import HEAD_NORMS, NORM_HEADS, SIDE_HEAD_MODULES, SIDE_HEADS_COPY, SIDE_NET_COPY
 from ai.models.hyperspherical import SphereTrunk
 from bindings.action_encoder import ActionEncoder
@@ -165,6 +165,21 @@ AGGREGATIONS: Tuple[str, ...] = ("flatten", "pool")
 #: Which per-entity heads exist. The card-collision finding predicts `country` carries most of
 #: M2's +352.8 Elo, since `pe_card` cannot distinguish 95 of 110 cards without identity.
 HEAD_ENTITIES: Tuple[str, ...] = ("both", "country", "card")
+#: What the trunk reads off the main token path (P66): J5's global token and two means, or the global token and the
+#: register tokens concatenated.
+TOKEN_READOUTS: Tuple[str, ...] = ("mean", "registers")
+#: The token path's arithmetic (--ladder-token-precision): "auto" (bf16 autocast on the GPU, float32 elsewhere: every
+#: run so far), "bf16" (autocast on any device), "fp32" (none).
+TOKEN_PRECISIONS: Tuple[str, ...] = ("auto", "bf16", "fp32")
+
+
+def _token_bf16(precision: str, x: torch.Tensor) -> bool:
+    """Whether the token path runs under bf16 autocast for an input on `x`'s device."""
+    if precision == "auto":
+        return bool(x.is_cuda)
+    if precision not in TOKEN_PRECISIONS:
+        raise ValueError(f"token precision must be one of {TOKEN_PRECISIONS}; got {precision!r}")
+    return precision == "bf16"
 
 
 class _LeakUp(torch.autograd.Function):
@@ -382,6 +397,8 @@ class LadderNet(ColdWarNetV2):
                  token_heads: int = 4,
                  token_mlp_mult: int = 2,
                  token_card_memory: int = 0,
+                 token_registers: int = 0,
+                 token_readout: str = "mean",
                  macro_influence: bool = False,
                  region_attn_dim: int = 0,
                  region_attn_heads: int = 4,
@@ -416,6 +433,14 @@ class LadderNet(ColdWarNetV2):
             raise ValueError("token_card_memory is a layout of the main token path; it needs token_main")
         if token_card_memory < 0:
             raise ValueError(f"token_card_memory is a count of hand slots, got {token_card_memory}")
+        if token_registers < 0:
+            raise ValueError(f"token_registers is a count of register tokens, got {token_registers}")
+        if token_registers and not token_main:
+            raise ValueError("token_registers are tokens of the main token path; they need token_main")
+        if token_readout not in TOKEN_READOUTS:
+            raise ValueError(f"token_readout must be one of {TOKEN_READOUTS}; got {token_readout!r}")
+        if token_readout == "registers" and not token_registers:
+            raise ValueError("token_readout='registers' reads the register tokens; it needs token_registers > 0")
         if token_main and entity_proj_dim:
             raise ValueError("token_main drops the grouped projections; --ladder-entity-proj-dim must be 0, not "
                              f"{entity_proj_dim}: refused rather than silently ignored")
@@ -529,6 +554,15 @@ class LadderNet(ColdWarNetV2):
         #: The asymmetric layout (owner, 2026-11-04): this many hand slots as active card tokens, the 110 cards as a
         #: read-only memory. 0 = every card a token (the 195-token layout).
         self.token_card_memory = int(token_card_memory)
+        #: P66: register tokens after the global one (learned vectors, the same for every row); 0 = none, J5's layout.
+        self.token_registers = int(token_registers)
+        #: P66: what the trunk reads off the token path -- "mean" (J5's: the global token and the mean of the countries'
+        #: and of the cards' tokens) or "registers" (the global token and the R registers, concatenated, no mean).
+        self.token_readout = str(token_readout)
+        self.tok_registers: nn.Parameter | None = None
+        #: The token path's arithmetic (--ladder-token-precision; a trainer setting, not configuration): "auto" is bf16
+        #: autocast on the GPU and float32 elsewhere (every run so far), "bf16" autocast on any device, "fp32" none.
+        self.token_precision = "auto"
         #: P42: the network decides in the macro view -- its policy covers the 84 until-control slots too.
         self.macro_influence = bool(macro_influence)
         self.pe_macro: nn.Sequential | None = None
@@ -660,15 +694,25 @@ class LadderNet(ColdWarNetV2):
             self.tok_country_id = nn.Parameter(torch.randn(84, t) * 0.02)
             self.tok_card_id = nn.Parameter(torch.randn(110, t) * 0.02)
             if self.token_main:
+                if self.token_registers:
+                    # Drawn only when asked for, so a network without registers initialises exactly as before. Random,
+                    # not equal: identical registers get identical updates and would stay one register.
+                    self.tok_registers = nn.Parameter(torch.randn(self.token_registers, t) * 0.02)
                 self.tok_main = TokenTransformer(t, self.token_layers, self.token_heads, self.token_mlp_mult,
-                                                 memory=self.token_card_memory > 0)
+                                                 memory=self.token_card_memory > 0, registers=self.token_registers)
                 if self.token_card_memory:
                     # An unused hand slot: the "empty" status, learned. The count is in the weights for config recovery.
                     self.tok_empty_slot = nn.Parameter(torch.randn(t) * 0.02)
                     self.register_buffer("tok_mem_slots_buf",
                                          torch.tensor(self.token_card_memory, dtype=torch.int64))
-                # The trunk reads the global token's output and the mean of each entity type's.
-                fused_width = 3 * t
+                if self.token_readout == "registers":
+                    # The trunk reads the global token and every register, concatenated (P66). A buffer, so the read-out
+                    # is recovered from the weights even where the widths coincide (R = 2: 3t either way).
+                    self.register_buffer("tok_register_readout", torch.ones((), dtype=torch.int64))
+                    fused_width = (1 + self.token_registers) * t
+                else:
+                    # The trunk reads the global token's output and the mean of each entity type's.
+                    fused_width = 3 * t
             else:
                 layer = nn.TransformerEncoderLayer(t, TOKEN_HEADS, 2 * t, dropout=0.0,
                                                    batch_first=True, norm_first=True)
@@ -1202,7 +1246,7 @@ class LadderNet(ColdWarNetV2):
 
     def _token_path(self, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor,
                     b: int) -> torch.Tensor:
-        """(B, 1 + 84 + 110, token_dim): the global token, then countries, then cards, after
+        """(B, 1 + R + 84 + 110, token_dim): the global token, then any R registers, countries, cards, after
         `token_layers` of full self-attention; in passes of `token_chunk` rows when set."""
         n = self.token_chunk
         if n <= 0 or b <= n:
@@ -1223,12 +1267,16 @@ class LadderNet(ColdWarNetV2):
                     b: int) -> torch.Tensor:
         # bf16 on the GPU: the 195-token attention is the dominant cost of the whole network
         # (~3.5x faster than TF32 measured at batch 4096), and its output re-enters fp32 at the
-        # fusion. Off the GPU (CPU tournaments, ONNX export) it runs in fp32.
+        # fusion. Off the GPU (CPU tournaments, ONNX export) it runs in fp32 -- unless
+        # --ladder-token-precision says otherwise (`token_precision`).
         with torch.autocast(device_type=board_raw.device.type, dtype=torch.bfloat16,
-                            enabled=board_raw.is_cuda):
+                            enabled=_token_bf16(self.token_precision, board_raw)):
             c = self.tok_country_in(board_raw.view(b, 84, self.row_features)) + self.tok_country_id
             k = self.tok_card_in(card_raw.view(b, 110, self.card_features)) + self.tok_card_id
             g = self.tok_global_in(glob).unsqueeze(1)
+            if self.tok_registers is not None:
+                # The registers ride with the global token: global, registers, countries, cards.
+                g = torch.cat([g, self.tok_registers.unsqueeze(0).expand(b, -1, -1)], dim=1)
             if self.token_card_memory:
                 out = self._asymmetric_pass(g, c, k, card_raw.view(b, 110, self.card_features))
             else:
@@ -1241,9 +1289,11 @@ class LadderNet(ColdWarNetV2):
         """The asymmetric layout: the global token, the 84 countries and `token_card_memory` hand slots are the active
         tokens; all 110 card tokens are the read-only memory they attend. A hand slot holds a card in my hand or in play
         (its ACTIVE_CARD slot above zero: the play-mode and branch heads read that card's output), in card order; an
-        unused slot holds the learned empty status. Returns the same (B, 1 + 84 + 110, t) as the full layout: each card
-        that held a slot gets that slot's output, every other card its normalised memory entry."""
+        unused slot holds the learned empty status. Returns the same (B, 1 + R + 84 + 110, t) as the full layout: each
+        card that held a slot gets that slot's output, every other card its normalised memory entry. `g` is the global
+        token and any registers (B, 1 + R, t)."""
         n = self.token_card_memory
+        lead = g.shape[1] + 84
         t = k.shape[-1]
         held = (rows[..., MY_HAND_SLOT] > 0.5) | (rows[..., ACTIVE_CARD_SLOT] > 0.05)
         if not (torch.jit.is_tracing() or torch.onnx.is_in_onnx_export()):
@@ -1259,7 +1309,7 @@ class LadderNet(ColdWarNetV2):
         assert empty is not None
         slots = torch.where(used, k.gather(1, at), empty.to(k.dtype))
         out = self.tok_main(torch.cat([g, c, slots], dim=1), k)
-        head, hand, mem = out[:, :85], out[:, 85:85 + n], out[:, 85 + n:]
+        head, hand, mem = out[:, :lead], out[:, lead:lead + n], out[:, lead + n:]
         cards = mem.scatter(1, at, torch.where(used, hand, mem.gather(1, at)))
         return torch.cat([head, cards], dim=1)
 
@@ -1352,6 +1402,8 @@ class LadderNet(ColdWarNetV2):
             **({"token_main": True, "token_heads": self.token_heads, "token_mlp_mult": self.token_mlp_mult}
                if self.token_main else {}),
             **({"token_card_memory": self.token_card_memory} if self.token_card_memory else {}),
+            **({"token_registers": self.token_registers} if self.token_registers else {}),
+            **({"token_readout": self.token_readout} if self.token_readout != "mean" else {}),
             **({"macro_influence": True} if self.macro_influence else {}),
             **({"side_heads": True} if self.side_heads else {}),
             **({"side_nets": True} if self.ussr_net is not None else {}),
@@ -1521,8 +1573,12 @@ class LadderNet(ColdWarNetV2):
             tok_country = tok_cards = None
             if self.token_main:
                 t_out = self._token_path(board_raw, card_raw, glob, b)
-                tok_country, tok_cards = t_out[:, 1:85], t_out[:, 85:]
-                pre = torch.cat([t_out[:, 0], tok_country.mean(dim=1), tok_cards.mean(dim=1)], dim=-1)
+                lead = 1 + self.token_registers
+                tok_country, tok_cards = t_out[:, lead:lead + 84], t_out[:, lead + 84:]
+                if self.token_readout == "registers":
+                    pre = t_out[:, :lead].reshape(b, lead * self.token_dim)    # the global token, then each register
+                else:
+                    pre = torch.cat([t_out[:, 0], tok_country.mean(dim=1), tok_cards.mean(dim=1)], dim=-1)
             else:
                 e_board = self.lad_board(torch.index_select(
                     board_raw, 1, cast(torch.Tensor, self.board_keep_idx)))
@@ -1824,6 +1880,8 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
             "token_mlp_mult": int(sd["tok_main.blocks.0.mlp_card.0.weight"].shape[0]) // token_dim}
            if token_main else {}),
         **({"token_card_memory": int(sd["tok_mem_slots_buf"])} if "tok_mem_slots_buf" in sd else {}),
+        **({"token_registers": int(sd["tok_registers"].shape[0])} if "tok_registers" in sd else {}),
+        **({"token_readout": "registers"} if "tok_register_readout" in sd else {}),
         **({"macro_influence": True}
            if int(sd["policy_head.3.weight"].shape[0]) > ActionEncoder.BASE_ACTION_SIZE else {}),
         # Per-side parameters: the USSR copy of the heads, or of the whole network, under its own prefix. Every key
@@ -1834,6 +1892,21 @@ def ladder_config_from_state_dict(sd: Dict[str, Any]) -> Dict[str, Any] | None:
         **({"opp_hand_aux": True} if any(k.startswith("opp_hand_head.") for k in sd) else {}),
         **({"value_temp_inputs": True} if "value_temp.win" in sd else {}),
     )
+
+#: The token path's vectors, by attribute name: the identities, the register tokens and the asymmetric layout's empty
+#: slot (P66: what --token-no-decay takes out of weight decay, with the token path's norm gains).
+TOKEN_VECTORS: Tuple[str, ...] = ("tok_country_id", "tok_card_id", "tok_registers", "tok_empty_slot")
+
+
+def token_vector_names(model: nn.Module) -> list[str]:
+    """The names of the token path's identities, register vectors and RMSNorm gains, in every copy of the network (a
+    --ladder-side-nets network's USSR copy under its prefix), in the model's parameter order. Empty without a main token
+    path: the A18 path (`tok_enc`) normalises with LayerNorm and is not covered."""
+    if not getattr(model, "token_main", False):
+        return []
+    gains = {f"{n}.gain" for n, m in model.named_modules() if isinstance(m, RMSNorm)}
+    return [n for n, _ in model.named_parameters() if n in gains or n.rsplit(".", 1)[-1] in TOKEN_VECTORS]
+
 
 def create_ladder_net(device: torch.device | str, **config: Any) -> LadderNet:
     """Build a rung. Every structural axis must be named; see `LadderNet`."""

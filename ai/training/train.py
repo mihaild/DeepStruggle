@@ -25,7 +25,7 @@ from tools.lib.player_agent import load_agent
 from tools.lib.batch_tournament import BatchMatchRunner
 from ai.models.coldwar_net import create_coldwar_net
 from ai.models.coldwar_net_v2 import create_coldwar_net_mlp, create_coldwar_net_v2
-from ai.models.ladder_net import create_ladder_net
+from ai.models.ladder_net import TOKEN_PRECISIONS, TOKEN_READOUTS, create_ladder_net
 from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, policy_head_lr_mults,
                            zero_output_layers)
 from ai.training.generic_trainer import _resolve_run_dir
@@ -144,6 +144,10 @@ def _ladder_config(args: argparse.Namespace) -> "dict[str, object] | None":
             "token_mlp_mult": int(args.ladder_token_mlp_mult)} if getattr(args, "ladder_token_main", False) else {}),
         **({"token_card_memory": int(args.ladder_token_card_memory)}
            if getattr(args, "ladder_token_card_memory", 0) else {}),
+        # P66. Recorded only when on.
+        **({"token_registers": int(args.ladder_token_registers)} if getattr(args, "ladder_token_registers", 0) else {}),
+        **({"token_readout": str(args.ladder_token_readout)}
+           if getattr(args, "ladder_token_readout", "mean") != "mean" else {}),
         # P42: the policy covers the until-control slots (a copy of --macro-influence). Recorded only when on.
         **({"macro_influence": True} if getattr(args, "macro_influence", False) else {}),
         # Owner 2026-10-06. Recorded only when on, as the token path.
@@ -393,6 +397,14 @@ def build_parser() -> argparse.ArgumentParser:
                           "learned empty status for unused ones); the 110 cards are a read-only memory every block "
                           "attends (keys and values only, no FFN, no update). ~half the 195-token cost. 0 (default): "
                           "every card a token.")
+    lad.add_argument("--ladder-token-registers", type=int, default=0, metavar="R",
+                     help="P66, with --ladder-token-main: R register tokens after the global one -- learned vectors, the "
+                          "same for every row, attending like any token, through the global token's MLP. 0 (default): "
+                          "none, J5's 195 tokens.")
+    lad.add_argument("--ladder-token-readout", type=str, default="mean", choices=list(TOKEN_READOUTS),
+                     help="P66, with --ladder-token-main: what the trunk reads off the tokens. mean (default, J5's): the "
+                          "global token and the mean of the country and of the card tokens; registers: the global token "
+                          "and the --ladder-token-registers registers, concatenated ((1 + R) x the token width), no mean.")
     lad.add_argument("--ladder-head-center", action=argparse.BooleanOptionalAction, default=None,
                      help="Centre the per-entity heads' hidden features across entities before "
                           "their final projection, removing the country-logit shift the E4 policy "
@@ -824,6 +836,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Leave LayerNorm gains and biases (every parameter of fewer than two dimensions) "
                              "undecayed, in their own optimiser groups (contiguous runs in model order). Default: "
                              "one group, everything decayed, as before P38.")
+    parser.add_argument("--token-no-decay", action="store_true", default=False,
+                        help="P66: take the main token path's identities (tok_country_id, tok_card_id), register vectors "
+                             "and RMSNorm gains out of AdamW's weight decay, whatever their shape (identities are "
+                             "matrices, so --no-decay-norms-biases does not reach them). Off (default): every parameter "
+                             "decayed as --no-decay-norms-biases says.")
     # P39 arm 5 (research/plans/P39_deep_trunk_optimisation.md): the optimiser's other parameters.
     parser.add_argument("--adam-beta2", type=float, default=0.999,
                         help="AdamW's beta2 (P39 arm 5 tries 0.95: a shorter second-moment memory).")
@@ -1393,6 +1410,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "(recomputed in the backward, not held): the same function at a fraction of the "
                              "memory, for --ladder-token-layers at a large --batch-size (A18 at 16,384 needs "
                              "~20 GB without it). 0 (default): one pass.")
+    parser.add_argument("--ladder-token-precision", type=str, default="auto", choices=list(TOKEN_PRECISIONS),
+                        help="P66: the token path's arithmetic. auto (default, every run so far): bf16 autocast on the "
+                             "GPU, float32 elsewhere; bf16: autocast on every device; fp32: none (float32 on the GPU, "
+                             "TF32 matmuls where --tf32 allows).")
     parser.add_argument("--ladder-token-compile", action="store_true",
                         help="P41 J5: run the token transformer's blocks through torch.compile (fused elementwise "
                              "kernels; the same function and the same weights). Needs --ladder-token-main.")
@@ -2136,6 +2157,8 @@ def main():
             phase_lock=args.phase_lock,
             token_chunk=args.ladder_token_chunk,
             token_compile=args.ladder_token_compile,
+            token_precision=args.ladder_token_precision,
+            token_no_decay=args.token_no_decay,
             cuda_graphs=not args.no_cuda_graphs,
             fast_host_copies=not args.no_fast_host_copies,
             overlap_rollout=args.overlap_rollout,

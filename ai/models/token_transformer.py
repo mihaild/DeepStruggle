@@ -9,6 +9,10 @@ With a memory (`memory=True`, the asymmetric layout; owner 2026-11-04) the activ
 countries and a few hand slots -- and the 110 card tokens become a read-only memory: normalised once per forward, projected
 to keys and values by each block, attended by the active tokens beside their own, never updated (no FFN, no self-attention
 among them). The forward then returns the active tokens followed by the normalised memory.
+
+With register tokens (`registers=R`, P66; default 0) R learned vectors, the same for every row, sit right after the
+global token: global, registers, countries, cards. They attend and are attended like any token and run through the
+global token's MLP (the "summary" type: neither a country nor a card). At R = 0 every block is the one it was.
 """
 
 from __future__ import annotations
@@ -17,7 +21,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-#: Where each token type sits: the global token, then the countries, then the cards.
+#: Where each token type sits without registers: the global token, then the countries, then the cards. With R register
+#: tokens both move by R (`TokenBlock.n_global`).
 COUNTRY_START, CARD_START = 1, 85
 
 
@@ -35,11 +40,15 @@ class RMSNorm(nn.Module):
 
 
 class TokenBlock(nn.Module):
-    def __init__(self, dim: int, heads: int, mlp_mult: int, memory: bool = False) -> None:
+    def __init__(self, dim: int, heads: int, mlp_mult: int, memory: bool = False, n_global: int = COUNTRY_START) -> None:
         super().__init__()
         if dim % heads:
             raise ValueError(f"token width {dim} is not divisible by {heads} attention heads")
+        if n_global < COUNTRY_START:
+            raise ValueError(f"a token block needs the global token first, got {n_global} leading tokens")
         self.heads = int(heads)
+        #: The leading tokens the global MLP serves: the global token and any register tokens; the 84 countries follow.
+        self.n_global = int(n_global)
         self.norm_attn = RMSNorm(dim)
         self.qkv = nn.Linear(dim, 3 * dim)
         self.out = nn.Linear(dim, dim)
@@ -67,17 +76,24 @@ class TokenBlock(nn.Module):
         attn = F.scaled_dot_product_attention(split(q), split(k), split(v))
         x = x + self.out(attn.transpose(1, 2).reshape(b, n, d))
         y = self.norm_mlp(x)
-        return x + torch.cat([self.mlp_global(y[:, :COUNTRY_START]),
-                              self.mlp_country(y[:, COUNTRY_START:CARD_START]),
-                              self.mlp_card(y[:, CARD_START:])], dim=1)
+        g = self.n_global
+        return x + torch.cat([self.mlp_global(y[:, :g]),
+                              self.mlp_country(y[:, g:g + CARD_START - COUNTRY_START]),
+                              self.mlp_card(y[:, g + CARD_START - COUNTRY_START:])], dim=1)
 
 
 class TokenTransformer(nn.Module):
-    def __init__(self, dim: int, layers: int, heads: int, mlp_mult: int, memory: bool = False) -> None:
+    def __init__(self, dim: int, layers: int, heads: int, mlp_mult: int, memory: bool = False,
+                 registers: int = 0) -> None:
         super().__init__()
         if layers < 1:
             raise ValueError(f"a token transformer needs a layer, got {layers}")
-        self.blocks = nn.ModuleList(TokenBlock(dim, heads, mlp_mult, memory) for _ in range(int(layers)))
+        if registers < 0:
+            raise ValueError(f"register tokens are a count, got {registers}")
+        #: Register tokens after the global one (P66); their vectors are the caller's (LadderNet.tok_registers).
+        self.registers = int(registers)
+        self.blocks = nn.ModuleList(TokenBlock(dim, heads, mlp_mult, memory, COUNTRY_START + self.registers)
+                                    for _ in range(int(layers)))
         self.norm = RMSNorm(dim)
         self.norm_mem = RMSNorm(dim) if memory else None
         # In the weights so the configuration is recovered from them: heads leave no shape of their own.

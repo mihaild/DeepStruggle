@@ -30,8 +30,8 @@ from ai.models.grow import (MACRO_START_BIAS, POLICY_OUT, SPLIT, check_widenable
                             grow_macro_state_dict, grow_tokens_optimizer_state, grow_tokens_state_dict, net_prefixes,
                             widen_factors, widen_optimizer_state, widen_state_dict)
 from ai.models.hyperspherical import SphereTrunk, register_sphere_projection
-from ai.models.ladder_net import (VALUE_TEMP_PREFIXES, LadderNet, create_ladder_net, has_value_temp_inputs,
-                                  value_temp_play)
+from ai.models.ladder_net import (TOKEN_PRECISIONS, VALUE_TEMP_PREFIXES, LadderNet, create_ladder_net,
+                                  has_value_temp_inputs, token_vector_names, value_temp_play)
 from ai.models.token_transformer import TokenTransformer
 from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, policy_head_lr_mults,
                            zero_output_layers)
@@ -2570,6 +2570,8 @@ def train_pipeline(
     phase_lock: Optional[str] = None,
     token_chunk: int = 0,
     token_compile: bool = False,
+    token_precision: str = "auto",
+    token_no_decay: bool = False,
     inject_setup_only: bool = False,
     cuda_graphs: bool = True,
     fast_host_copies: bool = True,
@@ -3175,6 +3177,9 @@ def train_pipeline(
         "phase_lock": phase_lock,
         "token_chunk": int(token_chunk),
         "token_compile": bool(token_compile),
+        # P66: recorded only off their defaults, so every earlier run's metadata is unchanged.
+        **({"token_precision": str(token_precision)} if token_precision != "auto" else {}),
+        **({"token_no_decay": True} if token_no_decay else {}),
         "setup_block_lambda": bool(setup_block_lambda),
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
@@ -3268,6 +3273,14 @@ def train_pipeline(
             for _m in model.modules():
                 if isinstance(_m, TokenTransformer):
                     _m.compiled = True
+        if token_precision != "auto":
+            if not getattr(model, "token_layers", 0):
+                raise ValueError("--ladder-token-precision needs --ladder-token-layers")
+            if token_precision not in TOKEN_PRECISIONS:
+                raise ValueError(f"--ladder-token-precision must be one of {TOKEN_PRECISIONS}, not {token_precision!r}")
+            set_on_every_copy(model, "token_precision", str(token_precision))   # a --ladder-side-nets copy reads its own
+            print(f"[token path] arithmetic: {'bf16 autocast on every device' if token_precision == 'bf16' else 'float32'}"
+                  f" (--ladder-token-precision {token_precision}; auto is bf16 on the GPU only)", flush=True)
         if is_side_split(model):
             _shared_n = sum(p.numel() for n, p in model.named_parameters()
                             if not n.startswith(tuple(f"{c}." for c in SIDE_COPIES)))
@@ -3485,6 +3498,24 @@ def train_pipeline(
     _gain_mults = ({n: float(critic_prior_gain_lr_mult) for n, _ in model.named_parameters()
                     if n.startswith("prior_gain_head.")} if critic_prior_gain_lr_mult != 1.0 else None)
     _lr_mults = combine_lr_mults(_mup_mults, policy_head_lr_mults(model, float(policy_head_lr_mult)), _gain_mults)
+    _tok_names = [n for n, _ in model.named_parameters() if ".tok_" in f".{n}"]
+    if mup and _tok_names:
+        # P66: muP's base is this network at the base fusion and projection widths with its own token width, so no
+        # parameter of the token path has a base fan-in other than its own: the whole path keeps the plain rate.
+        _tok_scaled = sorted(n for n in _tok_names if (_lr_mults or {}).get(n, 1.0) != 1.0)
+        print(f"[mup] token path: {len(_tok_names)} tensors, "
+              + (f"{len(_tok_scaled)} off the plain rate: {_tok_scaled[:4]}" if _tok_scaled
+                 else "every one at the plain rate (the base keeps the token width)"), flush=True)
+    _no_decay: Optional[list[str]] = None
+    if token_no_decay:
+        _no_decay = token_vector_names(model)
+        if not _no_decay:
+            raise ValueError("--token-no-decay takes the main token path's identities, registers and norm gains out of "
+                             "weight decay; this network has no main token path (--ladder-token-main)")
+        print(f"[optimiser] --token-no-decay: {len(_no_decay)} token-path tensors out of weight decay "
+              f"({sum(int(model.get_parameter(n).numel()) for n in _no_decay):,} values: identities, register vectors, "
+              f"RMSNorm gains); every other parameter at weight decay {weight_decay:g}"
+              f"{'' if decay_norms_biases else ' (norms and biases: 0, --no-decay-norms-biases)'}", flush=True)
     if adam_beta2 != 0.999 or adam_eps != 1e-8 or policy_head_lr_mult != 1.0:
         print(f"[optimiser] AdamW betas (0.9, {adam_beta2}), eps {adam_eps:g}, policy heads at x{policy_head_lr_mult} "
               f"the rate", flush=True)
@@ -3516,6 +3547,7 @@ def train_pipeline(
         adam_betas=(0.9, float(adam_beta2)),
         adam_eps=float(adam_eps),
         lr_mults=_lr_mults,
+        no_decay=_no_decay,
         eta=eta,
         vf_coef=vf_coef,
         value_dist_coef=value_dist_coef,

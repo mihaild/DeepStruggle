@@ -19,7 +19,7 @@ import os
 import time
 from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterator, List, Mapping, Optional, Any, Sequence, Tuple, cast
+from typing import Callable, Collection, Dict, Iterator, List, Mapping, Optional, Any, Sequence, Tuple, cast
 import numpy as np
 import torch
 import torch.nn as nn
@@ -422,7 +422,8 @@ def phase_lock(path: str) -> Any:
 
 def make_optimizer(net: nn.Module, lr: float, weight_decay: float = 1e-4,
                    decay_norms_biases: bool = True, betas: Tuple[float, float] = (0.9, 0.999), eps: float = 1e-8,
-                   lr_mults: Optional[Dict[str, float]] = None) -> torch.optim.AdamW:
+                   lr_mults: Optional[Dict[str, float]] = None,
+                   no_decay: Optional[Collection[str]] = None) -> torch.optim.AdamW:
     """The RL update's AdamW. By default one group with every parameter decayed (every run before P38, so their
     optimiser states resume unchanged); with `decay_norms_biases` False, the parameters of fewer than two dimensions
     -- LayerNorm gains and biases -- go undecayed in a second group.
@@ -430,10 +431,15 @@ def make_optimizer(net: nn.Module, lr: float, weight_decay: float = 1e-4,
     `lr_mults` (P39 arms 4 and 5: muP's per-layer rates, a slower policy head) gives a parameter, by name, a rate of
     `lr * mult`. The groups are then contiguous runs of parameters in the model's own order that share a weight decay
     and a multiplier, each carrying its `lr_mult` so the schedule scales it (the global parameter order is kept, so a
-    single-group state maps onto them: `regroup_optimizer_state`)."""
-    if lr_mults is None and decay_norms_biases:
+    single-group state maps onto them: `regroup_optimizer_state`).
+
+    `no_decay` (P66, --token-no-decay) names parameters taken out of weight decay whatever their shape -- the token
+    path's identities, register vectors and norm gains (`ai.models.ladder_net.token_vector_names`). Given (non-empty),
+    the groups are the contiguous runs of the last form."""
+    skip = frozenset(no_decay or ())
+    if lr_mults is None and decay_norms_biases and not skip:
         opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=float(weight_decay), betas=betas, eps=eps)
-    elif lr_mults is None:
+    elif lr_mults is None and not skip:
         # Contiguous runs in the model's order (audit T-14): the saved state's global index is the parameter's place
         # in named_parameters(), as in every other layout. (Before 2026-11-22 this was two groups, every >= 2-D
         # parameter then every other one, so a resume into another layout moved moments between parameters;
@@ -448,9 +454,12 @@ def make_optimizer(net: nn.Module, lr: float, weight_decay: float = 1e-4,
         opt = torch.optim.AdamW(groups, lr=lr, betas=betas, eps=eps)
     else:
         groups: List[Dict[str, Any]] = []
+        unknown = skip - {n for n, _ in net.named_parameters()}
+        if unknown:
+            raise ValueError(f"no_decay names parameters the network does not have: {sorted(unknown)[:5]}")
         for name, p in net.named_parameters():
-            wd = float(weight_decay) if (decay_norms_biases or p.ndim >= 2) else 0.0
-            mult = float(lr_mults.get(name, 1.0))
+            wd = float(weight_decay) if ((decay_norms_biases or p.ndim >= 2) and name not in skip) else 0.0
+            mult = float((lr_mults or {}).get(name, 1.0))
             if groups and groups[-1]["weight_decay"] == wd and groups[-1]["lr_mult"] == mult:
                 groups[-1]["params"].append(p)
             else:
@@ -557,6 +566,7 @@ class BaseNashPGTrainer:
         adam_betas: Tuple[float, float] = (0.9, 0.999),
         adam_eps: float = 1e-8,
         lr_mults: Optional[Dict[str, float]] = None,
+        no_decay: Optional[Sequence[str]] = None,
         eta: float = 0.1,              # NashPG KL-regularization strength
         clip_eps: float = 0.2,         # PPO clipping epsilon
         search_ce_coef: float = 0.0,   # P15-X4b: weight on CE toward the searcher. 0 = off
@@ -1165,7 +1175,7 @@ class BaseNashPGTrainer:
         # a LayerNorm's gain shrinks the normalised features themselves.
         self.optimizer = make_optimizer(self.active_net, lr, weight_decay, decay_norms_biases,
                                         betas=(float(adam_betas[0]), float(adam_betas[1])), eps=float(adam_eps),
-                                        lr_mults=lr_mults)
+                                        lr_mults=lr_mults, no_decay=no_decay)
 
         self.env = env if env is not None else TsVectorizedEnv(num_envs=self.num_envs, base_seed=int(time.time()))
         check_reward_form(self.env.reward_calc, self.per_player_gae)
