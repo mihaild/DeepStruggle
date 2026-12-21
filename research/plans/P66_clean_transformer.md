@@ -1,6 +1,7 @@
-# P66 — the token transformer, run cleanly (proposal for the owner, 2026-12-20)
+# P66 — the token transformer, run cleanly (proposal for the owner, 2026-12-20; code work approved 2026-12-21)
 
-**Proposal, nothing approved.** One from-scratch run of the token transformer as the network's main path, with
+**The code work is approved (owner, 2026-12-21: "Yes, lets do the cpu code work"); the day on our card and the
+rented run are not.** One from-scratch run of the token transformer as the network's main path, with
 the four handicaps of the only earlier attempt removed, on a rented H100; before it, a day on our own card that
 checks the code, sets its step size and looks for the earlier attempt's fast start. It follows the width run
 ([`P63_clean_base_from_scratch.md`](P63_clean_base_from_scratch.md)): twice the width is worth about 25 Elo at
