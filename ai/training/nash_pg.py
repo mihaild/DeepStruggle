@@ -15,6 +15,7 @@ Implements:
 import contextlib
 import copy
 import fcntl
+import gc
 import os
 import time
 from concurrent.futures import wait as wait_futures
@@ -1419,6 +1420,8 @@ class BaseNashPGTrainer:
             raise ValueError(f"compile_update must be one of {sorted(COMPILE_UPDATE_MODES)}, "
                              f"got {compile_update!r}")
         self.compile_update = str(compile_update)
+        #: P67: updates still to be followed by a garbage collection (train_step).
+        self._collect_after = 3 if self.two_level and self.compile_update != "off" else 0
         #: z-loss (PaLM): coef * mean(logsumexp(logits)^2) on the update's policy logits. The
         #: softmax is invariant to a common shift of the logits, so nothing else bounds their level,
         #: and it drifts upward without limit: ~350 by 240M in fp32, 2,300 median / 39,000 max by
@@ -5116,7 +5119,13 @@ class NashPGTrainer(BaseNashPGTrainer):
         # --win-value-loss bce: the active network's forwards in the update give the win head's pre-tanh x (`_win_in`
         # makes it the logit 2x); every read outside the update -- rollouts, GAE, evals -- still sees tanh(x).
         with win_head_logits(self.active_net, self.win_bce):
-            return self._train_step()
+            out = self._train_step()
+        if self._collect_after > 0:
+            # Compiling leaves reference cycles that hold its example inputs: ~3 GiB on the GPU for P67's level 1 (size S),
+            # until Python next collects by itself. Collected after each of the first updates, where graphs compile.
+            self._collect_after -= 1
+            gc.collect()
+        return out
 
     def _train_step(self) -> Dict[str, float]:
         self.active_net.train()

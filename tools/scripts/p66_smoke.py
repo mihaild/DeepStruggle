@@ -80,6 +80,11 @@ SIZES: Dict[str, Dict[str, Any]] = {
 #: tokens' activations do not fit a 32,768-row minibatch in 24 GB (J5 ran 1,024 rows at 16,384).
 CHUNK = {"S": 2048, "M": 1024}
 RATES = (3e-4, 1.5e-4, 7.5e-5)
+#: P67: the update's minibatch in this many groups of whole plays (--level1-groups), and a chunk no group reaches, so
+#: nothing is recomputed. RTX 4090, 2026-12-22, batch 32,768, bf16 level 1: S 5.96 s an update against 7.07 with the
+#: chunks' recompute, M 10.25 against 12.44; 4-8 groups (S) and 6-8 (M) are level, 12 slower.
+LEVEL1_GROUPS = 6
+LEVEL1_CHUNK = 4096
 #: P67: the width run, whose network is level 2 and whose launch the two-level runs are derived from.
 WIDTH = os.path.join(CHECKPOINTS, "E9-A53-R219-S45_20261216_084126")
 #: P67: level 1's rate as a multiple of level 2's (R219's 3e-4): 3e-4, 1.5e-4, 7.5e-5.
@@ -95,7 +100,7 @@ def level1_settings(size: str, precision: str, mult: float, warmup: int, batch: 
     s = dict(launch_flags.launch_settings(WIDTH))
     s.update(LEVEL1[size])
     s.update(ladder_level1_mlp_mult=2, ladder_level1_registers=8, ladder_token_compile=True,
-             ladder_token_chunk=CHUNK[size], token_no_decay=True, level1_lr_mult=float(mult),
+             ladder_token_chunk=LEVEL1_CHUNK, level1_groups=LEVEL1_GROUPS, token_no_decay=True, level1_lr_mult=float(mult),
              level1_warmup_steps=int(warmup))
     if precision != "bf16":
         s["ladder_token_precision"] = "fp32"           # bf16 is the GPU default ("auto")
