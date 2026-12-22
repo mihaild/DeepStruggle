@@ -117,12 +117,14 @@ class UpdateChunk:
     as_obs: Optional[torch.Tensor] = None
     as_tgt: Optional[torch.Tensor] = None
     as_kind: Optional[torch.Tensor] = None
+    run: Optional[Tuple[int, int]] = None             # --level1-groups: the chunk's plays, as ranks
 
 
 @dataclass
 class StepDen:
-    """--rollouts-per-update K > 1: what an optimiser step's loss divides by, counted over its whole (K x
-    --batch-size row) minibatch before any of its chunks is computed, so each chunk adds its rows' sums over these and
+    """--rollouts-per-update K > 1 (and --level1-groups, whose chunks are one minibatch's groups of plays): what an
+    optimiser step's loss divides by, counted over its whole (K x --batch-size row) minibatch before any of its chunks is
+    computed, so each chunk adds its rows' sums over these and
     the K chunks' gradients add up to the gradient of the loss on the whole minibatch -- every mean taken over the large
     minibatch as the K = 1 update takes it over its own, per side where the update is per side (clamped at 1, as there).
     `thr` the advantage filter's thresholds, taken over the large minibatch's learner rows; `k3_*` each seat's
@@ -740,6 +742,7 @@ class BaseNashPGTrainer:
         policy_temp1_only: bool = False,  # P64 3c: the policy terms on the rows sampled at temperature 1 only
         explore_cut: bool = False,  # P64 3c part 2: every return cut at the turn boundary, nobody's pre-deal value
         overlap_rollout: bool = False,  # B1 (2026-12-14): the next rollout collected while the update runs
+        level1_groups: int = 1,  # P67: each minibatch's gradient accumulated over this many groups of whole plays
         device: torch.device | str = "cuda",
     ):
         #: Two arms on one machine take turns: the rollout under `<path>.rollout`, the update under
@@ -1233,6 +1236,12 @@ class BaseNashPGTrainer:
         self._play_obs: Optional[torch.Tensor] = None
         self._play_kept: Optional[torch.Tensor] = None
         self._two_level_checked = False
+        #: P67 --level1-groups: a minibatch's forward and backward run over this many groups of its plays, one after
+        #: another, and one optimiser step on their summed gradient: the ungrouped step's up to rounding, with a group's
+        #: activations held at a time instead of the minibatch's (so --ladder-token-chunk's recompute is not needed).
+        self.level1_groups = int(level1_groups)
+        if self.level1_groups < 1 or (self.level1_groups > 1 and not self.two_level):
+            raise ValueError(f"--level1-groups {level1_groups}: at least 1, and more than 1 only for a network with level 1")
         self.buffer.per_seat_adv_norm = bool(per_seat_adv_norm)
         self.buffer.adv_norm_learner_only = bool(adv_norm_learner_only)
         #: P24: the temperature pool opponents play at in rollouts; None samples them exactly as
@@ -2947,12 +2956,14 @@ class BaseNashPGTrainer:
         return rows_with_kept(cast(LadderNet, net), tag(obs, plays, self._row_age.view(-1, AGE_WIDTH)[sel]),
                               self._play_obs)
 
-    def _minibatch_kept(self, pp: PlayPartition, j: int) -> Callable[[torch.Tensor], torch.Tensor]:
-        """Level 1 of the active network on minibatch `j`'s plays, once each, with gradient; returned as the function
-        that turns any tagged row of the minibatch (a decision, afterstate or pre-deal row) into level 2's input."""
+    def _minibatch_kept(self, pp: PlayPartition, j: int, run: Optional[Tuple[int, int]] = None
+                        ) -> Callable[[torch.Tensor], torch.Tensor]:
+        """Level 1 of the active network on minibatch `j`'s plays (or on the group of them ranked [run[0], run[1]),
+        --level1-groups), once each, with gradient; returned as the function that turns any tagged row of those plays (a
+        decision, afterstate or pre-deal row) into level 2's input."""
         assert self._play_obs is not None
-        plays = pp.plays(j)
-        lo = int(pp.bounds[j])
+        lo, hi = (int(pp.bounds[j]), int(pp.bounds[j + 1])) if run is None else run
+        plays = pp.perm[lo:hi]
         n = int(plays.numel())
         with self._amp():
             kept_mb = (level1_kept(cast(LadderNet, self.active_net), self._play_obs.index_select(0, plays)).float()
@@ -4934,35 +4945,41 @@ class NashPGTrainer(BaseNashPGTrainer):
         """The step's denominators over its whole minibatch `big` (store rows) and its pre-deal / afterstate rows,
         counted from the stored fields before any chunk's forward (`StepDen`): the side of a row its acting seat, which
         `_check_side_rows` holds equal to the network it is routed to under --side-independent-update."""
+        return self._count_den(
+            store.flat("learner").index_select(0, big) > 0.5, store.flat("players").index_select(0, big),
+            lambda: store.flat("advantages").index_select(0, big),
+            0 if pd_j is None else int(pd_j.numel()),
+            None if pd_j is None or store.pd_us is None else store.pd_us.index_select(0, pd_j),
+            0 if as_j is None else int(as_j.numel()),
+            None if as_j is None or store.as_us is None else store.as_us.index_select(0, as_j), filt)
+
+    def _count_den(self, lrn: torch.Tensor, pl: torch.Tensor, advantages: Callable[[], torch.Tensor],
+                   pd_m: int, pd_us: Optional[torch.Tensor], as_m: int, as_us: Optional[torch.Tensor],
+                   filt: Optional[Dict[str, Dict[int, torch.Tensor]]]) -> StepDen:
+        """A step's denominators from its rows' learner flags, acting seats and advantages, and its pre-deal and
+        afterstate rows' counts and sides (True: the US's)."""
         dev = self.device
-        lrn = store.flat("learner").index_select(0, big) > 0.5
-        pl = store.flat("players").index_select(0, big)
         us, ussr = pl == 1, pl == -1
-        n = int(big.numel())
+        n = int(pl.numel())
         keep = lrn
         filter_on = self.adv_filter_quantile > 0.0 and n > 1
         thr: Optional[List[Optional[torch.Tensor]]] = None
         if filter_on:
-            adv = store.flat("advantages").index_select(0, big)
+            adv = advantages()
             sides = (us.float(), ussr.float()) if self.side_independent_update else None
-            keep, thr = self._adv_filter(lrn, adv, pl, sides, torch.zeros(n), None)
+            keep, thr = self._adv_filter(lrn, adv, pl, sides, torch.zeros(n, device=pl.device), None)
             if filt is not None:
                 self._filter_stats(lrn, keep, adv, pl, filt)
 
         def c(x: torch.Tensor) -> torch.Tensor:
             return x.float().sum().clamp(min=1.0).to(dev)
 
-        def extra(sel: Optional[torch.Tensor], is_us: Optional[torch.Tensor]
-                  ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
-            m = 0 if sel is None else int(sel.numel())
+        def extra(m: int, u: Optional[torch.Tensor]) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
             tot = torch.tensor(float(max(1, m)), device=dev)
-            if sel is None or is_us is None:
-                return tot, (tot, tot)
-            u = is_us.index_select(0, sel)
-            return tot, (c(u), c(~u))
+            return (tot, (tot, tot)) if u is None else (tot, (c(u), c(~u)))
 
-        pd_n, pd_side = extra(pd_j, store.pd_us)
-        as_n, as_side = extra(as_j, store.as_us)
+        pd_n, pd_side = extra(pd_m, pd_us)
+        as_n, as_side = extra(as_m, as_us)
         z = {1: torch.zeros((), dtype=torch.float64, device=dev), -1: torch.zeros((), dtype=torch.float64, device=dev)}
         return StepDen(n=torch.tensor(float(n), device=dev), own=c(lrn), keep=c(keep), side_rows=(c(us), c(ussr)),
                        side_own=(c(lrn & us), c(lrn & ussr)), side_keep=(c(keep & us), c(keep & ussr)),
@@ -5052,6 +5069,48 @@ class NashPGTrainer(BaseNashPGTrainer):
                        c == k_roll - 1)
             if self.target_kl <= 0.0:
                 self._seat_kl_step(den.k3_sum, den.k3_cnt, seat)
+
+    def _group_steps(self, pp: PlayPartition, parts: List[torch.Tensor], pd_chunks: List[torch.Tensor],
+                     as_chunks: List[torch.Tensor], seat: Dict[str, Dict[int, torch.Tensor]],
+                     filt: Optional[Dict[str, Dict[int, torch.Tensor]]]
+                     ) -> Iterator[Tuple[UpdateChunk, Optional[StepDen], int, bool]]:
+        """An epoch of the update with --level1-groups > 1: each minibatch of whole plays (`parts`, its decision rows)
+        as groups of its plays, a group's decision, pre-deal and afterstate rows together, divided by the whole
+        minibatch's counts (`_count_den`), so the groups' gradients add up to the ungrouped minibatch's."""
+        assert self._row_plays is not None
+        rp = self._row_plays.view(-1)
+        is_us = cast(LadderNet, self.active_net).is_us
+
+        def extra(obs: Optional[torch.Tensor], chunks: List[torch.Tensor], j: int, b: List[int]
+                  ) -> Tuple[int, Optional[torch.Tensor], Optional[List[torch.Tensor]]]:
+            if obs is None or j >= len(chunks) or not chunks[j].numel():
+                return 0, None, None
+            sel = chunks[j]
+            return (int(sel.numel()), is_us(obs.index_select(0, sel)) if self.side_independent_update else None,
+                    pp.group_rows(b, sel, untag(obs)[1]))
+
+        for j, rows in enumerate(parts):
+            if not rows.numel():
+                raise RuntimeError(f"P67: minibatch {j} has no decision row")
+            b = pp.group_bounds(j, rows, rp, self.level1_groups)
+            pd_m, pd_us, pd_g = extra(self._pd_obs, pd_chunks, j, b)
+            as_m, as_us, as_g = extra(self._as_obs, as_chunks, j, b)
+            n = self.buffer.buffer_size * self.num_envs
+            den = self._count_den(self.buffer.learner.view(n).index_select(0, rows) > 0.5,
+                                  self.buffer.players.view(n).index_select(0, rows),
+                                  lambda: self.buffer.advantages.view(n).index_select(0, rows),
+                                  pd_m, pd_us, as_m, as_us, filt)
+            last = len(b) - 2
+            for g, batch in enumerate(self.buffer.get_batches(self.batch_size, parts=pp.group_rows(b, rows, rp))):
+                ch = UpdateChunk(batch, run=(b[g], b[g + 1]))
+                if pd_g is not None and self._pd_obs is not None and self._pd_tgt is not None:
+                    ch.pd_obs, ch.pd_tgt = (t.index_select(0, pd_g[g]) for t in (self._pd_obs, self._pd_tgt))
+                if as_g is not None and self._as_obs is not None and self._as_tgt is not None \
+                        and self._as_kind is not None:
+                    ch.as_obs, ch.as_tgt, ch.as_kind = (t.index_select(0, as_g[g]) for t in
+                                                        (self._as_obs, self._as_tgt, self._as_kind))
+                yield ch, den, g, g == last
+            self._seat_kl_step(den.k3_sum, den.k3_cnt, seat)
 
     def train_step(self) -> Dict[str, float]:
         # --win-value-loss bce: the active network's forwards in the update give the win head's pre-tanh x (`_win_in`
@@ -5274,7 +5333,7 @@ class NashPGTrainer(BaseNashPGTrainer):
             _as_rows_n = 0 if self._as_tgt is None else int(self._as_tgt.shape[0])
             _as_kind_all = self._as_kind
         teacher_kl_t, teacher_rows_t = _z(), _z()
-        pd_loss_t, pd_batches = _z(), 0
+        pd_loss_t, pd_batches, _pd_step = _z(), 0, -1
         # The rows trained on, by kind (the capture's afterstate/rows_* count what was recorded; under
         # --afterstate-advantage the before-roll rows wait on a die and are never trained on).
         _as_trained = ([0] * len(AFTERSTATE_KINDS) if _as_kind_all is None else
@@ -5304,6 +5363,11 @@ class NashPGTrainer(BaseNashPGTrainer):
                    ) -> Iterator[Tuple[UpdateChunk, Optional[StepDen], int, bool]]:
             """The update's chunks in order: (chunk, the step's denominators, its index in the step, whether it is the
             step's last). K = 1: each minibatch of get_batches is a step of one chunk, as before."""
+            if _pp is not None and self.level1_groups > 1:
+                assert _play_parts is not None
+                yield from self._group_steps(_pp, _play_parts, _pd_chunks, _as_chunks, _seat_state,
+                                             _filt if _filt_on else None)
+                return
             if _store is None:
                 for _b in self.buffer.get_batches(self.batch_size, self.priority_alpha, rows=_upd_rows,
                                                   num_batches=None if _upd_rows is None else _n_mb,
@@ -5348,7 +5412,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                 _tl_in: Callable[[torch.Tensor], torch.Tensor] = lambda _t: _t     # noqa: E731
                 if _pp is not None:
                     assert self._row_plays is not None
-                    _tl_in = self._minibatch_kept(_pp, _mb)
+                    _tl_in = self._minibatch_kept(_pp, _mb, _chunk.run)
                     assert self._row_age is not None
                     b_obs_in = _tl_in(tag(b_obs, self._row_plays.view(-1).index_select(0, b_idx),
                                           self._row_age.view(-1, AGE_WIDTH).index_select(0, b_idx)))
@@ -5766,14 +5830,14 @@ class NashPGTrainer(BaseNashPGTrainer):
                         and _chunk.pd_obs.shape[0]:
                     # K > 1: this chunk's share of the step's pre-deal rows, over all of the step's (per side).
                     with self._amp():
-                        _pd_v = self._win_in(_value_only(self.active_net, _chunk.pd_obs).squeeze(-1).float())
+                        _pd_v = self._win_in(_value_only(self.active_net, _tl_in(_chunk.pd_obs)).squeeze(-1).float())
                     _pd_se = self._win_rows(_pd_v.float(), _chunk.pd_tgt)
                     _pd_loss = (_pd_se.sum() / _den.pd_n if _sides is None else
                                 side_mean(_pd_se, torch.ones_like(_pd_se), self._side_rows(_chunk.pd_obs), _den.pd_side))
                     loss = loss + self.vf_coef * self.predeal_value_coef * _pd_loss
                     pd_loss_t += _pd_loss.detach()
-                    if _ci == 0:
-                        pd_batches += 1
+                    if _pd_step != num_updates:             # once a step, whichever of its chunks has the first row
+                        pd_batches, _pd_step = pd_batches + 1, num_updates
                 elif _den is None and _mb < len(_pd_chunks) and _pd_chunks[_mb].numel() and self._pd_obs is not None \
                         and self._pd_tgt is not None:
                     _sel = _pd_chunks[_mb]
@@ -5798,7 +5862,7 @@ class NashPGTrainer(BaseNashPGTrainer):
                         and _chunk.as_kind is not None and _chunk.as_obs.shape[0]:
                     # K > 1: likewise the step's afterstate rows.
                     with self._amp():
-                        _as_v = self._win_in(_value_only(self.active_net, _chunk.as_obs).squeeze(-1).float())
+                        _as_v = self._win_in(_value_only(self.active_net, _tl_in(_chunk.as_obs)).squeeze(-1).float())
                     _as_se = self._win_rows(_as_v, _chunk.as_tgt)
                     _as_l = (_as_se.sum() / _den.as_n if _sides is None else
                              side_mean(_as_se, torch.ones_like(_as_se), self._side_rows(_chunk.as_obs), _den.as_side))

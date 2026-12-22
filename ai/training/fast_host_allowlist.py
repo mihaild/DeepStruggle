@@ -86,6 +86,8 @@ REVIEWED: FrozenSet[str] = frozenset({
     # observation tensor (the prefetch's device copy on the fast path) and writes only its own tensors -- nothing of the
     # runner's buffers -- and a host sync for the point count (ai/training/two_level.py KeptState.advance).
     'two_level', '_kept', '_row_plays', '_row_age', '_play_obs', '_play_kept', '_two_level_checked',
+    # --level1-groups: read by the update only.
+    'level1_groups',
 })
 
 

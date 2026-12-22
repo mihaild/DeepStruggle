@@ -343,6 +343,29 @@ class PlayPartition:
         mb_o = mb.index_select(0, order)
         return [order[mb_o == j] for j in range(self.n)]
 
+    def group_bounds(self, j: int, rows: torch.Tensor, plays: torch.Tensor, groups: int) -> List[int]:
+        """Minibatch `j`'s plays cut into at most `groups` runs of near-equal length (--level1-groups), as ranks: run g
+        holds the plays ranked [b[g], b[g + 1]). `rows` are its decision rows, `plays` every row's play. Fewer runs where
+        one would hold no decision row (a loss over no rows has no maximum to log)."""
+        lo, hi = int(self.bounds[j]), int(self.bounds[j + 1])
+        for g in range(min(int(groups), max(1, hi - lo)), 1, -1):
+            b = [lo + (hi - lo) * i // g for i in range(g + 1)]
+            if all(int(r.numel()) for r in self.group_rows(b, rows, plays)):
+                return b
+        return [lo, hi]
+
+    def group_rows(self, b: List[int], rows: torch.Tensor, plays: torch.Tensor) -> List[torch.Tensor]:
+        """`rows` (indices into `plays`) split by the run (`group_bounds`) their play is in, order kept; rows with no play
+        dealt round the runs in turn."""
+        g = len(b) - 1
+        if g == 1:
+            return [rows]
+        p = plays.index_select(0, rows)
+        cuts = torch.tensor(b[1:-1], device=p.device, dtype=self.rank.dtype)
+        run = torch.searchsorted(cuts, self.rank.index_select(0, p.clamp(min=0)), right=True)
+        run = torch.where(p >= 0, run, torch.arange(int(p.numel()), device=p.device) % g)
+        return [rows[run == i] for i in range(g)]
+
 
 def partition_plays(row_plays: torch.Tensor, n_plays: int, batch_size: int,
                     gen: Optional[torch.Generator] = None) -> PlayPartition:
@@ -424,6 +447,10 @@ def two_level_blockers(trainer: object) -> List[str]:
             (isinstance(v, (bool, int, float)) and v == safe)
         if not ok:
             out.append(f"{name}={v!r}")
+    if int(getattr(trainer, "level1_groups", 1)) > 1:
+        # Loss terms with no form over part of a step's rows (nash_pg.StepDen).
+        out.extend(f"{name}={getattr(trainer, name)!r} with --level1-groups" for name in ("logit_gap_coef", "defcon_coef")
+                   if getattr(trainer, name, 0.0))
     return out
 
 

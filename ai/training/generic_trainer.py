@@ -2575,6 +2575,7 @@ def train_pipeline(
     token_no_decay: bool = False,
     level1_lr_mult: float = 1.0,
     level1_warmup_steps: int = 0,
+    level1_groups: int = 1,
     inject_setup_only: bool = False,
     cuda_graphs: bool = True,
     fast_host_copies: bool = True,
@@ -3186,6 +3187,7 @@ def train_pipeline(
         # P67: recorded only off their defaults.
         **({"level1_lr_mult": float(level1_lr_mult)} if level1_lr_mult != 1.0 else {}),
         **({"level1_warmup_steps": int(level1_warmup_steps)} if level1_warmup_steps else {}),
+        **({"level1_groups": int(level1_groups)} if level1_groups != 1 else {}),
         "setup_block_lambda": bool(setup_block_lambda),
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
@@ -3727,6 +3729,7 @@ def train_pipeline(
         policy_temp1_only=bool(policy_temp1_only),
         explore_cut=bool(explore_cut),
         overlap_rollout=bool(overlap_rollout),
+        level1_groups=int(level1_groups),
         cuda_graphs=cuda_graphs,
         device=dev,
     )

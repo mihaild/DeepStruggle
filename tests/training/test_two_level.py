@@ -239,6 +239,46 @@ def test_a_plays_rows_share_one_pass_and_its_gradient_is_the_sum_over_rows() -> 
             assert torch.allclose(g, ref, atol=1e-5 * max(1.0, float(ref.abs().max()))), n
 
 
+def test_grouped_update_is_the_ungrouped_one() -> None:
+    """--level1-groups 3: from the same seeds, the same optimiser steps on the same rows, each step's gradient (decision,
+    pre-deal and afterstate losses) the ungrouped minibatch's, level 1 once per play, and the same logs."""
+    runs = []
+    for groups in (1, 3):
+        torch.manual_seed(0)
+        np.random.seed(0)
+        net = _apart(_small())
+        t = _trainer(net, level1_groups=groups, num_epochs=2)
+        t.collect_rollouts()
+        assert t._play_obs is not None
+        grads: List[Dict[str, torch.Tensor]] = []
+        passes: List[int] = []
+        step = t.optimizer.step
+
+        def record(*a: Any, _net: LadderNet = net, _g: List[Dict[str, torch.Tensor]] = grads, _s: Any = step,
+                   **k: Any) -> Any:
+            _g.append({n: p.grad.clone() for n, p in _net.named_parameters() if p.grad is not None})
+            return _s(*a, **k)
+
+        monkey = [m.register_forward_hook(lambda _m, inp, _o, _p=passes: _p.append(int(inp[0].shape[0]))
+                                          if torch.is_grad_enabled() else None)
+                  for m in net.modules() if isinstance(m, Level1)]
+        setattr(t.optimizer, "step", record)
+        m = t.train_step()
+        for h in monkey:
+            h.remove()
+        runs.append((grads, passes, m))
+    (g1, p1, m1), (g3, p3, m3) = runs
+    assert len(g1) == len(g3) > 2 and sum(p1) == sum(p3) and len(p3) > 2 * len(p1)
+    for k, (a, b) in enumerate(zip(g1, g3)):
+        assert a.keys() == b.keys()
+        for n in a:
+            assert torch.allclose(a[n], b[n], rtol=1e-3, atol=1e-5 * max(1.0, float(a[n].abs().max()))), (k, n)
+    for key in ("policy_loss", "value_loss", "kl_div", "entropy", "clip_frac", "afterstate_loss", "predeal_value_loss",
+                "approx_kl_us", "approx_kl_ussr"):
+        if key in m1 or key in m3:
+            assert m3[key] == pytest.approx(m1[key], rel=1e-3, abs=1e-6), key
+
+
 def test_the_update_recomputes_the_stored_rows_across_a_rollout_boundary() -> None:
     """The second rollout follows an update: its first rows belong to plays opened in the first, re-filed and recomputed
     with the updated weights, so the play-grouped update reads exactly the behaviour policy's log-probs and values."""

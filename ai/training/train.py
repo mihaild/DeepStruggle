@@ -856,6 +856,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--level1-warmup-steps", type=int, default=0,
                         help="P67: level 1's own linear warm-up over the first N env steps; 0 (default): it follows "
                              "--lr-warmup-steps with the rest.")
+    parser.add_argument("--level1-groups", type=int, default=1, metavar="G",
+                        help="P67: each update minibatch's forward and backward run over G groups of its card plays, one "
+                             "after another, and one optimiser step on their summed gradient: the ungrouped step up to "
+                             "rounding, holding a group's activations at a time, so --ladder-token-chunk's recompute is "
+                             "not needed for memory. 1 (default): the whole minibatch at once.")
     parser.add_argument("--token-no-decay", action="store_true", default=False,
                         help="P66: take the main token path's identities (tok_country_id, tok_card_id), register vectors "
                              "and RMSNorm gains out of AdamW's weight decay, whatever their shape (identities are "
@@ -2181,6 +2186,7 @@ def main():
             token_no_decay=args.token_no_decay,
             level1_lr_mult=args.level1_lr_mult,
             level1_warmup_steps=args.level1_warmup_steps,
+            level1_groups=args.level1_groups,
             cuda_graphs=not args.no_cuda_graphs,
             fast_host_copies=not args.no_fast_host_copies,
             overlap_rollout=args.overlap_rollout,
