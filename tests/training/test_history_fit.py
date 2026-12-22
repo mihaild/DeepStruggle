@@ -142,6 +142,14 @@ def test_padding_does_not_change_the_result(rows: Dict[str, torch.Tensor], extra
     assert record_length(5, False) == 16 and record_length(0, False) == 16 and record_length(50, True) == RECORD_ROWS
 
 
+def test_level_1_and_a_record_reader_are_refused_together() -> None:
+    """P67's level 1 and P65's record readers add to the same two pre-activations: one or the other, never both."""
+    level1 = {"layers": 1, "dim": 32, "heads": 4, "mlp_mult": 2, "registers": 2}
+    make(level1=level1)
+    with pytest.raises(ValueError, match="one or the other"):
+        make(level1=level1, obs_features=H.FEATURES_A48 | H.TURN_RECORD, **RECORD)
+
+
 def test_an_empty_record_is_read(rows: Dict[str, torch.Tensor]) -> None:
     """The record zeroed (a turn's start): every reader still has the turn token, and nothing is NaN."""
     feats = H.FEATURES_A48 | H.TURN_RECORD
