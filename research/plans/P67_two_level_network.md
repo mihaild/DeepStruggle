@@ -115,6 +115,15 @@ the opponent's decisions since, read through weights that start at zero. **The t
 approved**, in the order above, as soon as the GPU is free: the width run is stopped after its 30,400M read
 unless that read is clearly above its last two.
 
+**The stop rule withdrawn (2026-12-22).** The owner: the question is the maximal strength that can reasonably
+be reached, not strength for the hour; a longer run or rented hardware is fine if it buys a lot. The rule above
+(stop at 3,200M if level with or behind the width run) was written for strength per hour. The run now going
+continues unless it is clearly behind the wide network at equal steps at two reads running (under 47%) or its
+training shows a fault. Level is not a reason to stop: the width run was level with the base to 1,600M and its
+lead opened from about 13,600M, and width grown in place read level where width from scratch gained 25 to 35
+Elo. Each read carries, beside the head-to-head, the step at which the wide network reached the same scores
+and a watch on the trunk's rank and the per-update KL.
+
 ## What it does not show
 
 That attention helps at all here; that advice kept from the card choice is worth what a fresh pass at every
