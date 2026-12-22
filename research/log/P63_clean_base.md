@@ -309,6 +309,15 @@ of the three scores against the fixed opponents is 67.0% ± 0.5 against 65.4% at
 base's own last window rising (71.1% against J1 from 68.3%). The base ends at 30,400M, so the reads after it
 are against the fixed opponents and the base's last SWA.
 
+**Stopped at about 32,930M on the owner's word (2026-12-22 10:45 UTC), the state kept and loadable.** His rule
+that morning: stop after a read no better against the base or against Ames's network than the one before. The
+read at 32,800M against the one at 30,400M: 53.8% ± 0.66 against the base's final SWA (53.4%), 58.2% ± 0.89
+against R185 (58.9%), 74.9% ± 0.87 against J1's best (73.1%), 68.2% ± 0.92 against B6's soup (69.2%) -- each
+change within noise. The owner: "This run is cleanly more or less saturated, extra 1% is not that important if
+transformer brings a lot, which we should hope for." **The wide network's level: about 25 to 30 Elo over the
+base at equal steps, 74 to 75% against J1, 58% against the network behind Ames**; the fall of the learning rate
+that gave the base its last 20 Elo has not been applied to it.
+
 **Under search, against Ames as deployed** (owner's request, 2026-12-20): the width run's 23,120-23,200M SWA
 under the raced 64-world root with the event-keyed mode, against the site's player (R185's SWA, `keyed`, the same
 root), 2,000 deals a side, keyed chance for the match: **55.5% ± 0.66** (US 56.7% / USSR 54.3%) -- the raw lead
