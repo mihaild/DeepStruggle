@@ -128,6 +128,17 @@ lead opened from about 13,600M, and width grown in place read level where width 
 Elo. Each read carries, beside the head-to-head, the step at which the wide network reached the same scores
 and a watch on the trunk's rank and the per-update KL.
 
+**Approved past 800M (owner, 2026-12-23): "lets go further, watching for transformer to not degrade."** The run
+continues in place with nothing changed but how often its snapshots are evaluated, under its own name,
+`E9-A54-R228-S45` (the two scratch legs to 800M become its first two). Reads at 1,600M, 2,400M, 3,200M, 4,800M,
+6,400M and every 2,400M after: 80M averages against the wide network's and the base's at the same steps, J1's best,
+B6's soup and, from 3,200M, R185. The watch runs every 400M on 2,500 fixed card choices a side, for this network and
+the wide one at the same step: the effective rank of the trunk's features and of level 1's read-out, dormant units,
+entropy, per-update KL, and how much the policy still changes when level 1's output is taken away. To 670M it is
+clean: trunk rank 90 / 94 (US / USSR) against the wide network's 91 / 94, and the top move changing without level 1 in
+28% of positions against 19% at 100M; the USSR network's dormant units, 35 of 2,944 against 11, are the one number
+apart.
+
 ## What it does not show
 
 That attention helps at all here; that advice kept from the card choice is worth what a fresh pass at every
