@@ -2576,6 +2576,7 @@ def train_pipeline(
     level1_lr_mult: float = 1.0,
     level1_warmup_steps: int = 0,
     level1_groups: int = 1,
+    level1_skip_unread: bool = False,
     inject_setup_only: bool = False,
     cuda_graphs: bool = True,
     fast_host_copies: bool = True,
@@ -3188,6 +3189,7 @@ def train_pipeline(
         **({"level1_lr_mult": float(level1_lr_mult)} if level1_lr_mult != 1.0 else {}),
         **({"level1_warmup_steps": int(level1_warmup_steps)} if level1_warmup_steps else {}),
         **({"level1_groups": int(level1_groups)} if level1_groups != 1 else {}),
+        **({"level1_skip_unread": True} if level1_skip_unread else {}),
         "setup_block_lambda": bool(setup_block_lambda),
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
@@ -3287,6 +3289,11 @@ def train_pipeline(
             for _m in model.modules():
                 if isinstance(_m, TokenTransformer):
                     _m.compiled = True
+        if level1_skip_unread:
+            if not _l1s:
+                raise ValueError("--level1-skip-unread needs level 1")
+            for _m in _l1s:
+                _m.skip_unread = True
         if token_precision != "auto":
             if not (getattr(model, "token_layers", 0) or _l1s):
                 raise ValueError("--ladder-token-precision needs --ladder-token-layers or level 1")
