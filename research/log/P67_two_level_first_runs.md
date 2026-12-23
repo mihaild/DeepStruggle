@@ -1,8 +1,9 @@
 # P67: the two-level network's first runs on our own card (2026-12-22)
 
 **Conclusion so far.** From scratch the two-level network (size S, the run `E9-A54-R228-S45`) is ahead of the wide
-network at equal steps -- 67.2% at 200M, 57.4% at 400M, 62.5% at 800M -- and against J1's best and B6's soup its lead
-over the wide network has grown: at 800M it scores what the wide network scores near 1,400M. A step costs it about
+network at equal steps -- 67.2% at 200M, 57.4% at 400M, 62.5% at 800M, 63.2% at 1,200M -- and against J1's best and B6's soup its lead
+over the wide network has grown at each read: at 800M it scores what the wide network scores near 1,400M, at 1,200M what
+it scores near 2,400M. A step costs it about
 5 times as much (5.4 before the speed-up below), so after the same hours it is still behind, by less than before (36.6%, from 26%). Whether the lead
 becomes a higher level is what the reads toward 3,200M are for. The run continues, watched for degradation (owner,
 2026-12-23).
@@ -62,6 +63,7 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 | 200M | 67.2% ± 0.95 | 65.2% ± 0.96 | 12.1% / 9.3% | 8.2% / 5.3% | 26.4% ± 0.89 (the wide network then at 1,110M) |
 | 400M | 57.4% ± 0.94 | 58.2% ± 0.93 | 17.5% / 15.8% | 12.7% / 10.2% | 26.1% ± 0.85 (at 2,210M) |
 | 800M | 62.5% ± 0.9 | 61.4% ± 0.9 | 31.0% / 22.4% | 25.1% / 18.2% | 36.6% ± 0.94 (at 4,210M) |
+| 1,200M (80M averages) | 63.2% | 62.1% | 42.8% / 31.6% | 36.7% / 26.1% | not played |
 
 * Its training numbers sit on the wide network's: per-update KL 0.0020 to 0.0023 against 0.0018 to 0.0021, clip
   fraction 0.10 to 0.11, explained variance 0.80 to 0.81 against 0.81 to 0.82.
@@ -71,6 +73,13 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 * With 80M weight averages in place of single snapshots, at 800M: 61.5% against the wide network (US 62.0, USSR 61.1),
   61.6% against the base, 35.2% / 25.0% against J1's best and 28.5% / 21.3% against B6's soup. The wide network's own
   reads reach those two scores at about 1,420M and 1,380M: an advantage in steps of roughly 1.75, up from 1.2 at 400M.
+* At 1,200M (80M averages, asked for by the owner beside the planned reads), US / USSR: 64.5 / 61.8 against the wide
+  network, 62.6 / 61.6 against the base, 40.4 / 45.2 against J1's best, 36.9 / 36.5 against B6's soup. Since 800M it
+  gained 7.6 and 8.1 points against the last two, the wide network 6.5 and 4.8. The wide network reaches its scores at
+  about 2,420M and 2,340M (interpolated between reads at 1,600M and 3,200M): roughly twice the steps.
+* Health at 1,200M (US / USSR; wide in brackets): trunk rank 102 / 103 (111 / 104), level-1 rank 43 / 25, dormant level-2
+  units 18 / 35 (9 / 11), top move changed without level 1 in 30 / 34% of positions, explained variance 0.839 (0.839),
+  training entropy 0.978 (1.018).
 * Health at 800M (US / USSR), the wide network's in brackets: trunk rank 93 / 95 (96 / 103), level-1 rank 38 / 23,
   dormant level-2 units 10 / 28 of 2,944 (8 / 9), dormant level-1 units 0 / 1 of 2,304; the top move changes without
   level 1 in 27 / 32% of positions. Per-update KL 0.0017 / 0.0018 (0.0015 / 0.0016), clip fraction 0.083 (0.074),
@@ -78,4 +87,4 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 * The earlier transformer (J5) also led early and then stood still from 1,200M; the reads at 1,600M, 2,400M and 3,200M
   are where this one is told from it.
 
-**What it does not show.** Anything past 800M; one seed; one size and one rate for level 1.
+**What it does not show.** Anything past 1,200M; one seed; one size and one rate for level 1.
