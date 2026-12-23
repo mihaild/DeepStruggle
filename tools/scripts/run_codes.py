@@ -84,9 +84,9 @@ BOOKKEEPING = frozenset({
     "value_arch", "policy_arch",
     # two arms taking turns on one machine: the wall clock, not the training
     "phase_lock",
-    # the token path in checkpointed passes, a minibatch's gradient accumulated over groups of plays: memory, not the
-    # function
-    "token_chunk", "level1_groups",
+    # the token path in checkpointed passes, a minibatch's gradient accumulated over groups of plays, level 1's unread last
+    # card outputs left out: memory and time, not the function
+    "token_chunk", "level1_groups", "level1_skip_unread",
 })
 #: Settings that do nothing while their switch is off: dropped then, so a stray value cannot make
 #: two identical recipes look different. (switch, its off value, the settings it gates)

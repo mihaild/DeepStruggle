@@ -81,6 +81,9 @@ class Level1(nn.Module):
         #: run-time settings, not configuration.
         self.token_chunk = 0
         self.token_precision = "auto"
+        #: --level1-skip-unread: the last block computes the tokens the read-ins take (global, registers, countries), not
+        #: the 110 cards' outputs nothing reads: the same function and gradient up to rounding, less work.
+        self.skip_unread = False
 
     @property
     def kept_width(self) -> int:
@@ -93,7 +96,8 @@ class Level1(nn.Module):
         return self.kept_width + AGE_WIDTH
 
     def tokens(self, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor) -> torch.Tensor:
-        """(B, 1 + R + 84 + 110, t): the global token, the registers, the countries, the cards after the blocks."""
+        """(B, 1 + R + 84 + 110, t): the global token, the registers, the countries, the cards after the blocks (the cards
+        left out under `skip_unread`)."""
         n = self.token_chunk
         b = board_raw.shape[0]
         if n <= 0 or b <= n:
@@ -118,7 +122,8 @@ class Level1(nn.Module):
             g = self.tok_global_in(glob).unsqueeze(1)
             if self.tok_registers is not None:
                 g = torch.cat([g, self.tok_registers.unsqueeze(0).expand(b, -1, -1)], dim=1)
-            out = self.tok_main(torch.cat([g, c, k], dim=1))
+            out = self.tok_main(torch.cat([g, c, k], dim=1),
+                                read=1 + self.registers + 84 if self.skip_unread else None)
         return out.to(board_raw.dtype)          # out of bf16 (when autocast ran) into the input's precision
 
     def forward(self, board_raw: torch.Tensor, card_raw: torch.Tensor, glob: torch.Tensor) -> torch.Tensor:

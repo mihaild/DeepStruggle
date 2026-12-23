@@ -239,6 +239,82 @@ def test_a_plays_rows_share_one_pass_and_its_gradient_is_the_sum_over_rows() -> 
             assert torch.allclose(g, ref, atol=1e-5 * max(1.0, float(ref.abs().max()))), n
 
 
+@pytest.mark.parametrize("layers", [1, 3])
+def test_skipping_the_unread_card_outputs_changes_nothing(layers: int) -> None:
+    """--level1-skip-unread: the kept output and every parameter's gradient are those of the full last block (the last
+    card MLP's a zero gradient, not a missing one: the optimiser treats it as it did)."""
+    torch.manual_seed(0)
+    net = _apart(create_ladder_net("cpu", **SMALL, level1=dict(SMALL_L1, layers=layers)))
+    l1 = net.level1
+    assert isinstance(l1, Level1)
+    x = net._split_input(torch.randn(6, LadderNet.GLOBAL_OFFSET + 100))
+    out: List[torch.Tensor] = []
+    grads: List[Dict[str, torch.Tensor]] = []
+    seen: List[int] = []
+    hook = l1.tok_main.register_forward_hook(lambda _m, _i, o: seen.append(int(o.shape[1])))
+    weigh = torch.randn(6, l1.kept_width)
+    for skip in (False, True):
+        l1.skip_unread = skip
+        net.zero_grad()
+        y = l1(*x)
+        (y * weigh).sum().backward()
+        out.append(y.detach())
+        grads.append({n: p.grad.clone() for n, p in l1.named_parameters() if p.grad is not None})
+    hook.remove()
+    lead = 1 + l1.registers
+    assert seen == [lead + 84 + 110, lead + 84]
+    assert torch.allclose(out[0], out[1], rtol=1e-5, atol=1e-5)
+    assert grads[0].keys() == grads[1].keys() and f"tok_main.blocks.{layers - 1}.mlp_card.0.weight" in grads[1]
+    for n, g in grads[0].items():
+        assert torch.allclose(g, grads[1][n], rtol=1e-4, atol=1e-5 * max(1.0, float(g.abs().max()))), n
+
+
+def test_an_update_skipping_the_unread_card_outputs_is_the_same_update() -> None:
+    """--level1-skip-unread in the trainer (rollout, pi_ref and update): from the same seeds, the same rollout, every
+    optimiser step's gradient and the weights after two iterations, up to rounding."""
+    runs = []
+    for skip in (False, True):
+        torch.manual_seed(0)
+        np.random.seed(0)
+        net = _apart(_small())
+        for m in net.modules():
+            if isinstance(m, Level1):
+                m.skip_unread = skip
+        t = _trainer(net, level1_groups=2, num_epochs=2, no_decay=token_vector_names(net))
+        assert all(m.skip_unread == skip for n_ in (t.active_net, t.reference_net) for m in n_.modules()
+                   if isinstance(m, Level1))
+        grads: List[Dict[str, torch.Tensor]] = []
+        step = t.optimizer.step
+
+        def record(*a: Any, _net: LadderNet = net, _g: List[Dict[str, torch.Tensor]] = grads, _s: Any = step,
+                   **k: Any) -> Any:
+            _g.append({n: p.grad.clone() for n, p in _net.named_parameters() if p.grad is not None})
+            return _s(*a, **k)
+
+        setattr(t.optimizer, "step", record)
+        actions = []
+        for _ in range(2):
+            t.collect_rollouts()
+            actions.append(t.buffer.actions.clone())
+            t.train_step()
+        runs.append((grads, actions, {n: p.detach().clone() for n, p in net.named_parameters()}))
+    (g0, a0, w0), (g1, a1, w1) = runs
+    assert all(torch.equal(x, y) for x, y in zip(a0, a1))
+    assert len(g0) == len(g1) > 4
+    for k, (x, y) in enumerate(zip(g0, g1)):
+        assert x.keys() == y.keys()
+        for n in x:
+            assert torch.allclose(x[n], y[n], rtol=1e-3, atol=1e-5 * max(1.0, float(x[n].abs().max()))), (k, n)
+    for n in w0:
+        a, b = w0[n], w1[n]
+        if n.endswith("qkv.bias"):
+            # A bias on every key adds the same amount to all of a query's scores, which the softmax drops: its gradient
+            # is rounding alone, and Adam steps on that. The function does not depend on it.
+            d = a.numel() // 3
+            a, b = (torch.cat([t[:d], t[2 * d:]]) for t in (a, b))
+        assert torch.allclose(a, b, rtol=1e-4, atol=1e-5), n
+
+
 def test_grouped_update_is_the_ungrouped_one() -> None:
     """--level1-groups 3: from the same seeds, the same optimiser steps on the same rows, each step's gradient (decision,
     pre-deal and afterstate losses) the ungrouped minibatch's, level 1 once per play, and the same logs."""

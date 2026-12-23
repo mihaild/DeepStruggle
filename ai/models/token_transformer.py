@@ -62,13 +62,23 @@ class TokenBlock(nn.Module):
         #: The memory's keys and values at this block, from the memory normalised once per forward.
         self.mem_kv = nn.Linear(dim, 2 * dim) if memory else None
 
-    def forward(self, x: torch.Tensor, mem: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mem: torch.Tensor | None = None, read: int | None = None) -> torch.Tensor:
+        """The block's tokens, or with `read` the first `read` of them alone: every token is still a key and a value, but
+        only those query, pass the MLP and are returned -- the last block's form when its reader takes no others."""
         b, n, d = x.shape
 
         def split(z: torch.Tensor) -> torch.Tensor:
             return z.view(b, z.shape[1], self.heads, d // self.heads).transpose(1, 2)
 
-        q, k, v = self.qkv(self.norm_attn(x)).chunk(3, dim=-1)
+        h = self.norm_attn(x)
+        if read is None:
+            q, k, v = self.qkv(h).chunk(3, dim=-1)
+        else:
+            n, x = min(int(read), n), x[:, :read]
+            w, bias = self.qkv.weight, self.qkv.bias
+            assert bias is not None
+            q = F.linear(h[:, :read], w[:d], bias[:d])
+            k, v = F.linear(h, w[d:], bias[d:]).chunk(2, dim=-1)
         if mem is not None:
             assert self.mem_kv is not None
             km, vm = self.mem_kv(mem).chunk(2, dim=-1)
@@ -102,17 +112,20 @@ class TokenTransformer(nn.Module):
         #: and their names are the same either way; copies (the reference, pool snapshots) share the one compiled code.
         self.compiled = False
 
-    def forward(self, x: torch.Tensor, mem: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mem: torch.Tensor | None = None, read: int | None = None) -> torch.Tensor:
+        """The normalised tokens (then the memory); `read`: the first `read` tokens alone, the others' unread last block
+        left out (--level1-skip-unread)."""
         if (mem is None) != (self.norm_mem is None):
             raise ValueError("a token transformer built with a memory needs one at every call, and one built without "
                              "takes none")
-        return _run_compiled(self, x, mem) if self.compiled else _run(self, x, mem)
+        return _run_compiled(self, x, mem, read) if self.compiled else _run(self, x, mem, read)
 
 
-def _run(net: TokenTransformer, x: torch.Tensor, mem: torch.Tensor | None) -> torch.Tensor:
+def _run(net: TokenTransformer, x: torch.Tensor, mem: torch.Tensor | None, read: int | None = None) -> torch.Tensor:
     m = None if net.norm_mem is None or mem is None else net.norm_mem(mem)
-    for block in net.blocks:
-        x = block(x, m)
+    last = len(net.blocks) - 1
+    for i, block in enumerate(net.blocks):
+        x = block(x, m, read if i == last else None)
     return net.norm(x) if m is None else torch.cat([net.norm(x), m], dim=1)
 
 
