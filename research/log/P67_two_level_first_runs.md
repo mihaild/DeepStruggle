@@ -1,13 +1,16 @@
 # P67: the two-level network's first runs on our own card (2026-12-22)
 
-**Conclusion so far.** From scratch the two-level network (size S) is ahead of the wide network at equal steps
--- 67.2% at 200M, 57.4% at 400M -- and runs at 18k steps a second against 99k, so after the same hours it is far
-behind (26%). The lead at equal steps is real and shrinking; whether it turns into a higher level is what the
-reads toward 3,200M are for. The run continues.
+**Conclusion so far.** From scratch the two-level network (size S, the run `E9-A54-R228-S45`) is ahead of the wide
+network at equal steps -- 67.2% at 200M, 57.4% at 400M, 62.5% at 800M -- and against J1's best and B6's soup its lead
+over the wide network has grown: at 800M it scores what the wide network scores near 1,400M. A step costs it about
+5 times as much (5.4 before the speed-up below), so after the same hours it is still behind, by less than before (36.6%, from 26%). Whether the lead
+becomes a higher level is what the reads toward 3,200M are for. The run continues, watched for degradation (owner,
+2026-12-23).
 
 Plan: [`../plans/P67_two_level_network.md`](../plans/P67_two_level_network.md). Run by the running session on
 the freed GPU after the width run was stopped at about 32,930M; read here from its logs
-(`/home/claude/.claude/jobs/a922c15d/tmp/p67/`, runs under `/workspace/data/scratch/p66/smoke/`). The network:
+(`/home/claude/.claude/jobs/a922c15d/tmp/p67/`, legs 1 and 2 under `/workspace/data/scratch/p66/smoke/`, assembled at
+800M into the run directory `E9-A54-R228-S45_20261222_143203`). The network:
 the token transformer (3 blocks of width 128, 8 registers) once at each card choice, its output kept for the
 play with the three inputs that say how old it is; the wide network (A53) deciding every step.
 
@@ -24,6 +27,20 @@ play with the three inputs that say how old it is; the wide network (A53) decidi
 A minibatch of 65,536 changes nothing. In the long run size S holds 18.1k to 18.4k; an iteration is about 1.5 s
 of rollout and 6.8 s of update, so the update is four fifths of the time. The estimate before measuring was 18k
 to 30k.
+
+**`--level1-skip-unread` (on in the run since 840M, owner, 2026-12-23).** Nothing reads the 110 cards' outputs of level
+1's last block, so that block now computes only the 93 tokens that are read. In the run: 18,390 to 19,700 steps a second
+(+7%), an update 5.78 to 5.29 s, the rollout unchanged at 1.33 s; training stood still for under two minutes. Checked on
+the GPU at the resume, one iteration from the same state and seed:
+
+* The update on the same rollout: the first gradient differs from the one without the flag by 0.4% in level 1 and 0.04%
+  in level 2. That is the 16-bit arithmetic of the token blocks: both forms stand equally far from the 32-bit gradient
+  (1.50% in level 1, 0.75% in level 2). After the 16 steps the two weight changes differ by 6.4 / 5.2%, and two runs
+  without the flag by 6.0 / 4.8%, the GPU's own spread.
+* The rollout: the moves are not all equal. In 4 of 1,024 games a move sampled on a near tie came out differently, and
+  those games went on differently (138 of 131,072 moves); without the flag a repeat gives every move again. Where the
+  positions are the same the log probabilities differ by 7e-5 on average. In 32-bit on the CPU every move is equal and
+  the gradient within 7e-7.
 
 ## The step size (30M steps an arm; level 2 at the base's rate, level 1 at a multiple of it after a 10M warm-up)
 
@@ -44,13 +61,21 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 |:---|---:|---:|---:|---:|---:|
 | 200M | 67.2% ± 0.95 | 65.2% ± 0.96 | 12.1% / 9.3% | 8.2% / 5.3% | 26.4% ± 0.89 (the wide network then at 1,110M) |
 | 400M | 57.4% ± 0.94 | 58.2% ± 0.93 | 17.5% / 15.8% | 12.7% / 10.2% | 26.1% ± 0.85 (at 2,210M) |
+| 800M | 62.5% ± 0.9 | 61.4% ± 0.9 | 31.0% / 22.4% | 25.1% / 18.2% | 36.6% ± 0.94 (at 4,210M) |
 
 * Its training numbers sit on the wide network's: per-update KL 0.0020 to 0.0023 against 0.0018 to 0.0021, clip
   fraction 0.10 to 0.11, explained variance 0.80 to 0.81 against 0.81 to 0.82.
 * Read against J1, the two-level network at 200M stands about where the wide one does at 290M, and at 400M
   about where the wide one does at 470M: an advantage in steps of roughly 1.45 falling to 1.2, at 5.4 times the
   cost of a step.
-* The earlier transformer (J5) also led early and then stood still from 1,200M; the reads at 800M, 1,600M and
-  3,200M are where this one is told from it. It is running on from 400M.
+* With 80M weight averages in place of single snapshots, at 800M: 61.5% against the wide network (US 62.0, USSR 61.1),
+  61.6% against the base, 35.2% / 25.0% against J1's best and 28.5% / 21.3% against B6's soup. The wide network's own
+  reads reach those two scores at about 1,420M and 1,380M: an advantage in steps of roughly 1.75, up from 1.2 at 400M.
+* Health at 800M (US / USSR), the wide network's in brackets: trunk rank 93 / 95 (96 / 103), level-1 rank 38 / 23,
+  dormant level-2 units 10 / 28 of 2,944 (8 / 9), dormant level-1 units 0 / 1 of 2,304; the top move changes without
+  level 1 in 27 / 32% of positions. Per-update KL 0.0017 / 0.0018 (0.0015 / 0.0016), clip fraction 0.083 (0.074),
+  entropy 1.045 (1.045), explained variance 0.839 (0.832).
+* The earlier transformer (J5) also led early and then stood still from 1,200M; the reads at 1,600M, 2,400M and 3,200M
+  are where this one is told from it.
 
-**What it does not show.** Anything past 400M; one seed; one size and one rate for level 1.
+**What it does not show.** Anything past 800M; one seed; one size and one rate for level 1.
