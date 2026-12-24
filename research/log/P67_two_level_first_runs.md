@@ -93,6 +93,13 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 * Health at 2,400M (US / USSR; wide in brackets), no alerts: trunk rank 118 / 115 (129 / 123), level-1 rank 55 / 31,
   dormant level-2 units 26 / 25 (14 / 13), top move changed without level 1 in 34 / 36% of positions (36 / 38% at
   2,000M), explained variance 0.848 (0.854), training entropy 0.928 (0.982).
+* The weights, 820M to 2,400M (US; the USSR's are alike; method in
+  [`E9_weight_norms_and_effective_step.md`](E9_weight_norms_and_effective_step.md)). The transformer is not slowing: its
+  attention matrices turn 2.0 to 2.3 degrees per 10M steps and its MLPs 2.4 to 2.5, with norms up 11% and 24%. The parts
+  that slow are its token identities and registers (4.8 to 3.1 degrees), the read-ins into the plain network (7.8 to 4.5,
+  their norm doubling from 26 to 51), and the plain network itself (input projections 5.5 to 3.1, fusion 6.8 to 4.0), which
+  matches the wide run's at the same steps (3.2 and 4.2 at 2,400M). So the weights give no sign that explains the
+  shrinking lead. Taken again at each read.
 * Health at 1,600M (US / USSR; wide in brackets), no alerts: trunk rank 108 / 108 (120 / 117), level-1 rank 49 / 29,
   dormant level-2 units 16 / 37 (8 / 13), top move changed without level 1 in 33 / 37% of positions, explained variance
   0.847 (0.851), training entropy 0.962 (1.001).
