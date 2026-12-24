@@ -847,12 +847,18 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
             raise ValueError(f"entry: needs a rollout: spec, not {s.split(':', 1)[1]!r}")
         return EntryRolloutAgent(inner)
     if s.lower().startswith("critic:"):
-        # critic:<checkpoint>[:worlds][:exact] -- every legal move played on a determinized copy and the one whose
+        # critic:<checkpoint>[:worlds][:exact][:margin=<m>] -- every legal move played on a determinized
+        # copy and the one whose
         # resulting position the network's critic values highest taken (ai/search/critic_argmax.py), averaged over
         # <worlds> copies (1). The measure of a network trained with --afterstate-value-coef. `exact` (owner,
         # 2026-11-22): a move whose position waits on a die is valued by the exact average over the roll's outcomes,
-        # never by the critic read blind before the die.
+        # never by the critic read blind before the die. `margin=<m>` (owner, 2026-12-24): the network's greedy move
+        # unless the critic values its best move higher than that one by at least <m>.
         rest = s[len("critic:"):]
+        margin: Optional[float] = None
+        head, _, last = rest.rpartition(":")
+        if last.lower().startswith("margin="):
+            rest, margin = head, float(last[len("margin="):])
         exact = rest.lower().endswith(":exact")
         if exact:
             rest = rest[:-len(":exact")]
@@ -860,8 +866,10 @@ def load_agent(spec: str, device: Union[torch.device, str] = "cuda") -> PlayerAg
         base = _e4_network(NeuralAgent.from_checkpoint(path, device=device), s)
         worlds = int(w_str)
         opts = ([f"worlds={worlds}"] if worlds != 1 else []) + (["exact"] if exact else [])
+        opts += [f"margin={margin:g}"] if margin is not None else []
         agent = CriticArgmaxAgent(base.model, f"{base.name}~critic" + (f"({','.join(opts)})" if opts else ""),
-                                  device=resolve_device(device), worlds=worlds, exact_chance=exact)
+                                  device=resolve_device(device), worlds=worlds, exact_chance=exact,
+                                  margin=margin)
         atexit.register(lambda: print(f"[critic] {agent.stats()}", flush=True))
         return agent
     if s.lower().startswith("rollout:"):

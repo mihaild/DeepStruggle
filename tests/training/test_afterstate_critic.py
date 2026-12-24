@@ -223,6 +223,34 @@ def test_the_critic_player_takes_the_move_its_critic_likes_best() -> None:
         assert picks[0] == int(legal[int(np.argmax(vals))])
 
 
+class _MaskedCritic(_Critic):
+    """The same value, with a policy that prefers the last legal move (as a real network, never an illegal one)."""
+
+    def forward(self, obs: torch.Tensor, mask: Any) -> Any:
+        _, v, aux = super().forward(obs, mask)
+        n = 220 if mask is None else mask.shape[-1]
+        logits = torch.arange(n, dtype=torch.float32).expand(obs.shape[0], n)
+        return logits if mask is None else logits.masked_fill(mask == 0, -1e9), v, aux
+
+
+def test_the_critic_players_margin_keeps_the_greedy_move_below_it() -> None:
+    """critic:...:margin=<m>: the network's greedy move, unless the critic values its best at least <m> higher."""
+    env = TsVectorizedEnv(num_envs=8, base_seed=21)
+    env.reset_all()
+    torch.manual_seed(0)
+    net = _MaskedCritic(torch.randn(int(ts.OBS_SIZE)) * 0.05)
+    states = [env.runner.get_state(i) for i in range(8)]
+    legal, sums = CriticArgmaxAgent(net, "c", worlds=2, seed=4).move_values(states)
+    greedy = CriticArgmaxAgent(net, "c")._policy_argmax(states, legal)
+    gaps = [(max(q) - q[int(np.flatnonzero(mv == g)[0])]) / 2 for mv, q, g in zip(legal, sums, greedy) if len(mv) > 1]
+    assert len(gaps) == len(states) and max(gaps) > 0
+    always = CriticArgmaxAgent(net, "c", worlds=2, seed=4).select_actions_batch(states)
+    mid = float(np.median(gaps))
+    assert mid > 0
+    for m, want in ((mid, [a if g >= mid else p for a, p, g in zip(always, greedy, gaps)]), (3.0, greedy)):
+        assert CriticArgmaxAgent(net, "c", worlds=2, seed=4, margin=m).select_actions_batch(states) == want
+
+
 def test_random_setup_forces_only_the_learners_setup_and_marks_it_environment() -> None:
     env = TsVectorizedEnv(num_envs=8, base_seed=13)
     obs, masks, _ = env.reset_all()

@@ -18,11 +18,14 @@ owner, 2026-11-22) values such a move -- one whose position waits on a die, at o
 (`ts.die_ahead`) -- by the exact probability-weighted average of the critic over the roll's outcomes, compound rolls
 included (`ts.roll_outcomes(compound=True)`, bindings/chance_outcomes.hpp), a finished game counting its result. Off by
 default, so the player it was is unchanged.
+
+`margin` (opt-in, spec `critic:...:margin=<m>`; owner, 2026-12-24) keeps the network's greedy move unless the critic
+values its own best move higher than the greedy one by at least <m> (win value in [-1, 1], averaged over the worlds).
 """
 
 from __future__ import annotations
 
-from typing import Any, List, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -35,10 +38,14 @@ class CriticArgmaxAgent:
     afterstate the critic values highest, from the mover's side."""
 
     def __init__(self, model: Any, name: str, device: Any = "cpu", worlds: int = 1, seed: int = 0,
-                 exact_chance: bool = False) -> None:
+                 exact_chance: bool = False, margin: Optional[float] = None) -> None:
         if worlds < 1:
             raise ValueError(f"worlds must be >= 1, got {worlds}")
+        if margin is not None and margin <= 0:
+            raise ValueError(f"margin must be > 0, got {margin}")
         self.model = model
+        #: The greedy move stands unless the critic's best is valued higher by at least this; None = always the critic's.
+        self.margin = margin
         #: A move whose position waits on a die is valued by the exact average over the roll's outcomes, never by the
         #: critic read before the die (which cannot see the pending roll).
         self.exact_chance = bool(exact_chance)
@@ -70,7 +77,12 @@ class CriticArgmaxAgent:
             if len(legal) <= 1:
                 picks.append(int(legal[0]) if len(legal) else 0)
                 continue
-            best = int(legal[int(np.argmax(sums[si]))])
+            top = int(np.argmax(sums[si]))
+            best = int(legal[top])
+            if self.margin is not None:
+                greedy = int(np.flatnonzero(legal == policy[si])[0])
+                if (sums[si][top] - sums[si][greedy]) / self.worlds < self.margin:
+                    best = policy[si]
             picks.append(best)
             self.decisions += 1
             self.agreed_with_policy += int(best == policy[si])
@@ -143,6 +155,6 @@ class CriticArgmaxAgent:
         return out
 
     def stats(self) -> str:
-        return (f"{self.name}: {self.decisions} decisions with a choice, the critic's move the policy's own in "
-                f"{100 * self.agreed_with_policy / max(1, self.decisions):.1f}%")
+        return (f"{self.name}: {self.decisions} decisions with a choice, the move played the policy's own in "
+                f"{100 * self.agreed_with_policy / max(1, self.decisions):.2f}%")
 
