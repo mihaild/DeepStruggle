@@ -352,6 +352,12 @@ def recipe_sig(r: Run, overrides: Dict[str, Any]) -> Dict[str, Any]:
         own = set(r.lineage_names())
         sig["league_dirs"] = ["<this lineage's league>" if os.path.basename(p.rstrip("/")) in own
                               else p for p in sig["league_dirs"]]
+    if sig.get("resume_rescale_norms_from"):
+        # P68: whose norms, by role and step -- the same rescale on another seed's lineage is the same recipe.
+        p = str(sig["resume_rescale_norms_from"])
+        m = re.search(r"snapshot_(\d+)steps\.pt$", p)
+        if _run_of(p) in lineage and m:
+            sig["resume_rescale_norms_from"] = f"<this lineage's snapshot at {round(int(m.group(1)) / 1e6)}M>"
     note = overrides.get(r.dir, {}).get("recipe_note")
     if note:
         sig["_note"] = note

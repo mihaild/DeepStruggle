@@ -467,6 +467,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="With --resume: restore the weights, pi_ref, the pool and the clocks, but drop every Adam "
                              "moment and step count -- the optimiser starts as new (P44 0b: does a restart alone make "
                              "the distil-then-RL bleed).")
+    parser.add_argument("--resume-rescale-norms-from", type=str, default=None, metavar="SNAPSHOT",
+                        help="With --resume (P68): scale every Linear followed by a LayerNorm -- weight and bias, every "
+                             "side's network, pi_ref and any average -- to the norm it had in this earlier snapshot of the "
+                             "same run, with Adam's moments to match (ai/models/rescale.py). The network plays what it "
+                             "did; those layers turn further per step. Applied before --resume-widen; a continuation in "
+                             "place keeps the flag and is not rescaled again.")
     parser.add_argument("--resume-add-rules", nargs="+", default=None, metavar="RULE",
                         help="With --resume: rule bits the branch plays that its resume state was not trained with "
                              "(canonical_first / canonical_last, P43; opp_event_gated). A rule bit has no width, so the weights are "
@@ -2069,6 +2075,7 @@ def main():
             resume_grow_sphere=args.resume_grow_sphere,
             resume_reset_policy_head=args.resume_reset_policy_head,
             resume_fresh_optimizer=args.resume_fresh_optimizer,
+            resume_rescale_norms_from=args.resume_rescale_norms_from,
             teacher_checkpoint=args.teacher_checkpoint,
             teacher_coef=args.teacher_coef,
             teacher_seat=args.teacher_seat,

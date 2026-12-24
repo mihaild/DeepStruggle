@@ -110,6 +110,9 @@ graph TD
 │   │                           # kept so older checkpoints load; grow.py (in-place widening of
 │   │                           # the projections and the fusion trunk, --resume-widen, each
 │   │                           # side's network alike; the token / sphere / macro growers);
+│   │                           # rescale.py (--resume-rescale-norms-from: every Linear a LayerNorm
+│   │                           # follows scaled back to its norm in an earlier snapshot, with its
+│   │                           # Adam moments -- same function, larger turn per step);
 │   │                           # head_registry.py (the one list of policy / value heads that muP,
 │   │                           # head L2, the head reset, head norms and grow all read, and the
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR

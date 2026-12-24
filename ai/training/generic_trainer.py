@@ -33,6 +33,8 @@ from ai.models.hyperspherical import SphereTrunk, register_sphere_projection
 from ai.models.ladder_net import (TOKEN_PRECISIONS, VALUE_TEMP_PREFIXES, LadderNet, create_ladder_net,
                                   has_value_temp_inputs, token_vector_names, value_temp_play)
 from ai.models.level1 import Level1
+from ai.models.rescale import (factor_lines, normed_linears, rescale_factors, rescale_optimizer_state,
+                               rescale_state_dict)
 from ai.models.token_transformer import TokenTransformer
 from ai.models.mup import (base_shapes_for, combine_lr_mults, mup_lr_mults, policy_head_lr_mults,
                            zero_output_layers)
@@ -1955,7 +1957,8 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
                       reset_head: bool = False, fresh_optimizer: bool = False, grow_sphere: bool = False,
                       grow_macro: bool = False, add_rules: int = 0,
                       seeds: Optional[Dict[str, Optional[int]]] = None,
-                      skip_current_leg: bool = False) -> Dict[str, Any]:
+                      skip_current_leg: bool = False,
+                      rescale_from: Optional[str] = None) -> Dict[str, Any]:
     """Restore a run in place and return where it left off.
 
     `seeds` are the *resuming* launch's seeds per stream (SEED_COMPONENTS, resolved: an override or `seed`); without
@@ -2019,6 +2022,31 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
         blob["optimizer_state_dict"] = optimizer_state_in_model_order(
             blob["optimizer_state_dict"], blob.get("optimizer_param_names"), blob["model_state_dict"],
             [n for n, _ in model.named_parameters()])
+    if rescale_from:
+        # --resume-rescale-norms-from (P68): every Linear followed by a LayerNorm back to the norm it had in an earlier
+        # snapshot, weight and bias together, in the network, pi_ref and any average; Adam's moments to match
+        # (ai/models/rescale.py). Before the widening, so its copies are of the scaled layers.
+        if grow_tokens or grow_sphere or grow_macro:
+            raise ValueError("--resume-rescale-norms-from combines with --resume-widen only, not with growing tokens, a "
+                             "sphere or the macro view")
+        if blob.get("head_init_state"):
+            raise ValueError("--resume-rescale-norms-from: --head-l2-init-coef pulls the heads toward theta_0 at its own "
+                             "scale, which a rescaled network has left")
+        snap = torch.load(rescale_from, map_location=trainer.device, weights_only=False)
+        if isinstance(snap, dict) and "model_state_dict" in snap:
+            snap = snap["model_state_dict"]
+        factors = rescale_factors(blob["model_state_dict"], snap, normed_linears(model))
+        lines, left = factor_lines({n: blob["model_state_dict"][n] for n, _ in model.named_parameters()}, factors)
+        for key in ("model_state_dict", "reference_state_dict", "ema_state_dict"):
+            if blob.get(key) is not None:
+                blob[key] = rescale_state_dict(blob[key], factors)
+        if not fresh_optimizer:
+            blob["optimizer_state_dict"] = rescale_optimizer_state(blob["optimizer_state_dict"],
+                                                                   [n for n, _ in model.named_parameters()], factors)
+        print(f"[resume rescale] {len(factors)} layers followed by a LayerNorm scaled to their norms in {rescale_from} "
+              f"(weight and bias; network, pi_ref{', average' if blob.get('ema_state_dict') is not None else ''}"
+              f"{'' if fresh_optimizer else ', Adam moments'}); the network computes what it did up to the LayerNorms' "
+              f"epsilon:\n  " + "\n  ".join(lines) + f"\n[resume rescale] left alone: {', '.join(left)}", flush=True)
     if widen:
         # --resume-widen: the model's grouped projections are k_p times, and/or its fusion trunk k_h times, wider than
         # the state's. The network, pi_ref, any --ema-weights average and --head-l2-init-coef's theta_0 are widened
@@ -2448,6 +2476,7 @@ def train_pipeline(
     resume_add_features: Optional[List[str]] = None,
     resume_reset_policy_head: bool = False,
     resume_fresh_optimizer: bool = False,
+    resume_rescale_norms_from: Optional[str] = None,
     teacher_checkpoint: Optional[str] = None,
     teacher_coef: float = 0.0,
     teacher_seat: str = "us",
@@ -2993,6 +3022,7 @@ def train_pipeline(
         "resume_add_features": list(resume_add_features or []),
         "resume_reset_policy_head": bool(resume_reset_policy_head),
         "resume_fresh_optimizer": bool(resume_fresh_optimizer),
+        "resume_rescale_norms_from": resume_rescale_norms_from,
         "teacher_checkpoint": teacher_checkpoint,
         "teacher_coef": float(teacher_coef),
         "teacher_seat": teacher_seat,
@@ -4287,14 +4317,28 @@ def train_pipeline(
         raise ValueError("--resume-fresh-optimizer restarts a resumed run's optimiser; give --resume")
     if resume_reset_policy_head and not resume:
         raise ValueError("--resume-reset-policy-head re-initialises a resumed network's policy head; give --resume")
+    if resume_rescale_norms_from and (not resume or resume_weights):
+        raise ValueError("--resume-rescale-norms-from rescales a resumed state's own network; give --resume, and not "
+                         "--resume-weights, which would replace it")
     if resume:
         src = resolve_resume(resume)
+        rescale_from = resume_rescale_norms_from
+        if rescale_from and in_place:
+            # The flag stays on a continuation's command (it is part of the recipe), but the rescale happened where the
+            # run branched: doing it again would undo the growth since.
+            with open(metadata_path, encoding="utf-8") as f:
+                _first = (json.load(f).get("legs") or [{}])[0]
+            if _first.get("resume_rescale_norms_from") != rescale_from:
+                raise ValueError("--resume-rescale-norms-from on a run that did not start with it: branch the state into a "
+                                 "run of its own instead")
+            print("[resume rescale] already applied where this run branched; not applied again", flush=True)
+            rescale_from = None
         state = load_resume_state(src, model, trainer, seed=seed, seeds=_launch_seeds,
                                   skip_current_leg=bool(in_place), widen=resume_widen,
                                   grow_tokens=resume_grow_tokens, reset_head=resume_reset_policy_head,
                                   fresh_optimizer=resume_fresh_optimizer,
                                   grow_sphere=resume_grow_sphere, grow_macro=grow_macro,
-                                  add_rules=add_rule_bits)
+                                  add_rules=add_rule_bits, rescale_from=rescale_from)
         _ema_state = state.get("ema_state_dict")
         # --seed-env drives the game seeds: restore the generator a continuation saved; a state without one (written
         # before it existed, or a branch under another seed) keys a fresh one by the seed and the step, so two resume

@@ -310,6 +310,15 @@ and reads windows (`--window-steps`) with their win/loss base rates beside each 
   growing into the macro view are not defined for a side-split network (`--ladder-side-heads` /
   `--ladder-side-nets`), which refuses them; a shared state resumed into a side-split network refuses
   too (its USSR copy would be missing).
+* **Scaling the normalised layers back.** `--resume-rescale-norms-from <snapshot>` (P68) scales every Linear directly
+  followed by a LayerNorm -- the entity and global projections, the fusion layer, the first layer of the policy, value and
+  DEFCON-risk heads -- to the weight norm it had in an earlier snapshot of the same run: weight and bias together, in every
+  side's network, pi_ref (by the network's own factor) and any average, with Adam's first moment divided by the factor and
+  the second by its square (`ai/models/rescale.py`). The function is unchanged up to the LayerNorms' epsilon; those layers
+  turn further per step, as a young network's do. The resume prints every scaled layer with its factor and every matrix left
+  alone. It runs before `--resume-widen`, so the two combine; growing tokens, a sphere or the macro view, `--ladder-head-norm`
+  and a head-L2 theta_0 are refused. It is part of the recipe (an R code of its own): a continuation in place keeps the flag
+  and is not rescaled again.
 
 #### Naming the run
 

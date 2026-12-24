@@ -253,6 +253,8 @@ _BEFORE_RECORDED = {
     "mup": lambda meta: False,
     # P39 arm 6 (2026-10-28): no sphere grown in place before it existed.
     "resume_grow_sphere": lambda meta: False,
+    # P68 (2026-12-24): no layer rescaled on resume before it existed.
+    "resume_rescale_norms_from": lambda meta: None,
     "mup_base_proj_dim": lambda meta: 256,
     "mup_base_hidden_dim": lambda meta: 480,
     "ema_weights": lambda meta: 0.0,
