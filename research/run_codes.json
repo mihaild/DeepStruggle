@@ -5315,6 +5315,36 @@
     "no_blunder_window": true,
     "gae_lambda": 0.96
    }
+  },
+  "R229": {
+   "description": "R219 on the gated engine from a rescaled state (P68): every linear layer a LayerNorm follows scaled back to its norm at the lineage's 600M snapshot, the same function with a larger turn per step; the learning rate stays the schedule's 1e-4 (owner, 2026-12-24).",
+   "first": "E9-A48-R219-S45@30400M+A52-R229_20261224_235744",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "resume_rescale_norms_from": "<this lineage's snapshot at 600M>",
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "side_independent_update": true,
+    "block_lambda": "off",
+    "lr_schedule": "cosine",
+    "lr_schedule_start": 4800000000,
+    "lr_schedule_span": 4800000000,
+    "lr_min": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -5768,7 +5798,8 @@
   "E9-A48-R219-S45@28800M+R226@36000M+A51_20261215_004520": "E9-A48-R219-S45@28800M+R226@36000M+A51",
   "E9-A52-R227-S45_20261215_174052": "E9-A52-R227-S45",
   "E9-A53-R219-S45_20261216_084126": "E9-A53-R219-S45",
-  "E9-A54-R228-S45_20261222_143203": "E9-A54-R228-S45"
+  "E9-A54-R228-S45_20261222_143203": "E9-A54-R228-S45",
+  "E9-A48-R219-S45@30400M+A52-R229_20261224_235744": "E9-A48-R219-S45@30400M+A52-R229"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",

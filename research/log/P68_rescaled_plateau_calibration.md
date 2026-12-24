@@ -1,0 +1,43 @@
+# P68 — the rescaled plateau, calibrated on width (from 2026-12-24)
+
+Plan and rule: [`../plans/P68_rejuvenated_plateau_branches.md`](../plans/P68_rejuvenated_plateau_branches.md). The build is
+`--resume-rescale-norms-from <snapshot>` (`ai/models/rescale.py`): 16 linear layers a LayerNorm follows, weight and bias, scaled to
+their norms in the base's 600M snapshot, in the network, the reference and Adam's moments.
+
+## Checks before the runs
+
+**The function is the same up to the LayerNorms' epsilon.** 2,000 positions of the K1 bank, 17,758 legal options, float64:
+
+| | largest difference | same top move |
+|:---|:---|---:|
+| epsilon 1e-5 (as trained) | 3.5e-4 on a logit, 6.4e-5 on a probability, 3.8e-5 on the win value | 99.95% |
+| epsilon 0 | 5.5e-14 | 100% |
+
+Rescaled and then widened to 512 / 960 gives the same figures.
+
+**The layers turn 3 to 5 times as fast.** Trainer on the CPU from the 30,400M state, 192 optimiser steps, the turn of each scaled
+layer over the unscaled state's: 3.5-5.4 after 16 steps, 2.8-4.8 after 176, where the scaling alone would give 3.8-5.7. The widened
+network's copied units agree with it (164 steps read). Layers left alone turn 0.56-0.93 as fast. Gradient norms before clipping rise
+from a median of 0.11 to 0.30, at most 0.58, so the clip at 1.0 never acted.
+
+**GPU smokes (8M steps each, medians)**
+
+| | KL | clip fraction | value loss | explained variance | entropy | US win rate |
+|:---|---:|---:|---:|---:|---:|---:|
+| base, its last 45M | 0.0014 | 1.4% | 0.0851 | 0.878 | 0.866 | 48.8% |
+| rescaled | 0.0035 | 4.8% | 0.0854 | 0.870 | 0.902 | 49.7% |
+| rescaled and widened | 0.0033 | 4.6% | 0.0849 | 0.869 | 0.904 | 48.7% |
+
+## The runs
+
+| | run | launched |
+|:---|:---|:---|
+| control | `E9-A48-R219-S45@30400M+A52-R229` | 2026-12-24 23:57 UTC |
+| arm | `E9-A48-R219-S45@30400M+A55-R229` | when the control ends |
+
+Against the base, `launch_flags.py --diff` prints the rescale, `leaky_stop` (the view the base was trained in) and the run length;
+for the arm's smoke also the two widths and `--resume-widen`.
+
+## Reads
+
+None yet: 800M, 1,600M and 2,400M of each branch.

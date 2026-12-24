@@ -147,3 +147,10 @@ Scoring the USSR played Poland 3 / Yugoslavia 3 in 111 of 111.
   spare 0.2, mine 0.1-0.2.
 - *Not found:* links between an event and the country it names (AUC about 0.3-0.65), or between related cards (lift about 1.0).
   The same network untrained shows none of these patterns (lifts about 1, attention near uniform).
+
+## Paused at 2,780M (2026-12-24, 23:51 UTC)
+
+On the owner's word, to give the card to P68's calibration ([`P68_rescaled_plateau_calibration.md`](P68_rescaled_plateau_calibration.md)).
+Stopped right after a save: `resume_state.pt` and the last metrics row are both at 2,780,037,120 steps, so no steps were lost. The last
+strength read is 2,400M; the 3,200M read is due 420M steps after a restart. After the calibration the owner chooses between resuming
+this run from that state and adding level 1 to a rescaled wide network in place.
