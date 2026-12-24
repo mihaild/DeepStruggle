@@ -97,7 +97,7 @@ Unweighted, the SD of V_after over the legal moves is 0.047; the critic's best m
 probability; the correlation of log-probability with V_after over a decision's moves is 0.65.
 
 **What these do not show.** Whether the moves the afterstate critic prefers are better: that is a match between
-the player that picks the critic's best move and the policy, not run here. Whether a shorter reach trains a
+the player that picks the critic's best move and the policy, not run here (run on 2026-12-24 with the width network, last section: the critic's moves score 9.8%). Whether a shorter reach trains a
 stronger network: nothing shorter than lambda 0.97 has been trained
 ([`E4_late_dynamics.md`](E4_late_dynamics.md)). One rollout of one network at 1,200M, far from its plateau.
 
@@ -330,3 +330,33 @@ run, 10 ms; CPU). The v_vp read: one forward over at most two rows an env per ro
 
 **T1 (`E9-A39-R169-S45@1600M+R170`) was launched before this change** and trains its VP head on the old target; a
 continuation on this code changes that (a run-code question for the owner, as any flag-behaviour change).
+
+## The critic's best move against the policy, played (2026-12-24, the owner's request)
+
+**Answer: choosing each move by the critic is far weaker than the policy it was trained with: 9.8% ± 0.6.**
+
+The width run's last average (`E9-A53-R219-S45`, 32,720-32,800M) against itself: one side `critic:<swa>:4:exact`
+(every legal move tried in four reshuffles of the hidden cards, dice averaged exactly, the best-valued position
+taken), the other its policy at temperature 0. 1,000 games a side, keyedev; the error is over deals.
+
+| the critic's seat | score | wins - losses - draws |
+|:---|---:|:---|
+| US | 9.7% | 94 - 900 - 6 |
+| USSR | 9.8% | 97 - 901 - 2 |
+
+* **How it loses (1,801 losses):** 20 VP 893 (50%), final scoring 254 (14%), DEFCON 1 285 (16%; 202 on the opponent's
+  decision, 77 on its own, 6 in the headline), held scoring card 173 (10%), Wargames 168 (9%), Europe Control 28.
+* **Sudden losses are not the whole of it:** counting every DEFCON and held-scoring-card loss as a win would still
+  leave it at 33%.
+* **The two agree on 60.1%** of the 396,242 decisions with a choice.
+* **The player reads the critic correctly.** On 4,487 decisions of 60 greedy self-play games the critic's value of
+  the position and of the position after the policy's move correlate at 0.999, with the same means in both seats
+  (mean absolute difference 0.015). Where the two moves differ, the critic rates its own higher by 0.012 on average.
+
+**Reading (not tested).** Its preferences between moves are about as small as its own step-to-step movement, so the
+maximum over many moves would pick up its errors, some 200 times a game. That fits a critic that is accurate about who
+is winning and poor at ranking neighbouring moves; the match does not separate this from other causes, such as what
+one move of lookahead cannot see. This is one network; `lambda_opp` 1, which this recipe uses, does not lean on that
+ranking, and this is evidence against lowering it.
+
+JSON and report: `data/reports/critic_argmax/width_32800_critic4_vs_greedy.*`.
