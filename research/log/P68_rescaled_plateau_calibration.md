@@ -17,7 +17,7 @@ Rescaled and then widened to 512 / 960 gives the same figures.
 
 **The layers turn 3 to 5 times as fast.** Trainer on the CPU from the 30,400M state, 192 optimiser steps, the turn of each scaled
 layer over the unscaled state's: 3.5-5.4 after 16 steps, 2.8-4.8 after 176, where the scaling alone would give 3.8-5.7. The widened
-network's copied units agree with it (164 steps read). Layers left alone turn 0.56-0.93 as fast. Gradient norms before clipping rise
+network's copied units agree with it (2.8-5.1 after 176). Layers left alone turn 0.56-0.93 as fast. Gradient norms before clipping rise
 from a median of 0.11 to 0.30, at most 0.58, so the clip at 1.0 never acted.
 
 **GPU smokes (8M steps each, medians)**
