@@ -360,3 +360,25 @@ one move of lookahead cannot see. This is one network; `lambda_opp` 1, which thi
 ranking, and this is evidence against lowering it.
 
 JSON and report: `data/reports/critic_argmax/width_32800_critic4_vs_greedy.*`.
+
+### Switching only when the critic clearly disagrees (2026-12-24, the owner's question)
+
+**Answer: no margin tried helps.** `critic:<swa>:4:exact:margin=<m>` plays the greedy move unless the critic values its
+own best move higher by at least `<m>` (win value in [-1, 1]). Same network, opponent, deals and settings as above.
+
+| margin | switches a game | score | US | USSR | points lost a switch |
+|---:|---:|---:|---:|---:|---:|
+| none | 79 | 9.8% ± 0.6 | 9.7 | 9.8 | |
+| 0.02 | 16.7 | 33.5% ± 0.9 | 35.5 | 31.4 | 1.0 |
+| 0.05 | 3.4 | 43.5% ± 0.8 | 42.8 | 44.1 | 1.9 |
+| 0.10 | 0.7 | 48.4% ± 0.5 | 48.6 | 48.2 | 2.2 |
+
+* The score climbs towards 50% as the switches become rare and does not pass it.
+* **The critic's large claims are not its reliable ones.** A gap of 0.10 claims at least 5 points of win probability;
+  those switches lose about 2 points each on average (score lost / switches, a rough average: switches in one game are
+  not independent, and the loss cannot keep growing in a lost game).
+* The margin is on the size of the gap, not in standard errors over the sampled worlds as in the search's z2 rule.
+* Not tested: why. Most such moves are ones the policy almost never plays (median probability 0.5% at 0.10, from five
+  positions), so the critic has seldom seen what they lead to; choosing the largest of many gaps also selects its errors.
+
+JSON and reports: `data/reports/critic_argmax/width_32800_critic4_m{0.02,0.05,0.10}.*`.
