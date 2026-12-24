@@ -97,3 +97,36 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
   are where this one is told from it.
 
 **What it does not show.** Anything past 1,600M; one seed; one size and one rate for level 1.
+
+## What it opens with, and what level 1 attends to (2026-12-24, the 1,520-1,600M SWA)
+
+Openings: 512 setups a network, greedy. Attention: 2,500 card-choice positions a side (`health_positions.npz`). The knock-outs
+give the KL of the policy from the intact network's and how often its top move changes; an attention weight alone does not
+show use. The US and USSR networks are separate, so their head numbers do not correspond.
+
+**Openings are the wide and base networks' own.** USSR: Poland 3 / Yugoslavia 3 in 63%, Poland 6 in 18%. US: France 3 / West
+Germany 3 / Italy 2 / Iran 1 in 37%, France 3 / Italy 3 / West Germany 2 / Iran 1 in 25%. The hand moves them: with Europe
+Scoring the USSR played Poland 3 / Yugoslavia 3 in 111 of 111.
+
+**Two links carry most of what attention does**, one main head each on each side:
+
+| knocked out | US: KL, top move changed | USSR: KL, top move changed |
+|:---|---:|---:|
+| all of level 1's output | 0.482, 34.5% | 0.551, 38.9% |
+| countries reading their own region's scoring card | 0.176, 19.1% | 0.156, 17.1% |
+| countries reading other regions' scoring cards | 0.004, 3.0% | 0.008, 3.6% |
+| global and registers reading battlegrounds | 0.432, 32.7% | 0.399, 31.7% |
+| global and registers reading non-battlegrounds | 0.027, 5.6% | 0.020, 5.1% |
+| countries reading their neighbours | 0.014, 3.9% | 0.005, 2.8% |
+| anything reading the registers | at most 0.002 | at most 0.005 |
+| the scoring head alone (US L2H2, USSR L1H3), mean-ablated | 0.171, 20.4% | 0.129, 16.4% |
+| the summary head alone (L3H3), mean-ablated | 0.203, 24.0% | 0.222, 22.9% |
+| any other single head, mean-ablated | at most 0.030 | at most 0.031 |
+
+- *Scoring head.* Each country puts 35-86% of the head's attention on its own region's scoring card. For Mid War regions the
+  card draws less before it enters the game (US 22-26% against 53-74% in the deck; USSR Africa is an exception).
+- *Summary head.* 82% / 86% of the global token's attention in it is on battlegrounds. Against each battleground's own average:
+  uncontrolled with influence in it 3.0 / 3.3, the opponent's by the bare margin 1.1 (stability 1: 3.6), the opponent's with 2+ to
+  spare 0.2, mine 0.1-0.2.
+- *Not found:* links between an event and the country it names (AUC about 0.3-0.65), or between related cards (lift about 1.0).
+  The same network untrained shows none of these patterns (lifts about 1, attention near uniform).
