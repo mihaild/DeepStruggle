@@ -1,12 +1,12 @@
 # P67: the two-level network's first runs on our own card (2026-12-22)
 
 **Conclusion so far.** From scratch the two-level network (size S, the run `E9-A54-R228-S45`) is ahead of the wide
-network at equal steps -- 67.2% at 200M, 57.4% at 400M, 62.5% at 800M, 63.2% at 1,200M, 60.1% at 1,600M -- and against J1's best and B6's soup its lead
-over the wide network grew to 1,200M and was smaller at 1,600M: at 800M it scores what the wide network scores near 1,400M, at 1,200M what
-it scores near 2,400M, at 1,600M what it scores near 2,900-3,100M. A step costs it about
-5 times as much (5.4 before the speed-up below), so after the same hours it is still behind, by less than before (36.6%, from 26%). Whether the lead
-becomes a higher level is what the reads toward 3,200M are for. The run continues, watched for degradation (owner,
-2026-12-23).
+network at equal steps, but **its lead has been shrinking since 1,200M**: head to head 63.2% at 1,200M, 60.1% at 1,600M,
+55.6% at 2,400M (67.2, 57.4 and 62.5% at 200M, 400M and 800M). Against J1's best and B6's soup the lead went 11.2 / 10.6
+points, 8.6 / 9.1, 7.7 / 7.6. It still improves at every read and scores at 2,400M what the wide network scores near
+4,100M (1.7 times the steps; 2.0 at 1,200M). A step costs it about 5 times as much, so after the same hours it was still
+behind when last played (36.6% at 800M). Whether the lead becomes a higher level is what the read at 3,200M is for. The
+run continues, watched for degradation (owner, 2026-12-23).
 
 Plan: [`../plans/P67_two_level_network.md`](../plans/P67_two_level_network.md). Run by the running session on
 the freed GPU after the width run was stopped at about 32,930M; read here from its logs
@@ -65,6 +65,7 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 | 800M | 62.5% ± 0.9 | 61.4% ± 0.9 | 31.0% / 22.4% | 25.1% / 18.2% | 36.6% ± 0.94 (at 4,210M) |
 | 1,200M (80M averages) | 63.2% | 62.1% | 42.8% / 31.6% | 36.7% / 26.1% | not played |
 | 1,600M (80M averages) | 60.1% | 61.0% | 46.6% / 38.0% | 40.4% / 31.3% | not played |
+| 2,400M (80M averages) | 55.6% ± 0.94 | 59.9% ± 0.91 | 50.5% / 42.8% | 45.0% / 37.4% | not played |
 
 * Its training numbers sit on the wide network's: per-update KL 0.0020 to 0.0023 against 0.0018 to 0.0021, clip
   fraction 0.10 to 0.11, explained variance 0.80 to 0.81 against 0.81 to 0.82.
@@ -83,6 +84,15 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
   network 6.4 and 5.2: it still improves, but its lead narrowed (11.2 to 8.6 and 10.6 to 9.1 points; 63.2 to 60.1% head to
   head). Each score is +-1 point or so, so one read does not settle whether the lead is shrinking. The wide network reaches
   its scores at about 3,080M and 2,860M (interpolated).
+* At 2,400M (80M averages), US / USSR: 51.4 / 59.8 against the wide network, 59.5 / 60.2 against the base, 49.7 / 51.4
+  against J1's best, 45.7 / 44.4 against B6's soup. Since 1,600M it gained 3.9 and 4.6 points against the last two, the
+  wide network 4.7 and 6.1. **The head-to-head fall from 1,600M is 4.5 points, over three standard errors (1.3).** The
+  wide network against itself scores 47.8 / 52.2 there, so the lead is 3.6 points as US and 7.6 as USSR. Against the
+  base the lead holds (62.1, 61.0, 59.9). The wide network reaches its scores at about 4,120M and 4,110M (interpolated
+  between reads at 3,200M and 6,400M).
+* Health at 2,400M (US / USSR; wide in brackets), no alerts: trunk rank 118 / 115 (129 / 123), level-1 rank 55 / 31,
+  dormant level-2 units 26 / 25 (14 / 13), top move changed without level 1 in 34 / 36% of positions (36 / 38% at
+  2,000M), explained variance 0.848 (0.854), training entropy 0.928 (0.982).
 * Health at 1,600M (US / USSR; wide in brackets), no alerts: trunk rank 108 / 108 (120 / 117), level-1 rank 49 / 29,
   dormant level-2 units 16 / 37 (8 / 13), top move changed without level 1 in 33 / 37% of positions, explained variance
   0.847 (0.851), training entropy 0.962 (1.001).
@@ -96,7 +106,7 @@ Greedy, keyed chance, against the wide network's and the base's own snapshots at
 * The earlier transformer (J5) also led early and then stood still from 1,200M; the reads at 1,600M, 2,400M and 3,200M
   are where this one is told from it.
 
-**What it does not show.** Anything past 1,600M; one seed; one size and one rate for level 1.
+**What it does not show.** Anything past 2,400M; one seed; one size and one rate for level 1.
 
 ## What it opens with, and what level 1 attends to (2026-12-24, the 1,520-1,600M SWA)
 
