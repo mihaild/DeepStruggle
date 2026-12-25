@@ -12,9 +12,8 @@ fixed opponents.
 (4,000 deals a side at the first two reads and 8,000 at the last, by seat), and both against J1's best, B6's soup and R185 (1,000 a side). With each: the training figures and the
 layers' turn per 10M steps of both, and the branch against its own average 800M earlier.
 
-**Provisional rule** (2026-12-25, replacing 51.5% / 50.7% on 2,000 deals): at 32,800M on 8,000 deals a side (standard error about 0.3) the
-drop helped at 51.0% or more against the width run at the same step, did nothing at 50.4% or under, and is a small gain in between. The
-final thresholds are set from the reference below and written here before the branch's first read.
+**Rule, final** (2026-12-25, set before launch with the reference below as its basis, replacing 51.5% / 50.7% on 2,000 deals): at 32,800M on 8,000 deals a side (standard error about 0.3) the
+drop helped at 51.0% or more against the width run at the same step, did nothing at 50.4% or under, and is a small gain in between.
 
 **The reference: the base's threefold drop (R226, 3e-5 from 28,800M) on the new averages.** The first rule came from R226's 80M averages. A
 400M average gives a network at 1e-4 about a point and one at 3e-5 nothing visible
@@ -26,7 +25,7 @@ matches were played earlier, their report records no chance mode):
 | at 30,400M (+1,600M, the same step) | 51.4% | 50.3% +- 0.63 | 51.6 / 49.0 |
 | at 31,200M (+2,400M, the base 800M behind) | 52.5% | 51.7% +- 0.63 | 52.5 / 50.9 |
 
-At equal steps the threefold drop is no longer distinguishable from no gain. The second row is at the branch's own final distance,
+The 51.0% bar sits between the two figures. At equal steps the threefold drop is no longer distinguishable from no gain. The second row is at the branch's own final distance,
 +2,400M, but the base has no steps past 30,400M, so it equals an equal-step figure only if the base would have stood still for 800M. Each fall
 from the 80M column (1.1 and 0.7 points) is within the noise of two matches; both have the expected sign.
 

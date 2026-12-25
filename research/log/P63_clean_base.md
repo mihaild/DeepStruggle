@@ -197,6 +197,19 @@ points ahead of the base at the same step (about 2 and 2.9 standard errors of th
   step that will level off -- a lower rate settles the weights much as averaging snapshots does -- or a slope
   restored; the arm ended at 30,400M with its states kept.
 
+**Correction (2026-12-25): these are 80M averages, and longer ones take back part of the lead.** A 400M average gives a network at 1e-4 about
+a point and one at 3e-5 nothing visible ([`E9_long_weight_averages.md`](E9_long_weight_averages.md)). Both sides replayed on 400M averages,
+2,000 deals a side, keyed chance, against the base's last network (30,400M):
+
+| R226 | 80M averages | 400M averages |
+|:---|---:|---:|
+| at 30,400M (+1,600M, the same step) | 51.4% | 50.3% ± 0.63 |
+| at 31,200M (+2,400M, the base 800M behind) | 52.5% | 51.7% ± 0.63 |
+
+At equal steps the drop is no longer distinguishable from no gain, so do not quote the +19 Elo as what the lower rate itself adds. That
+figure is another comparison (against the base's 28,800M average, 52.8%) and was not replayed; each fall in the table is within the noise of
+two matches, so how much of the gain was averaging is not settled either.
+
 **Continued in place toward 40,000M (owner, 2026-12-12): a step, not a slope.** The running session's reads, the
 arm's 80M SWA at each step, greedy, 2,000 deals a side against the base's networks:
 

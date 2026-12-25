@@ -42,7 +42,8 @@ the same step; 52.5% at +2,400M; 52.7-53.7% after it.
 1. **How much of the drop's gain an average recovers at 1e-4:** about a third to a half of the 2.5 points at +2,400M (0.9 over the three
    windows, 1.2 for the best). The errors allow anything from almost nothing to nearly all of it.
 2. **What is left at 3e-5:** nothing visible, 0.3 ± 0.5 points; more than about 1.3 is unlikely. So the two look like the same gain and
-   not two that add up, though no average was played against R226 itself.
+   not two that add up. Played directly on 2026-12-25, 400M averages for both: R226 reads 50.3% ± 0.63 at the same step and
+   51.7% ± 0.63 at +2,400M ([`E9_wide_rate_drop.md`](E9_wide_rate_drop.md)).
 
 ## Checks before the matches
 
