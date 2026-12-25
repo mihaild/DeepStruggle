@@ -40,4 +40,12 @@ for the arm's smoke also the two widths and `--resume-widen`.
 
 ## Reads
 
-None yet: 800M, 1,600M and 2,400M of each branch.
+80M SWAs, greedy, keyed chance, 1,000 deals a side. The base's own row is its 30,320-30,400M SWA in earlier matches.
+
+| | against the base's last SWA | J1's best | B6's soup | R185 | turn per 10M steps |
+|:---|---:|---:|---:|---:|---:|
+| base, 30,400M | | 71.1% | 63.6% | 52.6% | 0.4-0.7° |
+| control, +800M | 43.1% ± 0.92 (US 40.8, USSR 45.5) | 64.7% | 57.7% | 47.5% | 1.8-2.8° |
+
+**Control, +800M.** The expected dip: about 48 Elo under the base. Training is steady (explained variance 0.867, value loss 0.085,
+entropy 0.91, US win rate 48.5% over the last 100M). The scaled norms have grown 6-15% since +45M and the turn has hardly moved.
