@@ -46,6 +46,11 @@ for the arm's smoke also the two widths and `--resume-widen`.
 |:---|---:|---:|---:|---:|---:|
 | base, 30,400M | | 71.1% | 63.6% | 52.6% | 0.4-0.7° |
 | control, +800M | 43.1% ± 0.92 (US 40.8, USSR 45.5) | 64.7% | 57.7% | 47.5% | 1.8-2.8° |
+| control, +1,600M | 44.6% ± 0.91 (US 43.4, USSR 45.8) | 65.1% | 59.0% | 48.9% | 1.7-2.6° |
 
 **Control, +800M.** The expected dip: about 48 Elo under the base. Training is steady (explained variance 0.867, value loss 0.085,
 entropy 0.91, US win rate 48.5% over the last 100M). The scaled norms have grown 6-15% since +45M and the turn has hardly moved.
+
+**Control, +1,600M.** Up against all four opponents by 0.4 to 1.5 points, each within about one standard error of the difference: at
+most a slow recovery, about 38 Elo under the base. Training steady (explained variance 0.867, value loss 0.085, entropy 0.90, US win
+rate 48.2%).
