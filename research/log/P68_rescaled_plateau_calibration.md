@@ -33,10 +33,10 @@ from a median of 0.11 to 0.30, at most 0.58, so the clip at 1.0 never acted.
 | | run | launched |
 |:---|:---|:---|
 | control | `E9-A48-R219-S45@30400M+A52-R229` | 2026-12-24 23:57 UTC |
-| arm | `E9-A48-R219-S45@30400M+A55-R229` | when the control ends |
+| arm | `E9-A48-R219-S45@30400M+A55-R229` | 2026-12-25 13:12 UTC |
 
 Against the base, `launch_flags.py --diff` prints the rescale, `leaky_stop` (the view the base was trained in) and the run length;
-for the arm's smoke also the two widths and `--resume-widen`.
+for the arm also the two widths and `--resume-widen`.
 
 ## Reads
 
@@ -47,6 +47,7 @@ for the arm's smoke also the two widths and `--resume-widen`.
 | base, 30,400M | | 71.1% | 63.6% | 52.6% | 0.4-0.7° |
 | control, +800M | 43.1% ± 0.92 (US 40.8, USSR 45.5) | 64.7% | 57.7% | 47.5% | 1.8-2.8° |
 | control, +1,600M | 44.6% ± 0.91 (US 43.4, USSR 45.8) | 65.1% | 59.0% | 48.9% | 1.7-2.6° |
+| control, +2,400M | 44.2% ± 0.89 (US 43.5, USSR 44.8) | 65.9% | 58.4% | 49.4% | 1.6-2.4° |
 
 **Control, +800M.** The expected dip: about 48 Elo under the base. Training is steady (explained variance 0.867, value loss 0.085,
 entropy 0.91, US win rate 48.5% over the last 100M). The scaled norms have grown 6-15% since +45M and the turn has hardly moved.
@@ -54,3 +55,7 @@ entropy 0.91, US win rate 48.5% over the last 100M). The scaled norms have grown
 **Control, +1,600M.** Up against all four opponents by 0.4 to 1.5 points, each within about one standard error of the difference: at
 most a slow recovery, about 38 Elo under the base. Training steady (explained variance 0.867, value loss 0.085, entropy 0.90, US win
 rate 48.2%).
+
+**Control, +2,400M: no recovery beyond noise.** 43.1, 44.6 and 44.2% against the base's last SWA, about 40 Elo under it: restoring the step
+does not by itself move the plateau, and at a constant 1e-4 costs strength for at least 2,400M. Explained variance 0.869, value loss
+0.084, entropy 0.90, US win rate 47.9%. The scaled norms are up 17-44% since +45M and the turn is down by 5-24%.

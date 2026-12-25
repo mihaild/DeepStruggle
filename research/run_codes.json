@@ -1501,6 +1501,40 @@
     "ladder_token_chunk": 4096,
     "ladder_token_compile": true
    }
+  },
+  "A55": {
+   "description": "A48 at A51's widths (grouped projections 512, fusion trunk 960), grown in place, seen as the base trained it (+ leaky_stop): the widened arm of P68's calibration on width (owner, 2026-12-24).",
+   "first": "E9-A48-R219-S45@30400M+A55-R229_20261225_131220",
+   "flags": {
+    "arch": "ladder",
+    "ladder_input_mode": "grouped",
+    "ladder_aggregation": "flatten",
+    "ladder_entity_dim": 16,
+    "ladder_entity_proj_dim": 512,
+    "ladder_card_self_attention": false,
+    "ladder_cross_attention": false,
+    "ladder_head_entities": "country",
+    "ladder_head_center": true,
+    "ladder_hidden_dim": 960,
+    "ladder_res_blocks": 0,
+    "ladder_card_lookup": false,
+    "ladder_card_lookup_heads": 0,
+    "ladder_card_lookup_dim": 0,
+    "ladder_card_lookup_identity_dim": 0,
+    "ladder_branch_head": true,
+    "ladder_play_mode_head": true,
+    "ladder_side_nets": true,
+    "per_entity_heads": 64,
+    "drop_static": true,
+    "obs_features": [
+     "headline_reveal",
+     "uncapped_deficit",
+     "honest_context",
+     "relative_effects",
+     "own_known",
+     "leaky_stop"
+    ]
+   }
   }
  },
  "recipes": {
@@ -5799,7 +5833,8 @@
   "E9-A52-R227-S45_20261215_174052": "E9-A52-R227-S45",
   "E9-A53-R219-S45_20261216_084126": "E9-A53-R219-S45",
   "E9-A54-R228-S45_20261222_143203": "E9-A54-R228-S45",
-  "E9-A48-R219-S45@30400M+A52-R229_20261224_235744": "E9-A48-R219-S45@30400M+A52-R229"
+  "E9-A48-R219-S45@30400M+A52-R229_20261224_235744": "E9-A48-R219-S45@30400M+A52-R229",
+  "E9-A48-R219-S45@30400M+A55-R229_20261225_131220": "E9-A48-R219-S45@30400M+A55-R229"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
