@@ -59,3 +59,39 @@ rate 48.2%).
 **Control, +2,400M: no recovery beyond noise.** 43.1, 44.6 and 44.2% against the base's last SWA, about 40 Elo under it: restoring the step
 does not by itself move the plateau, and at a constant 1e-4 costs strength for at least 2,400M. Explained variance 0.869, value loss
 0.084, entropy 0.90, US win rate 47.9%. The scaled norms are up 17-44% since +45M and the turn is down by 3-25%.
+
+**Arm, +45M: healthy, the same as the control.** KL 0.0029 against 0.0029, clip fraction 4.7% against 4.9%, value loss 0.0855 against
+0.0856, explained variance 0.866 against 0.864, US win rate 48.4% against 47.6%.
+
+## The widening's copies do not separate (2026-12-25)
+
+`--resume-widen` gives each new unit an old unit's incoming weights and splits the old outgoing weight between the two, 1% apart
+(`SPLIT` in `ai/models/grow.py`). The two then see nearly the same gradient and move together. Median angle between a unit's
+incoming weights and its copy's, US network, beside the units' own turn since the first snapshot:
+
+| | board | card | fusion | own turn |
+|:---|---:|---:|---:|---:|
+| arm, 30,450M | 0.061° | 0.054° | 0.080° | 3.8-5.2° |
+| arm, 30,660M | 0.127° | 0.113° | 0.174° | 8.2-10.5° |
+| December's width probe (A51), its end, 2,400M steps in | 0.032° | 0.025° | 0.035° | 1.8-2.6° |
+
+So neither network has made use of its extra units. The December probe's level result (51.5, 49.2, 51.1%;
+[`P63_clean_base.md`](P63_clean_base.md)) does not show that a plateau branch fails to use width, and no longer supports P68's premise
+that small steps made it a false negative.
+
+**Ways to widen, on the CPU** (trainer, from the rescaled 30,400M state; scratch code, nothing in the repo changed). Every form below
+computes the old function at the start (float64, relative difference under 5e-15). Random new units with zero outgoing weights do not
+(up to 0.70): they change the LayerNorm's mean and variance. "Mixed units" repair that: the new rows are Q W, Q a random
+orthogonal matrix that keeps the all-ones vector, with zero outgoing weights.
+
+| | steps | copies apart (board / card / fusion) | layer's turn, at step 48 or 176 | largest gradient norm | KL, US, last iteration | clip fraction, last iteration |
+|:---|---:|---:|---:|---:|---:|---:|
+| split 0.01 (now) | 64 | 0.005 / 0.004 / 0.007° | 0.38 / 0.29 / 0.48° | 0.37 | 0.0011 | 4.7% |
+| split 1 | 64 | 0.35 / 0.32 / 0.45° | 0.39 / 0.31 / 0.46° | 0.41 | 0.0011 | 4.8% |
+| split 3 | 64 | 0.91 / 0.80 / 0.72° | 0.49 / 0.39 / 0.38° | 1.00 | 0.0022 | 8.5% |
+| split 1 | 192 | 0.75 / 0.66 / 0.88° | 0.93 / 0.75 / 1.00° | 0.55 | 0.0012 | 5.0% |
+| mixed units | 192 | not copies | 2.08 / 1.81 / 1.64° | 1.88 | 0.0019 | 7.9% |
+
+Split 1 separates the copies at about the rate the layers turn and trains like the present form. The mixed units turn faster (new
+units 2.2-2.8°, old 0.7-0.9°) and are rougher on training; their outgoing weights are 0.5-2% of the old units' after 192 steps, so
+they do little yet. Whether to stop the arm and relaunch it with split 1 is the owner's decision; until then it runs on.
