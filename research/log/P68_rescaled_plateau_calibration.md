@@ -94,4 +94,24 @@ orthogonal matrix that keeps the all-ones vector, with zero outgoing weights.
 
 Split 1 separates the copies at about the rate the layers turn and trains like the present form. The mixed units turn faster (new
 units 2.2-2.8°, old 0.7-0.9°) and are rougher on training; their outgoing weights are 0.5-2% of the old units' after 192 steps, so
-they do little yet. Whether to stop the arm and relaunch it with split 1 is the owner's decision; until then it runs on.
+they do little yet. Split 1 was chosen.
+
+## The widened arm stopped, and the un-rescaled one launched first (2026-12-25)
+
+The arm (`E9-A48-R219-S45@30400M+A55-R229`) was stopped on the owner's word at about 30,810M, before its first read. It is void for
+the calibration: its copies were 0.1-0.2° apart, so it tested the old width. The folder is kept.
+
+`--resume-widen-split` now sets the split, 1.0 by default; runs recorded before it are read as 0.01. A size other than 0.01 is
+part of the recipe's code. At 1.0 about 29% of the weights cannot be split unevenly and still sum exactly in float32, and are split
+evenly (the CPU test above included them); the other 71% separate the copies.
+
+**Arm U, launched 14:38 UTC: `E9-A48-R219-S45@30400M+A55-R230`** (R230 = R219 with the split at 1.0). The owner asked for the new
+widening without the rescale first. It is the base's 30,400M state widened to 512 / 960, nothing rescaled, at the schedule's constant
+1e-4, for 2,400M steps. Reads at +800, +1,600 and +2,400M: against the base's last SWA (2,000 deals a side, keyed chance), J1's best,
+B6's soup and R185, with the angle between the copies beside the units' own turn. No continued base exists to pair it with, so the
+pre-registered rule, written for the rescaled pair, does not apply to it as it stands.
+
+GPU smoke, 8M steps: KL 0.0016 against the base's 0.0014 over its last 45M, clip fraction 1.5% against 1.4%, explained variance 0.875
+against 0.878, 101,000 steps/s against 117,000.
+
+The rescaled arm with the new split comes after it, against the finished control, under the rule as registered.
