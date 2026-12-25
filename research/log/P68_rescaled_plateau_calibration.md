@@ -58,4 +58,4 @@ rate 48.2%).
 
 **Control, +2,400M: no recovery beyond noise.** 43.1, 44.6 and 44.2% against the base's last SWA, about 40 Elo under it: restoring the step
 does not by itself move the plateau, and at a constant 1e-4 costs strength for at least 2,400M. Explained variance 0.869, value loss
-0.084, entropy 0.90, US win rate 47.9%. The scaled norms are up 17-44% since +45M and the turn is down by 5-24%.
+0.084, entropy 0.90, US win rate 47.9%. The scaled norms are up 17-44% since +45M and the turn is down by 3-25%.
