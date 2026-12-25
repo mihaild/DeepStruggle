@@ -109,7 +109,8 @@ graph TD
 │   │                           # coldwar_net_v2.py (V2 + ColdWarNetMLP), coldwar_net.py (V1),
 │   │                           # kept so older checkpoints load; grow.py (in-place widening of
 │   │                           # the projections and the fusion trunk, --resume-widen, each
-│   │                           # side's network alike; the token / sphere / macro growers);
+│   │                           # side's network alike, --resume-widen-split the size that
+│   │                           # separates the copies; the token / sphere / macro growers);
 │   │                           # rescale.py (--resume-rescale-norms-from: every Linear a LayerNorm
 │   │                           # follows scaled back to its norm in an earlier snapshot, with its
 │   │                           # Adam moments -- same function, larger turn per step);

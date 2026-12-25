@@ -454,6 +454,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "under --ladder-side-nets -- without changing what it plays (each unit copied, its "
                              "readers splitting the old weight exactly across the copies, asymmetrically from --seed; "
                              "ai/models/grow.py) and continue.")
+    parser.add_argument("--resume-widen-split", type=float, default=None, metavar="SIZE",
+                        help="With --resume-widen: the relative size of the asymmetric split (default 1.0). It decides "
+                             "whether the copies separate: at 0.01, every widening's before 2026-12-25, their gradients "
+                             "point the same way and Adam moves them together, so the added width goes unused (P68).")
     parser.add_argument("--resume-grow-sphere", action="store_true", default=False,
                         help="With --resume (P39 arm 6): the model has a --ladder-sphere-carry-norm trunk the state "
                              "lacks; insert it at the identity (every alpha 0), so the network plays what it did, "
@@ -2069,6 +2073,7 @@ def main():
             searched_opponent_max_wait=args.searched_opponent_max_wait,
             resume_weights=args.resume_weights,
             resume_widen=args.resume_widen,
+            resume_widen_split=args.resume_widen_split,
             resume_grow_tokens=args.resume_grow_tokens,
             resume_add_rules=args.resume_add_rules,
             resume_add_features=args.resume_add_features,

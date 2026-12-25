@@ -296,9 +296,12 @@ and reads windows (`--window-steps`) with their win/loss base rates beside each 
   the trunk, and side-split networks). Each unit is copied with its incoming weights, and every layer
   reading it -- the fusion layer for the projections; the policy, value, DEFCON-risk, `pe_trunk`,
   branch, play-mode and training-only heads for the trunk -- splits the old weight across the copies
-  asymmetrically (relative 1e-2, seeded by `--seed` and the tensor's name), the shares summing to it
-  exactly, so the function is unchanged (float64: rounding only) and the copies separate as they
-  train (`ai/models/grow.py`). The network, pi_ref, an `--ema-weights` average, a head-L2 theta_0 and
+  asymmetrically (`--resume-widen-split`, relative 1.0 by default, seeded by `--seed` and the tensor's
+  name), the shares summing to it exactly, so the function is unchanged (float64: rounding only).
+  **The size decides whether the added width is used** (P68, 2026-12-25): at 1e-2, every widening's
+  before then, the copies' gradients point the same way and Adam moves them together (0.1-0.2 degrees
+  apart after 410M steps, the units themselves turned 8-10); at 1.0 they separate about as fast as the
+  units turn (`ai/models/grow.py`). A size other than 1e-2 is part of the recipe's code. The network, pi_ref, an `--ema-weights` average, a head-L2 theta_0 and
   the Adam moments are widened alike, every side's network of `--ladder-side-nets` (and
   `--ladder-side-heads`' USSR head copies) too. Under `--mup` the widened matrices take muP's rates for
   their new fan-in (the trunk's readers half the per-element rate at 2x). E.g. R226's state into

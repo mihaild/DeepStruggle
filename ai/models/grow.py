@@ -17,12 +17,23 @@ first `hidden_dim` columns; the rest is the active-card vector), the value heads
 
 Symmetry breaking is exact: copies with identical incoming weights and identical outgoing shares would get identical
 gradients and never separate, so the outgoing weight of old unit i on reader row r is split ASYMMETRICALLY, copy m
-taking w * (1 + d_rim) / k with the d_rim summing to zero over the copies (relative size `SPLIT`, from a generator
-seeded by the run's seed and the tensor's name). The activations are identical, so the reader's sum is exact at step 0
+taking w * (1 + d_rim) / k with the d_rim summing to zero over the copies (relative size `split`, by default `SPLIT`,
+--resume-widen-split; from a generator seeded by the run's seed and the tensor's name). The activations are identical, so the reader's sum is exact at step 0
 -- in float32 storage too: the last copy takes the old weight less the others, and wherever that remainder is not a
 float32 the element is split evenly, which is exact for a power-of-two k -- while the copies receive gradients that are
-not multiples of each other (a per-element share), so Adam moves them apart. Before 2026-12-14 the projection copies
-were separated by zero-sum noise on their incoming weights instead, which moved the output at second order.
+not multiples of each other (a per-element share).
+
+HOW FAR apart those gradients point is the split's size, and it decides whether the added width is used at all (P68,
+2026-12-25). At 1e-2, the size until then, the copies' gradients were ~0.5 degrees apart, and Adam, which takes the
+direction and not the size, moved the copies together: after 410M steps the P68 arm's copies were 0.1-0.2 degrees apart
+while the units themselves had turned 8-10, and the width probe A51's 0.03 at its end -- a network of the old width. At
+1.0 the gradients are 27-41 degrees apart, and in 192 steps the copies separated about as far as the units turned
+(research/log/P68_rescaled_plateau_calibration.md). A share that is the same for every reader (a : 1 - a) would scale one
+copy's gradient against the other's and separate nothing under Adam, whatever a. At 1.0 about 29% of the elements fall to
+the even split of the exactness rule above; the rest separate the copies.
+
+Before 2026-12-14 the projection copies were separated by zero-sum noise on their incoming weights instead, which moved
+the output at second order.
 
 Adam's moments follow the gradients: a copy's incoming weights and LayerNorm parameters see ~1/k of the old unit's
 gradient (its outgoing share is ~1/k), so their first moment is scaled by 1/k and the second by 1/k^2, which keeps each
@@ -36,6 +47,7 @@ are refused (their streams would widen too), as are card lookup and token layers
 
 from __future__ import annotations
 
+import math
 import zlib
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -56,8 +68,11 @@ TRUNK_READERS: Tuple[str, ...] = tuple(h.name for h in HEADS if not h.entity and
 #: Modules that read the trunk or the projections in a way the widening does not define.
 _REFUSED_TRUNK = ("res_blocks.", "trunk_norm.", "sphere.")
 _REFUSED_PROJ = ("cl_", "tok_")
-#: The asymmetric split's relative size: copy m of an outgoing weight w is w * (1 + d_m) / k, d_m ~ SPLIT, sum d_m = 0.
-SPLIT = 1e-2
+#: The asymmetric split's default relative size: copy m of an outgoing weight w is w * (1 + d_m) / k, d_m ~ SPLIT, sum d_m
+#: = 0. Order 1, so the copies' gradients differ in direction; SPLIT_BEFORE_RECORDED is what every widening before
+#: --resume-widen-split (2026-12-25) used, whose copies do not separate (module docstring).
+SPLIT = 1.0
+SPLIT_BEFORE_RECORDED = 1e-2
 
 
 def net_prefixes(sd: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -175,6 +190,8 @@ def widen_state_dict(sd: Mapping[str, torch.Tensor], k_proj: int, k_trunk: int =
     """
     if k_proj < 1 or k_trunk < 1:
         raise ValueError("the widening factors must be >= 1")
+    if not (math.isfinite(split) and split > 0):
+        raise ValueError(f"the split's relative size must be a positive number, not {split}: equal shares never separate")
     out = {name: t.clone() for name, t in sd.items()}
     if k_proj == 1 and k_trunk == 1:
         return out

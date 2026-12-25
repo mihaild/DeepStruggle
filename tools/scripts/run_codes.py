@@ -47,6 +47,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from tools.scripts import launch_flags as lf  # noqa: E402
+from ai.models.grow import SPLIT_BEFORE_RECORDED  # noqa: E402
 from ai.training.run_name import (LEGACY_RUN_NAME_RE, RunNameError, RunPath, is_run_name,  # noqa: E402
                                   parse_label, parse_run_name)
 from tools.lib.data_root import checkpoints_dir  # noqa: E402
@@ -78,7 +79,7 @@ BOOKKEEPING = frozenset({
     "distill_epochs", "distill_lr", "bc_epochs", "curriculum_switch_fraction", "no_cuda_graphs",
     # the rollout's host copies: the same rows bit for bit, the wall clock only
     "no_fast_host_copies",
-    "merged_influence", "obs_rules", "new_directory", "turn_credit_workers", "search_workers", "resume_widen", "resume_grow_sphere",
+    "merged_influence", "obs_rules", "new_directory", "turn_credit_workers", "search_workers", "resume_widen", "resume_widen_split", "resume_grow_sphere",
     "resume_grow_tokens", "resume_add_rules", "resume_add_features",
     # a value fit's shape change: the network it builds is recorded as ladder_config, the A code's
     "value_arch", "policy_arch",
@@ -358,6 +359,12 @@ def recipe_sig(r: Run, overrides: Dict[str, Any]) -> Dict[str, Any]:
         m = re.search(r"snapshot_(\d+)steps\.pt$", p)
         if _run_of(p) in lineage and m:
             sig["resume_rescale_norms_from"] = f"<this lineage's snapshot at {round(int(m.group(1)) / 1e6)}M>"
+    # P68: how far apart a widening's copies start, which decides whether the width is used. Read where the run branched (a
+    # continuation in place does not widen again); the size every widening before the setting used is left out, so their
+    # codes stay.
+    first = (r.meta.get("legs") or [r.meta])[0]
+    if first.get("resume_widen") and first.get("resume_widen_split") not in (None, SPLIT_BEFORE_RECORDED):
+        sig["resume_widen_split"] = first["resume_widen_split"]
     note = overrides.get(r.dir, {}).get("recipe_note")
     if note:
         sig["_note"] = note

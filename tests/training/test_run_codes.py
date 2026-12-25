@@ -242,3 +242,19 @@ def test_a_resume_source_takes_every_form_resume_does() -> None:
     b = "/data/E8-A8-R102-S44@15210M+R108_20261103_195850"
     assert rc._resume_source(b) == (b, "resume_state.pt")
     assert rc._resume_source(f"{b}/resume_15610019840steps.pt") == (b, "resume_15610019840steps.pt")
+
+
+def test_a_widenings_split_is_the_recipes_unless_it_is_the_old_one(tmp_path: Any) -> None:
+    """P68: the size that separates the copies names a recipe of its own, read where the run branched; every widening
+    before it was a setting keeps its code, and a continuation in place (which widens nothing) keeps the run's."""
+    def sig(**legs_first: Any) -> Dict[str, Any]:
+        d = tmp_path / f"E9-A1-R1-S45_2026122{len(os.listdir(tmp_path))}_000000"
+        d.mkdir()
+        meta: Dict[str, Any] = {"run_name": "E9-A1-R1-S45", "seed": 45}
+        (d / "metadata.json").write_text(json.dumps({**meta, "legs": [{**meta, **legs_first}, meta]}))
+        return rc.recipe_sig(rc.Run(str(d), json.loads((d / "metadata.json").read_text()), rc.lf.non_default(str(d))), {})
+    plain = sig()
+    assert "resume_widen_split" not in plain
+    assert sig(resume_widen=True) == plain                                 # recorded before the setting: 0.01
+    assert sig(resume_widen=True, resume_widen_split=0.01) == plain
+    assert sig(resume_widen=True, resume_widen_split=1.0) == {**plain, "resume_widen_split": 1.0}

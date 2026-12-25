@@ -43,6 +43,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from ai.models.grow import SPLIT_BEFORE_RECORDED  # noqa: E402
 from ai.training.run_name import LEGACY_RUN_NAME_RE, is_run_name, parse_run_name  # noqa: E402
 from ai.training.generic_trainer import RULE_FEATURES, VIEW_RULE_FEATURES  # noqa: E402
 from ai.training.train import _ladder_config, build_parser  # noqa: E402
@@ -255,6 +256,8 @@ _BEFORE_RECORDED = {
     "resume_grow_sphere": lambda meta: False,
     # P68 (2026-12-24): no layer rescaled on resume before it existed.
     "resume_rescale_norms_from": lambda meta: None,
+    # P68 (2026-12-25): every widening before the split was a setting used 0.01 (ai/models/grow.py SPLIT_BEFORE_RECORDED).
+    "resume_widen_split": lambda meta: SPLIT_BEFORE_RECORDED if meta.get("resume_widen") else None,
     "mup_base_proj_dim": lambda meta: 256,
     "mup_base_hidden_dim": lambda meta: 480,
     "ema_weights": lambda meta: 0.0,
@@ -296,7 +299,7 @@ _BEFORE_RECORDED = {
 
 
 #: Settings of _BEFORE_RECORDED whose value before they were recorded is None (off), filled in all the same.
-_BEFORE_RECORDED_NONE = frozenset({"temperature_pairs"})
+_BEFORE_RECORDED_NONE = frozenset({"temperature_pairs", "resume_widen_split"})
 
 
 #: Defaults that changed at an engine epoch: {dest: (the first epoch with today's default, the default

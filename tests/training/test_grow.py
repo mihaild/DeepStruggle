@@ -13,7 +13,7 @@ import pytest
 import torch
 
 import ts_engine as ts
-from ai.models.grow import TRUNK_READERS, widen_factors, widen_optimizer_state, widen_state_dict
+from ai.models.grow import SPLIT, SPLIT_BEFORE_RECORDED, TRUNK_READERS, widen_factors, widen_optimizer_state, widen_state_dict
 from ai.models.ladder_net import LadderNet, create_ladder_net
 from ai.training.generic_trainer import load_resume_state
 
@@ -96,9 +96,47 @@ def test_widening_computes_the_same_function_in_float64(side: str, k_p: int, k_h
     assert _max_rel_diff(_outputs(old.double(), obs64, masks), _outputs(new.double(), obs64, masks)) < 1e-12
 
 
-def test_the_split_is_exact_in_storage_and_the_copies_differ() -> None:
+def _copies_gradient_angle(split: float) -> Dict[str, float]:
+    """Median angle (degrees) between the gradients of the two copies of a unit's incoming weights, by layer."""
+    old = _trained(16, 24, branch_head=True)
+    new = _net(32, 48, branch_head=True)
+    new.load_state_dict(widen_state_dict(old.state_dict(), 2, 2, seed=45, split=split))
+    obs, masks = _batch()
+    new = new.double()
+    logits, v_win, v_vp = new(obs.double(), masks)
+    (logits[torch.isfinite(logits)].clamp(-50, 50).square().sum() * 1e-3 + v_win.sum() + v_vp.sum()).backward()
+    out: Dict[str, float] = {}
+    params = dict(new.named_parameters())
+    for name in ("lad_board.0.weight", "lad_card.0.weight", "fusion_in.0.weight"):
+        g = params[name].grad
+        assert g is not None
+        n = g.shape[0] // 2
+        cos = torch.nn.functional.cosine_similarity(g[:n], g[n:], dim=1).clamp(-1, 1)
+        out[name] = float(torch.rad2deg(torch.arccos(cos)).median())
+    return out
+
+
+def test_the_default_split_gives_the_copies_gradients_of_their_own() -> None:
+    """Adam takes a gradient's direction, not its size, so copies whose gradients point the same way never separate and the
+    added width is not used (P68, 2026-12-25: every widening at 0.01)."""
+    assert SPLIT == 1.0
+    for name, angle in _copies_gradient_angle(SPLIT).items():
+        assert angle > 10.0, (name, angle)
+    for name, angle in _copies_gradient_angle(SPLIT_BEFORE_RECORDED).items():
+        assert angle < 2.0, (name, angle)
+
+
+def test_a_split_of_no_size_is_refused() -> None:
+    sd = _trained(16, 24).state_dict()
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="never separate"):
+            widen_state_dict(sd, 2, 2, seed=45, split=bad)
+
+
+@pytest.mark.parametrize("split", [SPLIT_BEFORE_RECORDED, SPLIT])
+def test_the_split_is_exact_in_storage_and_the_copies_differ(split: float) -> None:
     old = _trained(16, 24, side_nets=True, branch_head=True).state_dict()
-    new = widen_state_dict(old, 2, 2, seed=45)
+    new = widen_state_dict(old, 2, 2, seed=45, split=split)
     for pre in ("", "ussr_net."):
         # The trunk's copies: incoming weights, bias and LayerNorm identical, so their activations are.
         f_old, f_new = old[f"{pre}fusion_in.0.weight"], new[f"{pre}fusion_in.0.weight"]
@@ -120,7 +158,7 @@ def test_the_split_is_exact_in_storage_and_the_copies_differ() -> None:
             assert torch.equal(a.double() + b.double(), r_old[:, :24].double())
             assert not torch.equal(a, b)
             share = (a.double() / r_old[:, :24].double()).flatten()
-            assert float((share - 0.5).abs().max()) < 0.1           # ~0.5 * (1 +- 1e-2)
+            assert 0.05 * split < float((share - 0.5).abs().median()) < 0.5 * split     # ~0.5 * (1 +- split), some even
             assert torch.equal(r_new[:, 48:], r_old[:, 24:])
 
 

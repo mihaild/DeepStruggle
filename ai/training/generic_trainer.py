@@ -1958,7 +1958,7 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
                       grow_macro: bool = False, add_rules: int = 0,
                       seeds: Optional[Dict[str, Optional[int]]] = None,
                       skip_current_leg: bool = False,
-                      rescale_from: Optional[str] = None) -> Dict[str, Any]:
+                      rescale_from: Optional[str] = None, widen_split: float = SPLIT) -> Dict[str, Any]:
     """Restore a run in place and return where it left off.
 
     `seeds` are the *resuming* launch's seeds per stream (SEED_COMPONENTS, resolved: an override or `seed`); without
@@ -2068,12 +2068,12 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
         widened = []
         for key in ("model_state_dict", "reference_state_dict", "ema_state_dict"):
             if blob.get(key) is not None:
-                blob[key] = widen_state_dict(blob[key], k_p, k_h, seed=split_seed, stats=stats)
+                blob[key] = widen_state_dict(blob[key], k_p, k_h, seed=split_seed, split=widen_split, stats=stats)
                 widened.append({"model_state_dict": "network", "reference_state_dict": "pi_ref",
                                 "ema_state_dict": "EMA average"}[key])
         if blob.get("head_init_state"):
-            blob["head_init_state"] = widen_state_dict(blob["head_init_state"], k_p, k_h, seed=split_seed, dims=dims,
-                                                       stats=stats)
+            blob["head_init_state"] = widen_state_dict(blob["head_init_state"], k_p, k_h, seed=split_seed,
+                                                       split=widen_split, dims=dims, stats=stats)
             widened.append("head-L2 theta_0")
         if not fresh_optimizer:          # fix verification V-3: a fresh optimiser takes none of the saved state
             blob["optimizer_state_dict"] = widen_optimizer_state(blob["optimizer_state_dict"], names, saved_sd, k_p,
@@ -2083,7 +2083,7 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
         sides = f" in each of {len(dims)} side networks" if len(dims) > 1 else ""
         print(f"[resume widen] grouped projections {p} -> {p * k_p}, fusion trunk {h} -> {h * k_h}{sides} "
               f"({', '.join(widened)}): each unit copied with its incoming weights, every reader splitting the old "
-              f"outgoing weight asymmetrically across the copies (relative {SPLIT:g}, seed {split_seed}), the shares "
+              f"outgoing weight asymmetrically across the copies (relative {widen_split:g}, seed {split_seed}), the shares "
               f"summing to it exactly; the network computes what it did"
               + (f" -- {stats['inexact']} element(s) not exactly split in float32" if stats.get("inexact") else ""),
               flush=True)
@@ -2470,6 +2470,7 @@ def train_pipeline(
     searched_opponent_max_wait: int = 8,
     resume_weights: Optional[str] = None,
     resume_widen: bool = False,
+    resume_widen_split: Optional[float] = None,
     resume_grow_sphere: bool = False,
     resume_grow_tokens: bool = False,
     resume_add_rules: Optional[List[str]] = None,
@@ -3016,6 +3017,7 @@ def train_pipeline(
         "searched_opponent_max_wait": int(searched_opponent_max_wait),
         "resume_weights": resume_weights,
         "resume_widen": bool(resume_widen),
+        "resume_widen_split": (SPLIT if resume_widen_split is None else resume_widen_split) if resume_widen else None,
         "resume_grow_sphere": bool(resume_grow_sphere),
         "resume_grow_tokens": bool(resume_grow_tokens),
         "resume_add_rules": list(resume_add_rules or []),
@@ -4313,6 +4315,8 @@ def train_pipeline(
     resume_path = os.path.join(out_dir, RESUME_FILENAME)
     resumed_elapsed = 0.0
     _ema_state: Optional[Dict[str, Any]] = None
+    if resume_widen_split is not None and not (resume and resume_widen):
+        raise ValueError("--resume-widen-split sizes the split of --resume --resume-widen; give both")
     if resume_fresh_optimizer and not resume:
         raise ValueError("--resume-fresh-optimizer restarts a resumed run's optimiser; give --resume")
     if resume_reset_policy_head and not resume:
@@ -4335,6 +4339,7 @@ def train_pipeline(
             rescale_from = None
         state = load_resume_state(src, model, trainer, seed=seed, seeds=_launch_seeds,
                                   skip_current_leg=bool(in_place), widen=resume_widen,
+                                  widen_split=SPLIT if resume_widen_split is None else resume_widen_split,
                                   grow_tokens=resume_grow_tokens, reset_head=resume_reset_policy_head,
                                   fresh_optimizer=resume_fresh_optimizer,
                                   grow_sphere=resume_grow_sphere, grow_macro=grow_macro,
