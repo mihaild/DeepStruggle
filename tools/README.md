@@ -663,7 +663,7 @@ among themselves (anchor pinned), then everyone else against them held fixed. Ga
 player never move a main rating.
 
 ```bash
-PYTHONPATH=. python tools/leaderboard.py add-network <name> <file.pt> --description "..."   # --replace refuses new weights for a network with recorded pairings unless --rewrite-history
+PYTHONPATH=. python tools/leaderboard.py add-network <name> <file.pt> --description "..."   # an average's window is added to its description; --replace refuses new weights for a network with recorded pairings unless --rewrite-history
 PYTHONPATH=. python tools/leaderboard.py add-player '<name>~gumbel(sims=256,k=8)'   # --report, --replace
 tools/scripts/check_engine_fresh.sh && PYTHONPATH=.:build/release python tools/leaderboard_play.py \
   --epoch E9 --players '<player-id>' --games-per-side 1000    # --opponents ..., --round-robin, --base-seed
@@ -717,7 +717,8 @@ registered (`add-player <id> --replace --report <path>`).
 as `_models/<name>.pt`. `resume_*.pt`, `pool_*.pt`, `run.pid` and `snapshot_final.pt` stay local.
 An existing `.onnx` is reused only if its metadata names the `.pt`'s sha256 and this engine's
 fingerprint; otherwise it is re-exported.
-`.onnx` files go up only for the final plain snapshot, the final SWA, every file in
+`.onnx` files go up only for the final plain snapshot, the final SWA (the run's 400M average at its last
+step, `swa_<hi-400>-<hi>M.pt`; the nearest window when there is none, which it says), every file in
 `leaderboard/networks.json`, and every file given to `files`. After an upload, registered networks
 get their `hf` path -- commit that change. Needs a write token (`hf auth login` or `HF_TOKEN`).
 
@@ -730,7 +731,7 @@ PYTHONPATH=.:build/release python tools/publish_hf.py index      # rebuild model
 ```
 
 `models.json` is the repo's catalogue, rewritten by every publish: each `.onnx` with date, sha256
-and size, `default`, the model a workbench link that names none opens, and `default_search`, how it
+and size, for an average the steps it covers (`average_m`), `default`, the model a workbench link that names none opens, and `default_search`, how it
 plays when the link names no search (a workbench `search=` value). `default <onnx>` sets the model
 and keeps the search; `default --player` sets both to a leaderboard player's -- its network's `.onnx`
 and its search as the workbench plays it (`player_spec.workbench_search`) -- and the leaderboard page
@@ -1568,7 +1569,7 @@ tools/scripts/check_engine_fresh.sh && TRITON_CACHE_DIR=.triton_cache PYTHONPATH
 | `tools/scripts/watch_run.py` | the monitor for a launched run (progress, stalls, exit); a stale run.pid from a previous leg gets `--grace` to be replaced |
 | `tools/scripts/extract_side_net.py`, `tools/scripts/recombine_side_nets.py` (`tools/lib/side_nets.py`) | one side's network of a `--ladder-side-nets` (A39) state taken out alone, and put back. From a resume state: the side's weights, π_ref, Adam moments (mapped by name; one group, the launch's hyperparameters on load), counters and RNG, marked `side_only` -- write it beside its source as `side-<side>_resume_<steps>steps.pt`, and resume it without `--ladder-side-nets` (A8 for T1's flags) with `--opponent-lock-side <side> --opponent-frac 1.0 --update-learner-rows-only` (refused otherwise: `generic_trainer.check_side_only`), the A39 base as the fixed opponent. A seat-locked exploiter so never builds, runs or decays the other side (owner, 2026-11-26). `recombine_side_nets.py --side <s> --side-net <its snapshot/SWA> --base <A39 checkpoint>` gives an A39 checkpoint with the other side the base's bit for bit, for reads and the leaderboard |
 | `tools/scripts/combine_side_nets.py` (`tools/lib/side_nets.py`: `combine_sides`, `combine_resume`) | two single-side networks -- each side's specialist, trained alone from one A39 state -- put together as one A39 network with nothing of the base left (owner, 2026-12-10). `--us <US side> --ussr <USSR side> --base <the A39 state they came from> --output <out>`: two snapshots / SWAs give a checkpoint, then verified on positions of its own games on the CPU (`--verify-positions`, 400 per seat by default): every policy logit and value output equal, bit for bit, to each side's network at its seat, alone and in a batch of both seats. Two runs' resume states with the base's resume state give a resume state for `tools/train.py --resume`: each side's weights, π_ref and Adam moments and step counts its own run's (by name), the larger step count and iteration (both recorded in `combined_from`), each seat's entropy coefficient its side's, the US run's RNG streams (the seeds must agree), no opponent pool, `side_independent_update` on. Write it outside the specialists' run directories (one inside is read as that side alone, `side_only_of`). A run resumed from it has no name in the run grammar yet (two parents) |
-| `tools/scripts/average_weights.py` | uniform weight averages: a run's late snapshots give its **SWA**, branches of one state a **model soup**; a hyperspherical trunk's rows are projected back to unit norm after averaging (fix verification V-7.4) |
+| `tools/scripts/average_weights.py` | uniform weight averages: a run's snapshots over its last 400M steps (40; the standard window since 2026-12-25, 80M before) give its **SWA**, branches of one state a **model soup**; a hyperspherical trunk's rows are projected back to unit norm after averaging (fix verification V-7.4) |
 | `tools/scripts/checkpoint_report.py` | a network's behaviour report (`research/log/per_checkpoint/`), with its searched-leak census (`--leak`); its records carry the network's sha256, the engine fingerprint and the player, and `--load` refuses records that differ or carry none |
 | `tools/scripts/check_engine_fresh.sh` | exits 0 if the built engine matches the sources, else rebuilds and exits 1. Every CLI that produces numbers from the engine also calls `tools.lib.engine_fingerprint.require_fresh()` and exits with the reason on a stale or unstamped build |
 | `tools/scripts/check_doc_links.py` | every Markdown link and anchor, resolved the way Obsidian does |

@@ -56,7 +56,10 @@ K1 bank, 8,270 positions with a choice, against the run's own 80M average. Every
 
 The last single snapshot is 0.021 / 0.026 / 0.008 from its 80M average.
 
-## What using one would take (a proposal, nothing built)
+**Owner, 2026-12-25: reads and publishing switch to the 400M average**, from the next read on and for both networks of a pair
+([`../method/running_experiments.md`](../method/running_experiments.md)); the trainer's own evaluations stay on the live network.
+
+## What using one would take (written before the switch)
 
 * **Published and rated networks: re-average the snapshots.** They are all kept, so a 400M or 1,200M average is one command and a few
   seconds, with no change to training. `tools/publish_hf.py` would need a line: of two averages ending at the same step it takes the

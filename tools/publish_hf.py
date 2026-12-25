@@ -13,8 +13,9 @@ files (tools/export_onnx.py, verified against torch before one is written), and 
 snapshot every 10M steps, so only these get one, beside their `.pt`:
 
 * in a run directory: the final plain snapshot (the highest `snapshot_<N>steps.pt`), the
-  final SWA (the `swa_<lo>-<hi>M.pt` with the highest `hi`), and every file of it registered in
-  leaderboard/networks.json;
+  final SWA (of the `swa_<lo>-<hi>M.pt` with the highest `hi`, the standard 400M window; without
+  one, the widest that is narrower, else the narrowest that is wider), and every file of it
+  registered in leaderboard/networks.json;
 * every file given to `files` -- the soups and SWAs under `_models/`.
 
 Every other `.pt` goes up without one; `files` adds one later. `run` leaves out the resume and
@@ -23,8 +24,8 @@ size), `run.pid`, `snapshot_final.pt` (a copy named by no step: snapshots are al
 step), and any `.onnx` it did not select.
 
 Every publish also rewrites `models.json` at the repo root, in the same commit: each `.onnx` the
-repo holds with its commit date, sha256 and size, the default model -- the one a workbench link
-that names none opens -- and the default search, how it plays when the link names none (a `search=`
+repo holds with its commit date, sha256 and size (and, for an average, the steps it covers), the
+default model -- the one a workbench link that names none opens -- and the default search, how it plays when the link names none (a `search=`
 value, web/ui/src/analysis/rollout_spec.ts). `default <onnx>` sets the model and keeps the search;
 `default --player <id>` sets both to a leaderboard player's -- its network's .onnx, its search as
 the workbench plays it (player_spec.workbench_search) -- and the leaderboard page tags that player.
@@ -47,7 +48,7 @@ import json
 import os
 import re
 import sys
-from typing import Dict, List, Optional, Sequence, Set, Tuple, TypedDict
+from typing import Dict, List, NotRequired, Optional, Sequence, Set, Tuple, TypedDict
 
 import onnx
 from huggingface_hub import CommitOperationAdd, HfApi
@@ -55,6 +56,7 @@ from huggingface_hub.hf_api import RepoFile
 
 import ts_engine  # noqa: F401 -- the build require_fresh() checks before anything is exported
 from tools.export_onnx import ExportRefused, export
+from tools.lib.average_window import SWA_WINDOW_M, average_window
 from tools.lib.data_root import data_path
 from tools.lib.engine_fingerprint import fingerprint, require_fresh
 from tools.lib.jsonl import sha256_file
@@ -78,6 +80,8 @@ class ManifestEntry(TypedDict):
     date: str
     sha256: str
     size: int
+    #: An average of snapshots only: the steps it covers, [from, to] in millions, read from its name.
+    average_m: NotRequired[List[int]]
 
 
 class Manifest(TypedDict):
@@ -122,6 +126,19 @@ def leaderboard_files(run_dir: str) -> Set[str]:
     return out
 
 
+def final_swa(files: Sequence[str]) -> Optional[str]:
+    """A run's final SWA: of the averages ending at the highest step, the one over the standard window
+    (SWA_WINDOW_M); without one, the widest narrower one (a run averaged before the switch, or younger
+    than the window), else the narrowest wider one."""
+    spans = [(int(m.group(1)), int(m.group(2)), f) for f in files if (m := _SWA_RE.match(f))]
+    if not spans:
+        return None
+    last = max(hi for _, hi, _ in spans)
+    widths = {hi - lo: f for lo, hi, f in spans if hi == last}
+    narrower = [w for w in widths if w <= SWA_WINDOW_M]
+    return widths[max(narrower) if narrower else min(widths)]
+
+
 def onnx_selection(files: Sequence[str], registered: Set[str]) -> List[str]:
     """Which of a run directory's .pt files get an .onnx: the final plain snapshot, the final SWA,
     and the ones on the leaderboard."""
@@ -129,9 +146,9 @@ def onnx_selection(files: Sequence[str], registered: Set[str]) -> List[str]:
     steps = [(int(m.group(1)), f) for f in files if (m := _SNAPSHOT_RE.match(f))]
     if steps:
         chosen.add(max(steps)[1])
-    swas = [((int(m.group(2)), int(m.group(1))), f) for f in files if (m := _SWA_RE.match(f))]
-    if swas:
-        chosen.add(max(swas)[1])
+    swa = final_swa(files)
+    if swa is not None:
+        chosen.add(swa)
     return sorted(chosen)
 
 
@@ -212,6 +229,14 @@ def _hf_date(d: datetime.datetime) -> str:
     return d.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+def _with_window(e: ManifestEntry) -> ManifestEntry:
+    """The entry with the window of the average it is, if it is one."""
+    span = average_window(e["path"])
+    if span is not None:
+        e["average_m"] = list(span)
+    return e
+
+
 def manifest_entry(repo_file: str, local: str, date: datetime.datetime) -> ManifestEntry:
     return {"path": repo_file, "date": _hf_date(date), "sha256": sha256_file(os.path.realpath(local)),
             "size": os.path.getsize(os.path.realpath(local))}
@@ -244,6 +269,7 @@ def build_manifest(api: HfApi, repo: str, added: Sequence[ManifestEntry],
     entries: List[ManifestEntry] = [
         {"path": p, "date": dates.get(p, ""), "sha256": e.lfs.sha256 if e.lfs else "", "size": e.size}
         for p, e in existing.items()] + list(new.values())
+    entries = [_with_window(e) for e in entries]
     entries.sort(key=lambda e: (e["date"], e["path"]), reverse=True)
     current = _remote_json(api, repo, MANIFEST) if default is None or default_search is None else None
     if default is None:
@@ -301,6 +327,11 @@ def cmd_run(a: argparse.Namespace) -> int:
             if _excluded(n) or (n.endswith(".onnx") and rel not in keep_onnx):
                 continue
             uploads.append(rel)
+    swa = final_swa(weights)
+    span = average_window(swa) if swa else None
+    if span is not None and span[1] - span[0] != SWA_WINDOW_M:
+        print(f" note: the final SWA is {swa}, a {span[1] - span[0]}M window, not the standard {SWA_WINDOW_M}M "
+              f"(tools/scripts/average_weights.py makes one)")
     print(f" {rel_dir}/: {len(uploads)} files -- {len(weights)} weight files, ONNX for "
           f"{', '.join(with_onnx) or 'none'}")
     if api is not None:

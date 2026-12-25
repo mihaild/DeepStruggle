@@ -22,6 +22,7 @@ import sys
 from typing import List, Optional, Sequence, Set
 
 from tools.lib.data_root import data_root
+from tools.lib.average_window import average_window
 from tools.lib.jsonl import sha256_file
 from tools.lib.leaderboard import (Board, LeaderboardError, ROOT, fit_epoch, load, markdown_table,
                                    save_registry, site_data, validate, view)
@@ -121,7 +122,10 @@ def cmd_add_network(a: argparse.Namespace) -> int:
     # The path as given, not resolved: a name under data/checkpoints/_models/ is the readable
     # one, and the symlink it may be stays part of the record.
     rel = os.path.relpath(os.path.abspath(a.file), os.path.abspath(data_root()))
-    board.networks[a.name] = {"file": rel, "sha256": sha, "description": a.description,
+    span, description = average_window(rel), a.description
+    if span is not None and f"{span[1] - span[0]:,}M window" not in description:
+        description = f"{description.rstrip()} [average over {span[0]:,}-{span[1]:,}M, a {span[1] - span[0]:,}M window]"
+    board.networks[a.name] = {"file": rel, "sha256": sha, "description": description,
                               "old_names": list(a.old_name or []), "hf": a.hf, "report": a.report}
     problems = validate(board)
     if problems:

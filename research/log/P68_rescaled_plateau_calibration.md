@@ -40,7 +40,11 @@ for the arm also the two widths and `--resume-widen`.
 
 ## Reads
 
-80M SWAs, greedy, keyed chance, 1,000 deals a side. The base's own row is its 30,320-30,400M SWA in earlier matches.
+The control's rows: 80M SWAs, greedy, keyed chance, 1,000 deals a side. The base's own row is its 30,320-30,400M SWA in earlier matches.
+
+**From arm U on, 400M averages for both networks of a pair (owner, 2026-12-25, before U's first read):** U against the base's
+30,000-30,400M average, whose own figures at 1,000 deals a side are J1's best 71.6%, B6's soup 64.4%, R185 54.1%, and 50.9 / 49.1 by seat
+against itself. Those three opponents keep their recorded windows. The +800M read gives the 80M figures beside them; the rule for U keeps its thresholds.
 
 | | against the base's last SWA | J1's best | B6's soup | R185 | turn per 10M steps |
 |:---|---:|---:|---:|---:|---:|

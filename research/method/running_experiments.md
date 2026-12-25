@@ -9,8 +9,14 @@ healthy run, `launch_flags.py --diff`, the opponent pool) is `CLAUDE.md`'s invar
 ## How to rate an arm
 
 * **Measure twice (owner, 2026-09-29):** the late snapshots against the pinned panel, and the SWA of
-  the last 80M (`tools/scripts/average_weights.py`, one snapshot per 10M). SWAs are an evaluation
-  device; averaging (`--ema-weights`) stays out of training.
+  the last 400M steps (`tools/scripts/average_weights.py`, 40 snapshots, one per 10M). SWAs are an
+  evaluation device; averaging (`--ema-weights`) stays out of training.
+* **The window is 400M since 2026-12-25 (owner), 80M before**
+  ([`../log/E9_long_weight_averages.md`](../log/E9_long_weight_averages.md): about 1 point at a rate of
+  1e-4). **Both networks of a pair get the same window**, so a reference run is averaged again; the fixed
+  yardsticks (J1's best, B6's soup, R185) and the leaderboard's networks keep their recorded ones. A run
+  younger than 400M averages what it has, and the read says so. The first read of a series after the switch
+  gives the 80M figure beside the 400M one.
 * **Accept per seat against the control's own self-play rate in that seat** (owner, amended
   2026-09-29): significantly above the bar in at least one seat and not significantly below it in
   the other. A raw head-to-head seat rate means nothing: the US seat scores ~45–46% in greedy

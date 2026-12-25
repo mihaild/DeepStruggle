@@ -14,7 +14,9 @@ import numpy as np
 import pytest
 from huggingface_hub.hf_api import RepoFile
 
+import tools.leaderboard as leaderboard_cli
 import tools.publish_hf as publish
+from tools.lib.average_window import average_window
 from tools.lib import engine_behaviour
 from tools.lib import leaderboard as lb
 from tools.lib.player_agent import search_spec_config
@@ -513,6 +515,43 @@ def test_only_the_final_snapshot_the_final_swa_and_leaderboard_files_get_an_onnx
     assert publish.onnx_selection(["snapshot_5steps.pt"], set()) == ["snapshot_5steps.pt"]
 
 
+def test_the_final_swa_is_the_standard_window_at_the_last_step() -> None:
+    """Of the averages ending at the last step, the 400M one (owner, 2026-12-25), whatever else ends there."""
+    old, std, wide = "swa_30320-30400M.pt", "swa_30000-30400M.pt", "swa_28000-30400M.pt"
+    assert publish.final_swa([old, std, wide]) == std
+    assert publish.final_swa([wide, std, "swa_29600-30000M.pt"]) == std
+    # No standard window at the last step: the widest narrower one, else the narrowest wider one.
+    assert publish.final_swa([old, "swa_30100-30400M.pt", wide]) == "swa_30100-30400M.pt"
+    assert publish.final_swa([wide, "swa_29200-30400M.pt"]) == "swa_29200-30400M.pt"
+    assert publish.final_swa(["swa_29600-30000M.pt", old]) == old
+    assert publish.final_swa(["snapshot_5steps.pt"]) is None
+
+
+def test_a_registered_average_states_its_window(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """add-network adds the window to an average's description, once, and nothing to a snapshot's."""
+    saved: List[lb.Board] = []
+    board = lb.load()
+    monkeypatch.setattr(leaderboard_cli, "data_root", lambda: str(tmp_path))
+    monkeypatch.setattr(leaderboard_cli, "_checked_board", lambda: board)
+    monkeypatch.setattr(leaderboard_cli, "validate", lambda _: [])
+    monkeypatch.setattr(leaderboard_cli, "save_registry", saved.append)
+    said = "x [average over 600-1,000M, a 400M window]"
+    for name, file, description, want in (("w1", "swa_600-1000M.pt", "x", said), ("w2", "swa_600-1000M.pt", said, said),
+                                          ("w3", "snapshot_1000steps.pt", "x", "x")):
+        (tmp_path / file).write_bytes(b"x")
+        assert leaderboard_cli.main(["add-network", name, str(tmp_path / file), "--description", description]) == 0
+        assert board.networks[name]["description"] == want
+    assert len(saved) == 3
+
+
+def test_an_averages_window_is_read_from_its_name() -> None:
+    assert average_window("run/swa_30000-30400M.onnx") == (30000, 30400)
+    assert average_window("_models/E7-A4-R1-S44@4390M+(S44,45,46)@4720..4800M.pt") == (4720, 4800)
+    assert average_window("E9-A48-R219-S45@28800M+R226@39600..40000M") == (39600, 40000)
+    for plain in ("run/snapshot_30400053248steps.pt", "E7-A4-R1-S44@4800M", "_models/N@1M+(S1,2)@2M.pt"):
+        assert average_window(plain) is None
+
+
 def test_snapshot_final_is_never_published_and_never_registered(tmp_path: pathlib.Path) -> None:
     """Snapshots are referred to by step; `snapshot_final.pt` is a copy that names none."""
     assert publish._excluded("snapshot_final.pt") and publish._excluded("snapshot_final.onnx")
@@ -742,6 +781,10 @@ def test_the_default_search_is_kept_until_a_default_names_one(tmp_path: pathlib.
     assert (m["default"], m["default_search"]) == ("b.onnx", keyed)
     m = publish.build_manifest(hub, "r", [], "b.onnx", "policy")
     assert (m["default"], m["default_search"]) == ("b.onnx", "policy")
+    # An average's entry records the steps it covers; a snapshot's has no such field.
+    m = publish.build_manifest(cast(Any, _FakeHub(tmp_path, ["r/swa_600-1000M.onnx", "r/snapshot_1000steps.onnx"], None)), "r", [])
+    assert {e["path"]: e.get("average_m") for e in m["models"]} == {"r/swa_600-1000M.onnx": [600, 1000],
+                                                                    "r/snapshot_1000steps.onnx": None}
     # A repo whose models.json predates the field names none.
     m = publish.build_manifest(cast(Any, _FakeHub(tmp_path, ["a.onnx"], None)), "r", [], "a.onnx")
     assert m["default_search"] is None

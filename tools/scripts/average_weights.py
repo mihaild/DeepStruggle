@@ -3,7 +3,8 @@
 
 Two uses, named differently in the research record:
 
-* **SWA** -- the snapshots of *one run* along its trajectory, e.g. its last 80M, one every 10M
+* **SWA** -- the snapshots of *one run* along its trajectory: its last 400M steps, one every 10M
+  (40 snapshots; owner, 2026-12-25, `research/log/E9_long_weight_averages.md`; the last 80M before)
   (P28 step 1, `research/log/P28_step1_swa_and_search.md`). If the late snapshots swing around a plateau
   because of step-size noise rather than because they play differently, their average plays at
   least as well as the best of them. Every arm is rated on its snapshots and on this. Written as
@@ -19,8 +20,8 @@ architectures refuse to mix: keys and shapes must match exactly. A hyperspherica
 after every step (the mean of unit rows is shorter than unit).
 
     PYTHONPATH=.:build/release python tools/scripts/average_weights.py \\
-        --snapshots <run>/snapshot_480..steps.pt <run>/snapshot_490..steps.pt ... \\
-        --output <run>/swa_480-560M.pt
+        --snapshots <run>/snapshot_810..steps.pt <run>/snapshot_820..steps.pt ... \\
+        --output <run>/swa_800-1200M.pt
 """
 
 from __future__ import annotations
