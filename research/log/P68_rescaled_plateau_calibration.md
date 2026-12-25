@@ -125,3 +125,30 @@ GPU smoke, 8M steps: KL 0.0016 against the base's 0.0014 over its last 45M, clip
 against 0.878, 101,000 steps/s against 117,000.
 
 The rescaled arm with the new split comes after it, against the finished control, under the rule as registered.
+
+## Arm U's result: no gain, it fails by its rule (2026-12-25)
+
+400M averages, greedy, keyed chance; 2,000 deals a side against the base's last average (30,000-30,400M), 1,000 a side against the
+others. That average scores 50.9 as the US and 49.1 as the USSR against itself.
+
+| arm U at | vs the base's last average | as US / USSR | vs J1's best | vs B6's soup | vs R185 |
+|:---|---:|---:|---:|---:|---:|
+| the base, 30,400M | | | 71.6% | 64.4% | 54.1% |
+| +800M | 49.8% ± 0.64 | 51.2 / 48.4 | 71.3% ± 0.86 | 64.6% ± 0.90 | 55.6% ± 0.91 |
+| +1,600M | 50.5% ± 0.63 | 51.4 / 49.6 | 71.5% ± 0.87 | 64.7% ± 0.92 | 55.4% ± 0.90 |
+| +2,400M | **50.4% ± 0.63** | 51.6 / 49.2 | 70.8% ± 0.89 | 65.5% ± 0.89 | 54.7% ± 0.93 |
+
+At or under 51% at +2,400M is the rule's FAILS. The arm stopped at 32,800M as planned and is not continued.
+
+Unlike the void arm and December's probe, this one did separate its extra units, though not far. Mean angle between the two copies of
+a unit, with the units' own turn since the branch in brackets:
+
+| | board | cards | fusion |
+|:---|---:|---:|---:|
+| +800M | 3.6° (4.5) | 2.8° (3.3) | 3.4° (3.9) |
+| +1,600M | 5.0° (6.1) | 3.8° (4.4) | 4.6° (5.0) |
+| +2,400M | 5.9° (7.1) | 4.7° (5.3) | 5.7° (5.9) |
+
+So the result is about widening a network whose layers turn only 0.4-0.6° per 10M steps: over 2,400M steps at 1e-4 it gains nothing
+measurable. It does not say what the same width does where the layers turn faster; that is arm R, still to run. Training was healthy
+throughout (last 100M: KL 0.0015, clip fraction 1.4%, explained variance 0.879, US win rate 0.484, 99,800 steps/s).
