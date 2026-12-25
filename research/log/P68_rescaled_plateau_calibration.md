@@ -109,7 +109,13 @@ evenly (the CPU test above included them); the other 71% separate the copies.
 widening without the rescale first. It is the base's 30,400M state widened to 512 / 960, nothing rescaled, at the schedule's constant
 1e-4, for 2,400M steps. Reads at +800, +1,600 and +2,400M: against the base's last SWA (2,000 deals a side, keyed chance), J1's best,
 B6's soup and R185, with the angle between the copies beside the units' own turn. No continued base exists to pair it with, so the
-pre-registered rule, written for the rescaled pair, does not apply to it as it stands.
+pre-registered rule, written for the rescaled pair, does not cover it.
+
+**Rule for arm U**, proposed by the planning session and put to the owner; written down before the first read, in force unless the
+owner changes it. Against the base's last SWA (30,320-30,400M), 2,000 deals a side, keyed chance: it works if it scores 52.5% or
+more at +2,400M and more than at +800M; it fails at 51% or under at +2,400M; in between it goes on to +4,800M. With no pair, up to
+about a point of any gain could be the base's own drift at 1e-4 (its last doubling gave 35 Elo), which is why the bar is 52.5%. In
+the middle zone the cheaper way to settle it is the base itself continued 2,400M un-widened, as the pair; that needs the owner's word.
 
 GPU smoke, 8M steps: KL 0.0016 against the base's 0.0014 over its last 45M, clip fraction 1.5% against 1.4%, explained variance 0.875
 against 0.878, 101,000 steps/s against 117,000.
