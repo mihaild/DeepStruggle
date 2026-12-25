@@ -114,6 +114,9 @@ graph TD
 │   │                           # rescale.py (--resume-rescale-norms-from: every Linear a LayerNorm
 │   │                           # follows scaled back to its norm in an earlier snapshot, with its
 │   │                           # Adam moments -- same function, larger turn per step);
+│   │                           # hold_norms.py (--hold-norms: the same layers scaled back to a fixed
+│   │                           # norm after every optimiser step, so the learning rate alone sets
+│   │                           # how far they turn);
 │   │                           # head_registry.py (the one list of policy / value heads that muP,
 │   │                           # head L2, the head reset, head norms and grow all read, and the
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR

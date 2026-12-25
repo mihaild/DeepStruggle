@@ -29,6 +29,7 @@ from ai.models.coldwar_net_v2 import (POLICY_HEAD_MODULES, ColdWarNetV2, create_
 from ai.models.grow import (MACRO_START_BIAS, POLICY_OUT, SPLIT, check_widenable, grow_macro_optimizer_state,
                             grow_macro_state_dict, grow_tokens_optimizer_state, grow_tokens_state_dict, net_prefixes,
                             widen_factors, widen_optimizer_state, widen_state_dict)
+from ai.models.hold_norms import NormHold, held_parameters, parse_rate, rate_multiplier, split_side
 from ai.models.hyperspherical import SphereTrunk, register_sphere_projection
 from ai.models.ladder_net import (TOKEN_PRECISIONS, VALUE_TEMP_PREFIXES, LadderNet, create_ladder_net,
                                   has_value_temp_inputs, token_vector_names, value_temp_play)
@@ -1751,6 +1752,9 @@ def save_resume_state(path: str, model: nn.Module, trainer: Any, iteration: int,
                               if getattr(trainer, "searched_opp", None) is not None else None),
         # --head-l2-init-coef's theta_0 (P44): the heads' initial weights, which a resume cannot rebuild.
         "head_init_state": (dict(trainer.head_init) if getattr(trainer, "head_init", None) else None),
+        # --hold-norms: the norms its layers are held at, so a continuation holds the same ones and does not drift by the
+        # rounding of each restart. None without the flag.
+        "held_norms": None if trainer.norm_hold is None else dict(trainer.norm_hold.targets),
     }, path)
 
 
@@ -2263,6 +2267,8 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
         "pool_reseeded": "seed_pool" in changes,
         # "us" / "ussr" for one side's network taken out of a --ladder-side-nets state (extract_side_net.py).
         "side_only": blob.get("side_only"),
+        # The norms --hold-norms held its layers at; None for a state written without it.
+        "held_norms": blob.get("held_norms"),
     }
 
 
@@ -2478,6 +2484,8 @@ def train_pipeline(
     resume_reset_policy_head: bool = False,
     resume_fresh_optimizer: bool = False,
     resume_rescale_norms_from: Optional[str] = None,
+    hold_norms: bool = False,
+    hold_norms_rate: Optional[List[str]] = None,
     teacher_checkpoint: Optional[str] = None,
     teacher_coef: float = 0.0,
     teacher_seat: str = "us",
@@ -3217,6 +3225,8 @@ def train_pipeline(
         # P66: recorded only off their defaults, so every earlier run's metadata is unchanged.
         **({"token_precision": str(token_precision)} if token_precision != "auto" else {}),
         **({"token_no_decay": True} if token_no_decay else {}),
+        # --hold-norms: recorded only when on.
+        **({"hold_norms": True, "hold_norms_rate": [str(x) for x in hold_norms_rate or []]} if hold_norms else {}),
         # P67: recorded only off their defaults.
         **({"level1_lr_mult": float(level1_lr_mult)} if level1_lr_mult != 1.0 else {}),
         **({"level1_warmup_steps": int(level1_warmup_steps)} if level1_warmup_steps else {}),
@@ -3583,6 +3593,13 @@ def train_pipeline(
               f"({sum(int(model.get_parameter(n).numel()) for n in _no_decay):,} values: identities, register vectors, "
               f"RMSNorm gains); every other parameter at weight decay {weight_decay:g}"
               f"{'' if decay_norms_biases else ' (norms and biases: 0, --no-decay-norms-biases)'}", flush=True)
+    _hold_rate = parse_rate(hold_norms_rate or [])
+    if _hold_rate and not hold_norms:
+        raise ValueError("--hold-norms-rate is the rate of the layers --hold-norms holds; give both")
+    if hold_norms and head_l2_init_coef > 0.0:
+        raise ValueError("--hold-norms fixes the size of the heads' first layers, which --head-l2-init-coef pulls toward "
+                         "their initial weights: the two are not defined together")
+    _held = held_parameters(model) if hold_norms else None
     if adam_beta2 != 0.999 or adam_eps != 1e-8 or policy_head_lr_mult != 1.0:
         print(f"[optimiser] AdamW betas (0.9, {adam_beta2}), eps {adam_eps:g}, policy heads at x{policy_head_lr_mult} "
               f"the rate", flush=True)
@@ -3616,6 +3633,7 @@ def train_pipeline(
         lr_mults=_lr_mults,
         no_decay=_no_decay,
         optimizer_apart=_l1_names if level1_warmup_steps else None,
+        optimizer_held=_held,
         eta=eta,
         vf_coef=vf_coef,
         value_dist_coef=value_dist_coef,
@@ -4315,6 +4333,7 @@ def train_pipeline(
     resume_path = os.path.join(out_dir, RESUME_FILENAME)
     resumed_elapsed = 0.0
     _ema_state: Optional[Dict[str, Any]] = None
+    _held_targets: Optional[Dict[str, float]] = None
     if resume_widen_split is not None and not (resume and resume_widen):
         raise ValueError("--resume-widen-split sizes the split of --resume --resume-widen; give both")
     if resume_fresh_optimizer and not resume:
@@ -4345,6 +4364,12 @@ def train_pipeline(
                                   grow_sphere=resume_grow_sphere, grow_macro=grow_macro,
                                   add_rules=add_rule_bits, rescale_from=rescale_from)
         _ema_state = state.get("ema_state_dict")
+        _held_targets = state.get("held_norms")
+        if _held_targets is not None and not hold_norms:
+            print("[hold norms] the state's layers were held at fixed norms; this run has no --hold-norms and lets them grow",
+                  flush=True)
+        if rescale_from or resume_weights or (not in_place and (resume_widen or resume_reset_policy_head)):
+            _held_targets = None          # those layers are not the state's any more: held at what they are now
         # --seed-env drives the game seeds: restore the generator a continuation saved; a state without one (written
         # before it existed, or a branch under another seed) keys a fresh one by the seed and the step, so two resume
         # points never replay each other's deals.
@@ -4415,6 +4440,21 @@ def train_pipeline(
         _legs = []
     _lr_start = resolve_lr_schedule_start(lr_schedule_start, int(trainer.total_env_steps), _legs, bool(in_place))
     record_lr_schedule_start(metadata_path, _lr_start)
+
+    # Switched on after every transform of the resumed state, so what is held is the network this run trains.
+    hold: Optional[NormHold] = None
+    if hold_norms:
+        hold = NormHold(model, _held_targets)
+        hold.attach(trainer.optimizer)
+        hold.mark(int(trainer.total_env_steps))
+        trainer.norm_hold = hold
+        print(f"[hold norms] {len(hold.layers)} layers held after every optimiser step, out of weight decay, "
+              f"{'at the norms the state was held at' if _held_targets is not None else 'at their norms now'}: "
+              + ", ".join(f"{n} {v:.4g}" for n, v in hold.targets.items()), flush=True)
+        print("[hold norms] their rate: " + ("the schedule's" if not _hold_rate else "the schedule's times "
+              + ", ".join(f"{m:g} at {s / 1e6:g}M" for s, m in _hold_rate)
+              + f" (log-log between, constant outside); now x{rate_multiplier(int(trainer.total_env_steps), _hold_rate):.4g}"),
+              flush=True)
 
     def _lr_now_flat(steps: int) -> float:
         """The scheduled rate without the warm-up."""
@@ -4590,7 +4630,8 @@ def train_pipeline(
 
         it += 1
         _cur_lr = _lr_now(int(trainer.total_env_steps))
-        if lr_schedule != "constant" or lr_warmup_steps > 0 or level1_warmup_steps > 0:
+        _held_mult = rate_multiplier(int(trainer.total_env_steps), _hold_rate)
+        if lr_schedule != "constant" or lr_warmup_steps > 0 or level1_warmup_steps > 0 or _hold_rate:
             # P67: level 1's groups (`level1`) ramp on --level1-warmup-steps when it is given.
             _wf1 = warmup_factor(int(trainer.total_env_steps), int(level1_warmup_steps))
             for _g in trainer.optimizer.param_groups:
@@ -4598,6 +4639,8 @@ def train_pipeline(
                     _g["lr"] = _lr_now_flat(int(trainer.total_env_steps)) * _wf1 * float(_g.get("lr_mult", 1.0))
                 else:
                     _g["lr"] = _cur_lr * float(_g.get("lr_mult", 1.0))
+                if _g.get("held", False):
+                    _g["lr"] *= _held_mult
         if zero_avoid_ramp_steps > 0:
             setattr(trainer, "zero_avoid_coef",
                     _za_full * warmup_factor(int(trainer.total_env_steps), int(zero_avoid_ramp_steps)))
@@ -4763,6 +4806,17 @@ def train_pipeline(
         for _hn, _hv in policy_head_norms(model).items():
             if fresh_head_norms.get(_hn, 0.0) > 0.0:
                 step_metrics[f"head_norm_over_fresh_{_hn}"] = _hv / fresh_head_norms[_hn]
+        if hold is not None:
+            step_metrics["held_lr"] = _cur_lr * _held_mult
+            _turns = hold.turns(int(trainer.total_env_steps))
+            if _turns is not None:
+                _span = _turns.pop("span_steps")
+                step_metrics["held_turn_span_steps"] = _span
+                for _hl, _hv in _turns.items():
+                    _hs, _hn = split_side(_hl)
+                    step_metrics[f"held_turn_{_hs}_{_hn}"] = _hv
+                print(f"[hold norms] turn over the last {_span / 1e6:.1f}M steps, rate {_cur_lr * _held_mult:.3g}: "
+                      + ", ".join(f"{n} {v:.2f}" for n, v in _turns.items()) + " degrees", flush=True)
         if "entropy_fixed_probe" in iteration_metrics:
             step_metrics["entropy_fixed_probe"] = float(iteration_metrics["entropy_fixed_probe"])
         _as = trainer.active_search

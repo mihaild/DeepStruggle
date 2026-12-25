@@ -477,6 +477,17 @@ def build_parser() -> argparse.ArgumentParser:
                              "same run, with Adam's moments to match (ai/models/rescale.py). The network plays what it "
                              "did; those layers turn further per step. Applied before --resume-widen; a continuation in "
                              "place keeps the flag and is not rescaled again.")
+    parser.add_argument("--hold-norms", action="store_true", default=False,
+                        help="Hold every Linear followed by a LayerNorm -- weight and bias, every side's network -- at the "
+                             "norm it has when the run starts (after --resume-rescale-norms-from and --resume-widen, so the "
+                             "first holds an earlier snapshot's norms): scaled back after each optimiser step, which leaves "
+                             "the function as it was, and out of weight decay (ai/models/hold_norms.py). Their growth no "
+                             "longer shrinks the turn a step gives them: the learning rate alone sets it. A held run's "
+                             "resume state keeps the norms. Layers with no LayerNorm after them are not held.")
+    parser.add_argument("--hold-norms-rate", nargs="+", default=None, metavar="STEPS:MULT",
+                        help="With --hold-norms: the held layers' rate as a multiple of the scheduled one, at these "
+                             "environment steps; linear in log(multiplier) against log(steps) between, constant outside "
+                             "(two points are a power law). Default: the scheduled rate. The other layers never get it.")
     parser.add_argument("--resume-add-rules", nargs="+", default=None, metavar="RULE",
                         help="With --resume: rule bits the branch plays that its resume state was not trained with "
                              "(canonical_first / canonical_last, P43; opp_event_gated). A rule bit has no width, so the weights are "
@@ -2081,6 +2092,8 @@ def main():
             resume_reset_policy_head=args.resume_reset_policy_head,
             resume_fresh_optimizer=args.resume_fresh_optimizer,
             resume_rescale_norms_from=args.resume_rescale_norms_from,
+            hold_norms=args.hold_norms,
+            hold_norms_rate=args.hold_norms_rate,
             teacher_checkpoint=args.teacher_checkpoint,
             teacher_coef=args.teacher_coef,
             teacher_seat=args.teacher_seat,

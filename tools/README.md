@@ -322,6 +322,17 @@ and reads windows (`--window-steps`) with their win/loss base rates beside each 
   alone. It runs before `--resume-widen`, so the two combine; growing tokens, a sphere or the macro view, `--ladder-head-norm`
   and a head-L2 theta_0 are refused. It is part of the recipe (an R code of its own): a continuation in place keeps the flag
   and is not rescaled again.
+* **Holding the normalised layers' size.** `--hold-norms` (off by default) scales the same layers back to a fixed size after
+  every optimiser step -- the weight norm they had when the option was switched on, kept in the resume state so a continuation
+  holds the same ones; with `--resume-rescale-norms-from`, that snapshot's (`ai/models/hold_norms.py`). An unheld layer grows
+  for as long as it trains and Adam's step does not grow with it, so its turn per step falls without any schedule saying so;
+  held, the learning rate alone sets the turn. The held layers are in optimiser groups of their own: no weight decay (it would
+  only shrink what the projection restores), and, with `--hold-norms-rate STEPS:MULT ...`, a multiplier on their rate over
+  absolute steps, interpolated on log-log axes and constant outside the table. The heads' output layers, the per-country head
+  and the LayerNorms' own gains are not held: no LayerNorm follows them, so their size is part of the function. Every 10M steps
+  the log gets `held_turn_<side>_<layer>` (degrees each held layer turned over the interval) and `held_lr`. Refused with
+  `--ladder-head-norm`, like the rescaling. muP's multipliers and the side-independent update act on the gradients and rates
+  as before; the projection runs outside the compiled update.
 
 #### Naming the run
 
