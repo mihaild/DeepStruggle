@@ -258,3 +258,18 @@ def test_a_widenings_split_is_the_recipes_unless_it_is_the_old_one(tmp_path: Any
     assert sig(resume_widen=True) == plain                                 # recorded before the setting: 0.01
     assert sig(resume_widen=True, resume_widen_split=0.01) == plain
     assert sig(resume_widen=True, resume_widen_split=1.0) == {**plain, "resume_widen_split": 1.0}
+
+
+def test_how_the_token_layers_are_run_is_no_part_of_a_code() -> None:
+    """Chunking and compiling the token layers trade memory for time and leave the function: two runs that differ in them
+    are one architecture. Their float precision is training, as --update-bf16 is."""
+    for dest in ("ladder_token_chunk", "ladder_token_compile", "level1_groups", "level1_skip_unread"):
+        assert rc.category(dest) == "B", dest
+    assert rc.category("ladder_token_precision") == "R"
+    assert rc.category("ladder_token_layers") == "A"
+    with open(rc.CODES_JSON, encoding="utf-8") as f:
+        architectures = json.load(f)["architectures"]
+    for code, v in architectures.items():
+        assert not [d for d in v["flags"] if rc.category(d) == "B"], code
+    sets = [json.dumps(v["flags"], sort_keys=True) for v in architectures.values()]
+    assert len(set(sets)) == len(sets), "two architecture codes are one set of flags"

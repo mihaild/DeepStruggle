@@ -87,9 +87,11 @@ BOOKKEEPING = frozenset({
     # two arms taking turns on one machine: the wall clock, not the training
     "phase_lock",
     # the token path in checkpointed passes, a minibatch's gradient accumulated over groups of plays, level 1's unread last
-    # card outputs left out: memory and time, not the function
-    "token_chunk", "level1_groups", "level1_skip_unread",
+    # card outputs left out, the token layers compiled: memory and time, not the function
+    "ladder_token_chunk", "ladder_token_compile", "level1_groups", "level1_skip_unread",
 })
+#: A `--ladder-*` flag that is training, not the network: the token path's float precision, as `update_bf16`.
+RECIPE_LADDER_FLAGS = frozenset({"ladder_token_precision"})
 #: Settings that do nothing while their switch is off: dropped then, so a stray value cannot make
 #: two identical recipes look different. (switch, its off value, the settings it gates)
 _GATED: Tuple[Tuple[str, Any, Tuple[str, ...]], ...] = (
@@ -145,11 +147,15 @@ _SWA_STEP_RE = re.compile(r"swa_\d+-(\d+)M\.pt$")
 
 
 def category(dest: str) -> str:
+    if dest in BOOKKEEPING:
+        return "B"
+    if dest in RECIPE_LADDER_FLAGS:
+        return "R"
     if dest in ARCH_FLAGS or dest.startswith("ladder_"):
         return "A"
     if dest in VIEW_FLAGS:
         return "V"
-    return "B" if dest in BOOKKEEPING else "R"
+    return "R"
 
 
 def _off(v: Any, off: Any) -> bool:
