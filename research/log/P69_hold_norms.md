@@ -65,6 +65,15 @@ learning speed, 49.0% or under = it already helps). **They are not to be applied
 that two runs from this state can differ by more than that for reasons not known. All three reads are taken together, with J1's
 best and B6's soup beside the head-to-head.
 
+400M averages, greedy, keyed chance; 4,000 deals a side head-to-head, 1,000 against J1's best and B6's soup; as US / USSR:
+
+| step | against REPRODUCE | against the plain run | J1's best: constant / REPRODUCE / plain | B6's soup: constant / REPRODUCE / plain | turn over REPRODUCE's |
+|:---|---:|---:|---:|---:|---:|
+| 3,200M | 49.0% ± 0.46 (48.5 / 49.5) | 49.3% ± 0.45 (48.5 / 50.1) | 49.3 / 50.7 / 50.6% | 41.9 / 44.8 / 43.1% | 1.13-1.16, mean 1.15 |
+
+At 3,200M REPRODUCE's self-play is 47.1 / 52.9 and the plain run's 45.5 / 54.5, so the constant arm's US seat is ahead of
+both and its USSR seat behind both.
+
 ## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, queued)
 
 The direct measure of drift: the plain run's 2,400M to 4,800M again from the same saved state, nothing held, with seed 46 in
