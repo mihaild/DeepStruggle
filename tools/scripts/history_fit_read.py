@@ -12,7 +12,8 @@ record form against the controls `--a48` and `--a51`:
    (L_a51 - L_form) / (L_a51 - L_posterior) >= 0.20, with each form's and control's mean over seeds;
 3. the next play agrees: its next-card cross-entropy at the same positions below both controls' (means over seeds);
 4. predicted trainer steps/s at least half of A48's (`--cost`, tools/scripts/history_cost_bench.py's output, its
-   candidates named by the form labels and A48 first).
+   candidates named by the form labels and A48 first). The bench times a record form at each length its batches are cut to
+   and names it `<label>@<rows>`; the one read is `--cost-bucket`'s, the fits' own `--history-record-bucket`.
 
     python tools/scripts/history_fit_read.py --references refs.json --runs <dir> ... --a48 E9-A48-R<n> --a51 ... \\
         --form iii=E9-A<m>-R<n> --form iv_s=... --cost cost.json [--bucket AR2+]
@@ -46,6 +47,17 @@ def prefix(name: str) -> str:
     return re.sub(r"-S\d+$", "", name)
 
 
+def speed_of(cost: Dict[str, Any], label: str, bucket: int) -> float:
+    """The cost bench's predicted steps/s of the form `label` over its first candidate's, its records cut to `bucket` rows.
+    A form the bench did not time, or could not, is an error: read as "too slow" it would fail the rule unseen."""
+    key = next((k for k in (f"{label}@{bucket}", label) if k in cost), None)
+    if key is None:
+        raise SystemExit(f"--cost has no {label} at {bucket} record rows; it holds {sorted(cost)}")
+    if "predicted_vs_first" not in cost[key]:
+        raise SystemExit(f"--cost could not time {key}: {cost[key].get('failed', 'no update fits')}")
+    return float(cost[key]["predicted_vs_first"])
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--references", required=True)
@@ -55,7 +67,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--form", action="append", default=[], metavar="NAME=PREFIX", help="a record form")
     ap.add_argument("--extra", action="append", default=[], metavar="NAME=PREFIX", help="shown, not judged (A50)")
     ap.add_argument("--cost", default=None)
-    ap.add_argument("--bucket", default="AR2+")
+    ap.add_argument("--cost-bucket", type=int, default=128, help="record rows of the timing read from --cost")
+    ap.add_argument("--bucket", default="AR2+", help="the turn stage the references are read at")
     a = ap.parse_args(argv)
     with open(a.references, encoding="utf-8") as f:
         refs = json.load(f)["summary"][a.bucket]
@@ -102,8 +115,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         gap = (l51 - h.mean()) / (l51 - l_post) if l51 > l_post else float("nan")
         c2 = gap >= 0.20
         c3 = vals(pfx, "ref_card_ce").mean() < min(a48_c, a51_c)
-        # The cost bench names its candidates by these labels (its first candidate, A48, the reference).
-        speed = float(cost[label]["predicted_vs_first"]) if label in cost else None
+        speed = speed_of(cost, label, a.cost_bucket) if a.cost else None
         c4 = speed is not None and speed >= 0.5
         verdict = "GOES FORWARD" if (c1 and c2 and c3 and c4) else "does not"
         print(f"{label}: worse seed beats both controls' better {c1}; gap {100 * gap:.1f}% >= 20% {c2}; next card "
