@@ -576,6 +576,9 @@ class BaseNashPGTrainer:
     _predeal_rows: PhaseScoped[List[PredealRows]] = PhaseScoped()
     #: --hold-norms (ai/models/hold_norms.py), set by the pipeline once the network is the one the run trains.
     norm_hold: Optional[NormHold] = None
+    #: The env step --level1-warmup-steps counts from: the branch point of a run that attached level 1 to a trained
+    #: network (--resume-attach-level1), else 0.
+    level1_warmup_start: int = 0
 
     def __init__(
         self,

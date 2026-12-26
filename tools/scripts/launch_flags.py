@@ -256,6 +256,8 @@ _BEFORE_RECORDED = {
     "resume_grow_sphere": lambda meta: False,
     # P68 (2026-12-24): no layer rescaled on resume before it existed.
     "resume_rescale_norms_from": lambda meta: None,
+    # P67 (2026-12-26): no level 1 attached on resume before it existed; recorded only when on.
+    "resume_attach_level1": lambda meta: False,
     # P68 (2026-12-25): every widening before the split was a setting used 0.01 (ai/models/grow.py SPLIT_BEFORE_RECORDED).
     "resume_widen_split": lambda meta: SPLIT_BEFORE_RECORDED if meta.get("resume_widen") else None,
     "mup_base_proj_dim": lambda meta: 256,

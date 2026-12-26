@@ -117,6 +117,9 @@ graph TD
 │   │                           # hold_norms.py (--hold-norms: the same layers scaled back to a fixed
 │   │                           # norm after every optimiser step, so the learning rate alone sets
 │   │                           # how far they turn);
+│   │                           # level1.py (P67: a token transformer run once a card play, read
+│   │                           # through zero read-ins; --resume-attach-level1 puts it in front of
+│   │                           # a trained plain network);
 │   │                           # head_registry.py (the one list of policy / value heads that muP,
 │   │                           # head L2, the head reset, head norms and grow all read, and the
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR

@@ -80,6 +80,7 @@ BOOKKEEPING = frozenset({
     # the rollout's host copies: the same rows bit for bit, the wall clock only
     "no_fast_host_copies",
     "merged_influence", "obs_rules", "new_directory", "turn_credit_workers", "search_workers", "resume_widen", "resume_widen_split", "resume_grow_sphere",
+    "resume_attach_level1",
     "resume_grow_tokens", "resume_add_rules", "resume_add_features",
     # a value fit's shape change: the network it builds is recorded as ladder_config, the A code's
     "value_arch", "policy_arch",

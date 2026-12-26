@@ -90,6 +90,8 @@ REVIEWED: FrozenSet[str] = frozenset({
     'level1_groups', '_collect_after',
     # --hold-norms: scales the network's weights after an optimiser step; touches nothing of the rollout's.
     'norm_hold',
+    # --resume-attach-level1: a step count set by every resume, read by the learning-rate loop between iterations only.
+    'level1_warmup_start',
 })
 
 

@@ -1754,7 +1754,10 @@ def save_resume_state(path: str, model: nn.Module, trainer: Any, iteration: int,
         "head_init_state": (dict(trainer.head_init) if getattr(trainer, "head_init", None) else None),
         # --hold-norms: the norms its layers are held at, so a continuation holds the same ones and does not drift by the
         # rounding of each restart. None without the flag.
-        "held_norms": None if trainer.norm_hold is None else dict(trainer.norm_hold.targets),
+        "held_norms": None if getattr(trainer, "norm_hold", None) is None else dict(trainer.norm_hold.targets),
+        # The step --level1-warmup-steps counts from: 0 for a run trained with level 1 from scratch, the branch point for
+        # one that attached it (--resume-attach-level1), so a continuation mid-ramp carries the ramp on.
+        "level1_warmup_start": int(getattr(trainer, "level1_warmup_start", 0)),
     }, path)
 
 
@@ -1791,6 +1794,40 @@ def _load_allowing_added_heads(module: nn.Module, state: Dict[str, Any],
         raise RuntimeError(f"resume state does not match {type(module).__name__}: missing {stale}, "
                            f"unexpected {list(unexpected)}")
     return list(missing)
+
+
+#: Level 1's parameters (P67, ai/models/level1.py) in a network and in its --ladder-side-nets USSR copy.
+LEVEL1_PREFIXES: Tuple[str, ...] = ("level1.",) + tuple(f"{c}.level1." for c in SIDE_COPIES)
+
+
+def _check_attach_level1(path: str, blob: Mapping[str, Any], model: nn.Module, reshaped: bool) -> None:
+    """Refuse what --resume-attach-level1 is not defined for (`reshaped`: another option rebuilds the saved network in
+    the same resume)."""
+    if getattr(model, "level1", None) is None:
+        raise ValueError("--resume-attach-level1 needs a model with level 1 (--ladder-level1-layers)")
+    if any(k.startswith(LEVEL1_PREFIXES) for k in blob["model_state_dict"]):
+        raise ValueError(f"--resume-attach-level1: {path} already has a level 1; resume it without the option")
+    if reshaped:
+        raise ValueError("--resume-attach-level1 does not combine with --resume-widen, --resume-rescale-norms-from or "
+                         "growing tokens, a sphere or the macro view: attach it to a state that has been through those")
+    if blob.get("ema_state_dict") is not None:
+        raise ValueError("--resume-attach-level1 does not grow an --ema-weights average")
+    if blob.get("opponent_pool") is not None:
+        raise ValueError("--resume-attach-level1: the state has an opponent pool, whose members have no level 1")
+    read = [n for n, p in model.named_parameters()
+            if n.startswith(LEVEL1_PREFIXES) and ".readin_" in n and bool(p.detach().any())]
+    if read:
+        raise RuntimeError(f"level 1's read-ins must start at zero to leave the network as it was, not {read}")
+
+
+def _copy_level1_(model: nn.Module, ref: nn.Module) -> int:
+    """Give `ref` (pi_ref) the network's own level 1, so at the branch the two are one network; returns the tensors."""
+    mine = {k: v for k, v in model.state_dict().items() if k.startswith(LEVEL1_PREFIXES)}
+    theirs = ref.state_dict()
+    with torch.no_grad():
+        for k, v in mine.items():
+            theirs[k].copy_(v)
+    return len(mine)
 
 
 def steps_to_host(optimizer: torch.optim.Optimizer) -> int:
@@ -1962,7 +1999,8 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
                       grow_macro: bool = False, add_rules: int = 0,
                       seeds: Optional[Dict[str, Optional[int]]] = None,
                       skip_current_leg: bool = False,
-                      rescale_from: Optional[str] = None, widen_split: float = SPLIT) -> Dict[str, Any]:
+                      rescale_from: Optional[str] = None, widen_split: float = SPLIT,
+                      attach_level1: bool = False) -> Dict[str, Any]:
     """Restore a run in place and return where it left off.
 
     `seeds` are the *resuming* launch's seeds per stream (SEED_COMPONENTS, resolved: an override or `seed`); without
@@ -1984,6 +2022,8 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
         raise ValueError("--resume-grow-tokens / --resume-grow-sphere / growing into the macro view are not defined "
                          "for a side-split network (--ladder-side-heads / --ladder-side-nets)")
     blob = torch.load(path, map_location=trainer.device, weights_only=False)
+    if attach_level1:
+        _check_attach_level1(path, blob, model, bool(widen or rescale_from or grow_tokens or grow_sphere or grow_macro))
     if add_rules:
         # --resume-add-rules / --resume-add-features: the branch plays rule bits, or reads zero-width observation
         # bits, its weights were not trained with. None has width, so the weights load as saved; the bits are added
@@ -2146,6 +2186,8 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
               f"is unchanged",
               flush=True)
     _grown: Tuple[str, ...] = ("sphere.",) if grow_sphere else ()
+    if attach_level1:
+        _grown = _grown + LEVEL1_PREFIXES
     if "value_temp.win" in blob["model_state_dict"] and not has_value_temp_inputs(model):
         raise ValueError(f"{path}: its value heads read a temperature pair (P64); continue it with --temperature-pairs "
                          "or --explore-windows")
@@ -2177,9 +2219,16 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
                 _sp.identity_init()
             print(f"[resume grow-sphere] {len(getattr(model, 'sphere').blocks)} sphere block(s) inserted at the "
                   f"identity (alpha 0, the stem's norm carried): the network plays what it did", flush=True)
-        heads = sorted({k.split(".")[0] for k in added})
-        print(f"[resume] added to the saved network, starting fresh: {heads}; everything else restored",
-              flush=True)
+        if attach_level1:
+            _n = _copy_level1_(model, trainer.reference_net)
+            print(f"[resume attach-level1] level 1 added in front of the saved network at {int(blob['total_env_steps']):,} "
+                  f"steps: {_n} tensors, freshly initialised, pi_ref given the same ones; the read-ins are zero, so both "
+                  f"compute what they did. {'The optimiser starts fresh' if fresh_optimizer else 'Its Adam moments start fresh and every saved one is kept'}",
+                  flush=True)
+        heads = sorted({k.split(".")[0] for k in added if not (attach_level1 and k.startswith(LEVEL1_PREFIXES))})
+        if heads:
+            print(f"[resume] added to the saved network, starting fresh: {heads}; everything else restored",
+                  flush=True)
     else:
         if not fresh_optimizer:
             _load_optimizer_state(trainer.optimizer, blob["optimizer_state_dict"])
@@ -2269,6 +2318,9 @@ def load_resume_state(path: str, model: nn.Module, trainer: Any,
         "side_only": blob.get("side_only"),
         # The norms --hold-norms held its layers at; None for a state written without it.
         "held_norms": blob.get("held_norms"),
+        # The step level 1's own warm-up counts from: here when this resume attaches it, else as the state carries it.
+        "level1_warmup_start": (int(blob["total_env_steps"]) if attach_level1
+                                else int(blob.get("level1_warmup_start") or 0)),
     }
 
 
@@ -2484,6 +2536,7 @@ def train_pipeline(
     resume_reset_policy_head: bool = False,
     resume_fresh_optimizer: bool = False,
     resume_rescale_norms_from: Optional[str] = None,
+    resume_attach_level1: bool = False,
     hold_norms: bool = False,
     hold_norms_rate: Optional[List[str]] = None,
     teacher_checkpoint: Optional[str] = None,
@@ -3219,6 +3272,8 @@ def train_pipeline(
         "critic_prior_gain": str(critic_prior_gain),
         "critic_prior_gain_init": str(critic_prior_gain_init),
         "critic_prior_gain_lr_mult": float(critic_prior_gain_lr_mult),
+        # P67: recorded only when on.
+        **({"resume_attach_level1": True} if resume_attach_level1 else {}),
         "phase_lock": phase_lock,
         "token_chunk": int(token_chunk),
         "token_compile": bool(token_compile),
@@ -4343,8 +4398,21 @@ def train_pipeline(
     if resume_rescale_norms_from and (not resume or resume_weights):
         raise ValueError("--resume-rescale-norms-from rescales a resumed state's own network; give --resume, and not "
                          "--resume-weights, which would replace it")
+    if resume_attach_level1 and (not resume or resume_weights):
+        raise ValueError("--resume-attach-level1 adds level 1 to a resumed state's own network; give --resume, and not "
+                         "--resume-weights, which would replace it")
     if resume:
         src = resolve_resume(resume)
+        attach_level1 = bool(resume_attach_level1)
+        if attach_level1 and in_place:
+            # As with the rescale below: level 1 was attached where the run branched, and its state has one since.
+            with open(metadata_path, encoding="utf-8") as f:
+                _first = (json.load(f).get("legs") or [{}])[0]
+            if not _first.get("resume_attach_level1"):
+                raise ValueError("--resume-attach-level1 on a run that did not start with it: branch the state into a run "
+                                 "of its own instead")
+            print("[resume attach-level1] already attached where this run branched; not attached again", flush=True)
+            attach_level1 = False
         rescale_from = resume_rescale_norms_from
         if rescale_from and in_place:
             # The flag stays on a continuation's command (it is part of the recipe), but the rescale happened where the
@@ -4362,7 +4430,13 @@ def train_pipeline(
                                   grow_tokens=resume_grow_tokens, reset_head=resume_reset_policy_head,
                                   fresh_optimizer=resume_fresh_optimizer,
                                   grow_sphere=resume_grow_sphere, grow_macro=grow_macro,
-                                  add_rules=add_rule_bits, rescale_from=rescale_from)
+                                  add_rules=add_rule_bits, rescale_from=rescale_from,
+                                  attach_level1=attach_level1)
+        trainer.level1_warmup_start = int(state["level1_warmup_start"])
+        if level1_warmup_steps and trainer.level1_warmup_start:
+            print(f"[level 1] its warm-up counts from {trainer.level1_warmup_start:,} steps, where it was attached: "
+                  f"x{warmup_factor(int(state['total_env_steps']) - trainer.level1_warmup_start, int(level1_warmup_steps)):.3g} "
+                  f"now", flush=True)
         _ema_state = state.get("ema_state_dict")
         _held_targets = state.get("held_norms")
         if _held_targets is not None and not hold_norms:
@@ -4632,8 +4706,8 @@ def train_pipeline(
         _cur_lr = _lr_now(int(trainer.total_env_steps))
         _held_mult = rate_multiplier(int(trainer.total_env_steps), _hold_rate)
         if lr_schedule != "constant" or lr_warmup_steps > 0 or level1_warmup_steps > 0 or _hold_rate:
-            # P67: level 1's groups (`level1`) ramp on --level1-warmup-steps when it is given.
-            _wf1 = warmup_factor(int(trainer.total_env_steps), int(level1_warmup_steps))
+            # P67: level 1's groups (`level1`) ramp on --level1-warmup-steps when it is given, from where level 1 began.
+            _wf1 = warmup_factor(int(trainer.total_env_steps) - trainer.level1_warmup_start, int(level1_warmup_steps))
             for _g in trainer.optimizer.param_groups:
                 if level1_warmup_steps > 0 and _g.get("level1", False):
                     _g["lr"] = _lr_now_flat(int(trainer.total_env_steps)) * _wf1 * float(_g.get("lr_mult", 1.0))

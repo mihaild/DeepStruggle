@@ -313,6 +313,15 @@ and reads windows (`--window-steps`) with their win/loss base rates beside each 
   growing into the macro view are not defined for a side-split network (`--ladder-side-heads` /
   `--ladder-side-nets`), which refuses them; a shared state resumed into a side-split network refuses
   too (its USSR copy would be missing).
+* **Adding level 1 to a trained network.** `--resume-attach-level1` (P67; with `--ladder-level1-layers ...` and `--resume
+  <state>`) puts a freshly initialised level 1 in front of the plain network a state was saved with. Its read-ins start at
+  zero, so the network and pi_ref (which gets the same level 1) compute what they did, bit for bit; level 1 is
+  initialised by `--seed`, like any new network. Every saved Adam moment stays with its parameter; level 1's start fresh, and
+  `--level1-warmup-steps` counts from the branch point (`level1_warmup_start` in the resume state, so a continuation carries
+  the ramp on). Give a warm-up: fresh moments make Adam's first steps full-size ones. A continuation in place keeps the flag and is
+  not attached again. Refused: a state that has a level 1, one with an opponent pool or an `--ema-weights` average, and any
+  other option that rebuilds the saved network in the same resume (widen, rescale, tokens, sphere, macro). The flag marks where the
+  run branched; its A code (level 1's shape) and R code (`--level1-lr-mult`, `--level1-warmup-steps`) say the rest.
 * **Scaling the normalised layers back.** `--resume-rescale-norms-from <snapshot>` (P68) scales every Linear directly
   followed by a LayerNorm -- the entity and global projections, the fusion layer, the first layer of the policy, value and
   DEFCON-risk heads -- to the weight norm it had in an earlier snapshot of the same run: weight and bias together, in every

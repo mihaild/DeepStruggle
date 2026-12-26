@@ -477,6 +477,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "same run, with Adam's moments to match (ai/models/rescale.py). The network plays what it "
                              "did; those layers turn further per step. Applied before --resume-widen; a continuation in "
                              "place keeps the flag and is not rescaled again.")
+    parser.add_argument("--resume-attach-level1", action="store_true", default=False,
+                        help="With --resume (P67): the model has a level 1 (--ladder-level1-layers) the state lacks; add it, "
+                             "freshly initialised with its read-ins at zero, to every side's network and, the same one, to "
+                             "pi_ref, so the network plays what it did. The saved Adam moments are kept, level 1's start "
+                             "fresh, and --level1-warmup-steps counts from this step. A continuation in place keeps the flag "
+                             "and attaches nothing again.")
     parser.add_argument("--hold-norms", action="store_true", default=False,
                         help="Hold every Linear followed by a LayerNorm -- weight and bias, every side's network -- at the "
                              "norm it has when the run starts (after --resume-rescale-norms-from and --resume-widen, so the "
@@ -906,8 +912,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--level1-lr-mult", type=float, default=1.0,
                         help="P67: level 1's peak rate as a multiple of --lr (1, the default: one rate for both levels).")
     parser.add_argument("--level1-warmup-steps", type=int, default=0,
-                        help="P67: level 1's own linear warm-up over the first N env steps; 0 (default): it follows "
-                             "--lr-warmup-steps with the rest.")
+                        help="P67: level 1's own linear warm-up over its first N env steps -- the run's, or those since "
+                             "--resume-attach-level1; 0 (default): it follows --lr-warmup-steps with the rest.")
     parser.add_argument("--level1-groups", type=int, default=1, metavar="G",
                         help="P67: each update minibatch's forward and backward run over G groups of its card plays, one "
                              "after another, and one optimiser step on their summed gradient: the ungrouped step up to "
@@ -2092,6 +2098,7 @@ def main():
             resume_reset_policy_head=args.resume_reset_policy_head,
             resume_fresh_optimizer=args.resume_fresh_optimizer,
             resume_rescale_norms_from=args.resume_rescale_norms_from,
+            resume_attach_level1=args.resume_attach_level1,
             hold_norms=args.hold_norms,
             hold_norms_rate=args.hold_norms_rate,
             teacher_checkpoint=args.teacher_checkpoint,

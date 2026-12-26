@@ -34,7 +34,7 @@ SIDES = ("us", "ussr")
 _CARRIED = ("total_env_steps", "total_iterations", "iteration", "elapsed_seconds", "torch_rng_state",
             "torch_cuda_rng_state", "numpy_rng_state", "python_rng_state", "steps_since_ref_update",
             "env_game_rng_state", "seed", "seeds", "wolf_sp_ussr", "adv_std_ema", "adv_std_ema_steps", "ent_coef_seat",
-            "setup_ent_coef")
+            "setup_ent_coef", "level1_warmup_start")
 #: The entries split by side.
 _WEIGHTS = ("model_state_dict", "reference_state_dict", "optimizer_state_dict", "optimizer_param_names", "side_only",
             "extracted_from")
@@ -42,7 +42,7 @@ _WEIGHTS = ("model_state_dict", "reference_state_dict", "optimizer_state_dict", 
 #: single network's update has no other side to keep apart).
 _DROPPED = ("side_independent_update", "combined_from")
 #: Entries a single-side branch cannot carry: refused rather than dropped when present.
-_REFUSED = ("opponent_pool", "ema_state_dict", "active_search", "searched_opponent", "head_init_state")
+_REFUSED = ("opponent_pool", "ema_state_dict", "active_search", "searched_opponent", "head_init_state", "held_norms")
 
 
 def is_side_nets(sd: Mapping[str, Any]) -> bool:
