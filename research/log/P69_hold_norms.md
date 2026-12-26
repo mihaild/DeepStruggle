@@ -70,9 +70,16 @@ best and B6's soup beside the head-to-head.
 | step | against REPRODUCE | against the plain run | J1's best: constant / REPRODUCE / plain | B6's soup: constant / REPRODUCE / plain | turn over REPRODUCE's |
 |:---|---:|---:|---:|---:|---:|
 | 3,200M | 49.0% ± 0.46 (48.5 / 49.5) | 49.3% ± 0.45 (48.5 / 50.1) | 49.3 / 50.7 / 50.6% | 41.9 / 44.8 / 43.1% | 1.13-1.16, mean 1.15 |
+| 4,000M | 47.7% ± 0.45 (46.8 / 48.7) | 48.6% ± 0.46 (47.8 / 49.5) | 53.1 / 53.0 / 51.8% | 45.4 / 47.8 / 48.8% | 1.26-1.32, mean 1.28 |
 
 At 3,200M REPRODUCE's self-play is 47.1 / 52.9 and the plain run's 45.5 / 54.5, so the constant arm's US seat is ahead of
 both and its USSR seat behind both.
+At 4,000M they are 46.8 / 53.2 and 45.2 / 54.8: the USSR seat is 4.5 and 5.3 points behind, the US seat level with REPRODUCE
+and 2.6 ahead of the plain run.
+
+The US win rate in training self-play was 46-49% to 3,900M, then 55.6% over 3,900-4,000M and 58.0% in the first part of the next
+100M, with the entropy up from 0.985 to 1.021. The other two runs stay at 45% there and fall to 41-43% later. The cause is not known.
+The 4,000M average holds only the first 100M of it.
 
 ## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, queued)
 
