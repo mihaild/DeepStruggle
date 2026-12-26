@@ -95,7 +95,7 @@ against the plain run is read where that run is low (REPRODUCE has 52.4% there),
 How far two equal runs differ is what the repeat measures; until then differences of this size cannot be put down to the
 step size. The arm is stopped at 4,800M.
 
-## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, queued)
+## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, launched 20:17 UTC)
 
 The direct measure of drift: the plain run's 2,400M to 4,800M again from the same saved state, nothing held, with seed 46 in
 place of 45. On a resume that reseeds the action sampling and minibatch shuffling (torch, CUDA, numpy, Python) and the
@@ -115,6 +115,16 @@ shows against the plain run is the seed and the fresh deals, not the code.
 
 The plain run was itself resumed once inside this stretch, after the fault at 4,074M
 ([`P63_clean_base.md`](P63_clean_base.md)): its games in progress were dealt afresh there, which the repeat does not do.
+
+400M averages, greedy, keyed chance; 4,000 deals a side head-to-head, 1,000 against J1's best and B6's soup; as US / USSR:
+
+| step | against the plain run | against REPRODUCE | against the constant-step arm | J1's best: repeat / plain / REPRODUCE / constant | B6's soup: the same |
+|:---|---:|---:|---:|---:|---:|
+| 3,200M | 49.7% ± 0.45 (47.5 / 51.9) | 49.5% ± 0.45 (47.4 / 51.5) | 51.6% ± 0.45 (51.4 / 51.8) | 50.3 / 50.6 / 50.7 / 49.3% | 45.0 / 43.1 / 44.8 / 41.9% |
+
+At 3,200M the two equal runs are level: 800M steps of drift do not show in this match. Their layers have the same norms (within
+0.4%) and turn alike (ratio 0.99-1.01). The repeat's self-play is 46.3 / 53.7. The constant-step arm is behind all three others here,
+by 0.7 to 1.6 points head-to-head and lowest on both fixed opponents; whether that is more than drift waits for the later reads.
 
 ## The sides' weights grew alike
 
