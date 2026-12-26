@@ -436,7 +436,7 @@ web/ui/
      The spec takes the leaderboard's other modes too: `:keyed` (chance=keyed,
      `bindings/keyed_chance.hpp`), `:keyed2` (chance=keyed2, the packing that keeps the turn when the
      USSR is phasing; the default stays `:keyed` until keyed2 is measured; it implies keyed, so the
-     settings' one Chance selector picks shared, keyed, keyed2 or keyedsym and `:keyed:keyed2` parses as
+     settings' one Chance selector picks shared, keyed, keyed2, keyedsym or keyedev and `:keyed:keyed2` parses as
      `:keyed2`, `tests/web/test_rollout_spec.py`), `:keyedsym` (chance=keyedsym, keyed's USSR packing on
      both sides, the sides keyed apart; the wasm reset's keyed=3; it implies keyed too, and a spec naming
      both `:keyed2` and `:keyedsym` does not parse), `:keyedev` (chance=keyedev, the default: each chance event keyed by

@@ -749,7 +749,7 @@ namespace obs_features {
     // slot, so only a model trained (or branched) with the bit reads it so.
     constexpr uint32_t COUP_LOSS_SLOT = 1u << 16;
     constexpr size_t BOARD_COUP_LOSES = 7;
-    // A block (owner, 2026-12-14, P65 "Level 1"; its layout is a proposal for the owner): the turn record
+    // A block (owner, 2026-12-14, P65 "Level 1"; the layout decided the same day): the turn record
     // (GameState::turn_record) from the perspective D, one row of TURN_RECORD_FIELDS floats per entry, 192 rows,
     // then 2 floats. Per entry: present (1); who (+1 D, -1 the opponent, 0 nobody: a die or an Event's random draw);
     // the decision type, primary, secondary, flags and card as their raw integers (the identities an encoder embeds,
