@@ -92,12 +92,15 @@ dealt afresh, as on every resume (REPRODUCE's were too), and it runs on REPRODUC
 Approved by the owner on 2026-12-26: it starts when the constant-step arm ends at 4,800M, and P68's arm R waits behind it.
 Reads at 3,200 / 4,000 / 4,800M against the plain run, REPRODUCE and the constant-step arm.
 
-**The later code trains the same.** The plain run's code was b7624af to 4,070M and b70d6c5 after; the keyed-chance,
+**The later code trains the same.** The plain run's code was b7624af to 4,070M and b70d6c5 after (a7f19c8 on `main` since the rebase); the keyed-chance,
 outcome-merge and pick-hook commits lie between those and today's. `tools/scripts/trainer_identity.py` on each pair, 16 updates,
 30,287 recorded arrays: b70d6c5 against today's, every array bit for bit; b7624af against today's, all but two, which differ by
 one unit in the last place in one afterstate's average (1.5e-8) and face probability (6.0e-8), the known effect of merging equal
 outcomes. The network, buffer, advantages and returns are bit for bit equal after every update. So what the repeat
 shows against the plain run is the seed and the fresh deals, not the code.
+
+The plain run was itself resumed once inside this stretch, after the fault at 4,074M
+([`P63_clean_base.md`](P63_clean_base.md)): its games in progress were dealt afresh there, which the repeat does not do.
 
 ## The sides' weights grew alike
 
