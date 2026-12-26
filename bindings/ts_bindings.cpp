@@ -2450,9 +2450,12 @@ NB_MODULE(ts_engine, m) {
         // is unchanged: the drain runs one chance node at a time and stops where it always stopped.
         bool capture_predeal = false;
         SharedBuffer<uint8_t> predeal_flag;
+        /// P67: each env's applied-step count at its park (get_predeal_applied; read where the flag is set).
+        std::vector<uint64_t> predeal_applied;
         SharedBuffer<float> predeal_us, predeal_ussr;
         void alloc_predeal() {
             predeal_flag.assign(num_envs, 0);
+            predeal_applied.assign(num_envs, 0);
             predeal_us.assign(capture_predeal ? num_envs * obs_width : 0, 0.0f);
             predeal_ussr.assign(capture_predeal ? num_envs * obs_width : 0, 0.0f);
         }
@@ -2492,6 +2495,8 @@ NB_MODULE(ts_engine, m) {
         std::vector<uint8_t> as_pick;
         std::vector<std::vector<float>> as_obs;
         std::vector<std::vector<uint8_t>> as_kind;
+        /// P67: each kept row's env's applied-step count at that moment (get_afterstate_applied), beside as_kind.
+        std::vector<std::vector<uint64_t>> as_applied;
         std::vector<int8_t> as_side;
         std::vector<uint8_t> as_cut;
         // P56: with roll faces on, each before-roll row of a walk also gets the distinct outcomes of its die
@@ -2509,6 +2514,7 @@ NB_MODULE(ts_engine, m) {
             as_pick.assign(num_envs, 0);
             as_obs.assign(on ? num_envs : 0, {});
             as_kind.assign(on ? num_envs : 0, {});
+            as_applied.assign(on ? num_envs : 0, {});
             as_side.assign(num_envs, 0);
             as_cut.assign(num_envs, 0);
             as_err.assign(num_envs, 0);
@@ -2551,6 +2557,13 @@ NB_MODULE(ts_engine, m) {
             rows.resize(off + obs_width, 0.0f);
             ts::extract_observation_features(g, side, features_for(idx, side), rows.data() + off);
             as_kind[idx].push_back(kind);
+            as_applied[idx].push_back(applied_steps[idx]);
+        }
+        // One step of a walk (a forced step or a chance node), counted into applied_steps like every other.
+        int walk_one(size_t idx) {
+            const int n = static_cast<int>(slots[idx].auto_advance(1));
+            applied_steps[idx] += static_cast<uint64_t>(n);
+            return n;
         }
         // Walks env idx from right after its decider's action to where the runner stops (forced: the next decision
         // with a choice; otherwise through chance nodes only), keeping the moments; the caller's own advance then
@@ -2579,22 +2592,23 @@ NB_MODULE(ts_engine, m) {
                     if (before_row && capture_roll_faces) add_roll_faces(idx, side, static_cast<int32_t>(kinds.size() - 1));
                     if (forced) {
                         if (capture_predeal && ts::rollout::at_turn_cleanup(st(idx))) record_predeal(idx);
-                        if (slots[idx].auto_advance(1) == 0) { ended = true; break; }
+                        if (walk_one(idx) == 0) { ended = true; break; }
                     } else {
                         const ts::MicroAction chance_ma{ts::DecisionType::ROLL_DIE, 0, 0, 0};
                         if (!slots[idx].step(chance_ma)) { ended = true; break; }
+                        ++applied_steps[idx];
                     }
                     add_tracks(idx);
                     keep_afterstate(idx, side, kAfterRoll, forced);
                     fresh = true;
                     continue;
                 }
-                if (!forced || slots[idx].auto_advance(1) == 0) { ended = true; break; }
+                if (!forced || walk_one(idx) == 0) { ended = true; break; }
                 add_tracks(idx);
                 fresh = false;
             }
             if (!ended) {
-                as_cut[idx] = 1; as_obs[idx].clear(); kinds.clear();
+                as_cut[idx] = 1; as_obs[idx].clear(); kinds.clear(); as_applied[idx].clear();
                 if (capture_roll_faces) { as_fobs[idx].clear(); as_fprob[idx].clear(); as_fres[idx].clear(); as_fterm[idx].clear(); as_fown[idx].clear(); }
             }
         }
@@ -2628,10 +2642,11 @@ NB_MODULE(ts_engine, m) {
                     if (die && !chained && k > 0) before_roll();
                     if (forced) {
                         if (capture_predeal && ts::rollout::at_turn_cleanup(st(idx))) record_predeal(idx);
-                        if (slots[idx].auto_advance(1) == 0) { ended = true; break; }
+                        if (walk_one(idx) == 0) { ended = true; break; }
                     } else {
                         const ts::MicroAction chance_ma{ts::DecisionType::ROLL_DIE, 0, 0, 0};
                         if (!slots[idx].step(chance_ma)) { ended = true; break; }
+                        ++applied_steps[idx];
                     }
                     add_tracks(idx);
                     // After the roll: a state that waits on another die is no row -- the next die is this node's when
@@ -2641,12 +2656,12 @@ NB_MODULE(ts_engine, m) {
                     if (!waits) keep_afterstate(idx, side, kAfterRoll, forced);
                     continue;
                 }
-                if (!forced || slots[idx].auto_advance(1) == 0) { ended = true; break; }
+                if (!forced || walk_one(idx) == 0) { ended = true; break; }
                 add_tracks(idx);
             }
             if (err != ts::chance::Status::OK && as_err[idx] == 0) as_err[idx] = static_cast<uint8_t>(err);
             if (!ended && as_err[idx] == 0) {
-                as_cut[idx] = 1; as_obs[idx].clear(); kinds.clear();
+                as_cut[idx] = 1; as_obs[idx].clear(); kinds.clear(); as_applied[idx].clear();
                 as_fobs[idx].clear(); as_fprob[idx].clear(); as_fres[idx].clear(); as_fterm[idx].clear(); as_fown[idx].clear();
             }
         }
@@ -2658,6 +2673,7 @@ NB_MODULE(ts_engine, m) {
                 if (w < obs_width) std::memset(row + w, 0, (obs_width - w) * sizeof(float));
             }
             predeal_flag[idx] = 1;
+            predeal_applied[idx] = applied_steps[idx];
         }
         void set_obs_features(const std::vector<uint32_t>& us, const std::vector<uint32_t>& ussr) {
             if (us.size() != num_envs || ussr.size() != num_envs)
@@ -2849,7 +2865,7 @@ NB_MODULE(ts_engine, m) {
                 if (capture_tracks) std::fill_n(&track_vp[static_cast<size_t>(i) * kTrackCards], kTrackCards, int16_t{0});
                 const bool walk = capture_afterstates && as_pick[i];
                 if (capture_afterstates) {
-                    as_obs[i].clear(); as_kind[i].clear(); as_cut[i] = 0; as_side[i] = 0; as_pick[i] = 0; as_err[i] = 0;
+                    as_obs[i].clear(); as_kind[i].clear(); as_applied[i].clear(); as_cut[i] = 0; as_side[i] = 0; as_pick[i] = 0; as_err[i] = 0;
                     if (capture_roll_faces) { as_fobs[i].clear(); as_fprob[i].clear(); as_fres[i].clear(); as_fterm[i].clear(); as_fown[i].clear(); }
                 }
                 if (static_cast<size_t>(i) >= act_count) return;
@@ -2865,8 +2881,10 @@ NB_MODULE(ts_engine, m) {
                     ? keyed_step(static_cast<size_t>(i), static_cast<int>(actions[i]))
                     : slots[i].step_flat(actions[i], view_for(static_cast<size_t>(i), who));
                 // P67: every step applied to the env this call -- the action, then each auto-advanced forced step and
-                // die (and the chance refresh_single drains) -- counted into applied_steps.
-                uint64_t applied = ok ? 1u : 0u;
+                // die, the walk's included (and the chance refresh_single drains) -- is counted into applied_steps as
+                // it is applied, so a moment captured on the way reads its own count.
+                uint64_t& applied = applied_steps[static_cast<size_t>(i)];
+                if (ok) ++applied;
                 if (ok) {
                     add_tracks(static_cast<size_t>(i));
                     if (walk) {
@@ -2898,7 +2916,6 @@ NB_MODULE(ts_engine, m) {
                 }
                 results[i] = ok ? 1 : 0;
                 applied += refresh_single(static_cast<size_t>(i));
-                applied_steps[static_cast<size_t>(i)] += applied;
             });
             if (capture_roll_faces) {
                 // Raised here, not in the parallel loop: an exact walk that met a chain or outcome count past its bound.
@@ -3425,6 +3442,30 @@ NB_MODULE(ts_engine, m) {
              "P67: per env, the steps step_flat_all has applied since the runner was made -- each accepted action, "
              "then each auto-advanced forced step and die (Engine::auto_advance_step's count), plain or keyed chance -- "
              "as a numpy uint64 array. Monotonic; read differences.")
+        .def("get_afterstate_applied", [](const VectorizedBatchRunner& self) {
+                 if (!self.capture_afterstates) throw std::runtime_error("get_afterstate_applied: capture is off (set_capture_afterstates)");
+                 size_t n = 0;
+                 for (const auto& v : self.as_applied) n += v.size();
+                 uint64_t* out = new uint64_t[std::max<size_t>(1, n)];
+                 uint64_t* at = out;
+                 for (const auto& v : self.as_applied) at = std::copy(v.begin(), v.end(), at);
+                 size_t shape[1] = { n };
+                 nb::capsule own(out, [](void* q) noexcept { delete[] static_cast<uint64_t*>(q); });
+                 return nb::ndarray<nb::numpy, uint64_t, nb::ndim<1>>(out, 1, shape, own);
+             },
+             "P67: each row's env's applied-step count (get_applied_steps' scale) at the moment the row was kept, in "
+             "get_afterstates' order; a roll outcome of a before-roll row is at least one step later.")
+        .def("get_predeal_applied", [](const VectorizedBatchRunner& self) {
+                 if (!self.capture_predeal) throw std::runtime_error("get_predeal_applied: capture is off (set_capture_predeal)");
+                 const size_t n = self.num_envs;
+                 uint64_t* out = new uint64_t[std::max<size_t>(1, n)];
+                 std::copy(self.predeal_applied.begin(), self.predeal_applied.end(), out);
+                 size_t shape[1] = { n };
+                 nb::capsule own(out, [](void* q) noexcept { delete[] static_cast<uint64_t*>(q); });
+                 return nb::ndarray<nb::numpy, uint64_t, nb::ndim<1>>(out, 1, shape, own);
+             },
+             "P67: per env, its applied-step count (get_applied_steps' scale) at the turn-end park get_predeal "
+             "holds; meaningful where get_predeal's flag is set.")
         .def("get_env_scalars", [](const VectorizedBatchRunner& self) {
                  const size_t n = self.num_envs;
                  int8_t* players = new int8_t[std::max<size_t>(1, n)];

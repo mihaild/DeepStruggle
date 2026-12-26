@@ -232,18 +232,12 @@ def _choose_actions(
         obs_t = torch.from_numpy(sel_obs).float().to(dev)
         mask_t = torch.from_numpy(masks[indices]).to(dev)
         with torch.no_grad():
-            net_in = obs_t
-            if kept_width(agent.model):
-                # P67: a network with level 1 keeps each game's and side's output between its level-1 points.
-                _e = torch.from_numpy(np.asarray(indices, dtype=np.int64)).to(dev)
-                net_in = _kept_player(agent, runner, dev).inputs(
-                    obs_t, mask_t, torch.from_numpy(np.asarray(d_players)[indices].astype(np.int64)).to(dev), _e,
-                    applied_steps(runner, dev).index_select(0, _e))
+            net_in = _network_input(agent, runner, dev, obs_t, mask_t, d_players, indices)
             act_t, _, _, _, _ = agent.model.sample_action(net_in, mask_t, temperature=temperature,
                                                           deterministic=greedy)
             if agent.obs_features & CANONICAL_LEARNED:
                 # P43 V3: the runs opening here take their order from this network's own logits.
-                logits_t, _, _ = agent.model(obs_t, mask_t)
+                logits_t, _, _ = agent.model(net_in, mask_t)
                 full = np.zeros((len(actions), logits_t.shape[1]), dtype=np.float32)
                 full[indices] = logits_t.float().cpu().numpy()
                 give_run_priorities(runner, full, rows=indices)
@@ -282,32 +276,50 @@ def _choose_actions(
         apply_pricing(agent, indices, runner, actions, dev)
 
 
-def _note_other_seats(jobs: Sequence[Tuple[PlayerAgent, npt.NDArray[np.int64], float, bool]],
-                      d_players: npt.NDArray[Any], dev: torch.device) -> None:
-    """P67: every decision of this step made by another agent, noted for each agent keeping level-1 outputs (the age
-    of its kept output counts the opponent's decisions). Each env has one decider a step, so the jobs' rows are
-    disjoint; a P67 agent notes its own rows itself (KeptPlayer.inputs)."""
-    held = [(a, getattr(a, "_kept_player", None)) for a, _r, _t, _g in jobs]
-    if not any(h is not None for _a, h in held):
-        return
-    for agent, h in held:
-        if h is None:
+def _start_kept_players(agents: Sequence[Any], runner: "ts.VectorizedBatchRunner",
+                        dev: torch.device) -> List[NeuralAgent]:
+    """P67: give each network with level 1 fresh kept outputs over this runner's envs, before the runner's first
+    decision (so the opponent's decisions before the network's own first are counted too). Returns those agents, once
+    each."""
+    kept: List[NeuralAgent] = []
+    for agent in agents:
+        if not isinstance(agent, NeuralAgent) or not kept_width(agent.model) or any(agent is k for k in kept):
             continue
-        others = [np.asarray(r, dtype=np.int64) for a, r, _t, _g in jobs if a is not agent]
-        if others:
-            idx = np.concatenate(others)
-            h[1].note_others(torch.from_numpy(idx).to(dev),
-                             torch.from_numpy(np.asarray(d_players)[idx].astype(np.int64)).to(dev))
+        if getattr(agent, "learner_rule", None):
+            raise ValueError(f"{agent.name}: a rule: player's statistics read the network on the engine's plain rows, "
+                             f"which a network with level 1 (P67) does not take")
+        n = len(runner.get_decision_players())
+        setattr(agent, "_kept_player",
+                (runner, KeptPlayer(cast(LadderNet, agent.model), n, int(agent.obs_size), dev)))
+        kept.append(agent)
+    return kept
 
 
-def _kept_player(agent: NeuralAgent, runner: "ts.VectorizedBatchRunner", dev: torch.device) -> KeptPlayer:
-    """The agent's kept outputs over this runner's envs (P67), made at the runner's first step."""
+def _note_other_seats(jobs: Sequence[Tuple[NeuralAgent, npt.NDArray[np.bool_]]], d_players: npt.NDArray[Any],
+                      dev: torch.device) -> None:
+    """P67: for each (agent keeping level-1 outputs, rows -- bool per env -- of its games another agent decides this
+    step), note those decisions: the age of its kept output counts them. Called every step, whether or not the agent
+    itself decides anything in it; its own rows it notes itself (KeptPlayer.inputs)."""
+    for agent, others in jobs:
+        idx = np.where(others)[0]
+        if len(idx):
+            getattr(agent, "_kept_player")[1].note_others(
+                torch.from_numpy(idx).to(dev),
+                torch.from_numpy(np.asarray(d_players)[idx].astype(np.int64)).to(dev))
+
+
+def _network_input(agent: NeuralAgent, runner: "ts.VectorizedBatchRunner", dev: torch.device, obs_t: torch.Tensor,
+                   mask_t: torch.Tensor, d_players: npt.NDArray[Any], rows: npt.NDArray[np.int64]) -> torch.Tensor:
+    """What the agent's network reads at these rows: the observations, and for a network with level 1 (P67) also what
+    it keeps of each game and side since its last level-1 point. Call it once a decision: it counts the decision."""
+    if not kept_width(agent.model):
+        return obs_t
     held = getattr(agent, "_kept_player", None)
     if held is None or held[0] is not runner:
-        n = len(runner.get_decision_players())
-        held = (runner, KeptPlayer(cast(LadderNet, agent.model), n, int(agent.obs_size), dev))
-        setattr(agent, "_kept_player", held)
-    return held[1]
+        raise RuntimeError(f"{agent.name}: no kept level-1 outputs for this runner (_start_kept_players)")
+    envs = torch.from_numpy(np.asarray(rows, dtype=np.int64)).to(dev)
+    players = torch.from_numpy(np.asarray(d_players)[rows].astype(np.int64)).to(dev)
+    return held[1].inputs(obs_t, mask_t, players, envs, applied_steps(runner, dev).index_select(0, envs))
 
 
 def rule_trackers(agents: Sequence[Any], num_envs: int) -> List[Optional[RuleTracker]]:
@@ -373,7 +385,6 @@ def _choose_all(
     if len(together) < 2 or len({id(j[0]) for j in together}) < len(together):
         together = []
     alone = [j for j in jobs if all(j is not t for t in together)]
-    _note_other_seats(jobs, d_players, dev)
     futures = [_DECIDERS.submit(_choose_actions, a, rows, obs, masks, d_players, runner, t, g, dev, actions)
                for a, rows, t, g in together[1:]]
     try:
@@ -913,6 +924,7 @@ class BatchMatchRunner:
                                         [int(x) for x in np.where(a_ussr, fa, fb)])
             active = np.ones(cur_games, dtype=bool)
             steps = 0
+            kept_agents = _start_kept_players([agent_a, agent_b], runner, dev)
             trackers = rule_trackers([agent_a, agent_b], cur_games)
             observers = _observers([agent_a, agent_b])
             _refuse_foreign_views([(agent_a, agent_b)])
@@ -1012,6 +1024,9 @@ class BatchMatchRunner:
                 if trackers[0] is not None or trackers[1] is not None:
                     masks = apply_rules([(agent_a, trackers[0], is_a_turn), (agent_b, trackers[1], is_b_turn)],
                                         obs, masks, d_players, active, runner, dev)
+                if kept_agents:
+                    _note_other_seats([(k, active & ~((is_a_turn & (agent_a is k)) | (is_b_turn & (agent_b is k))))
+                                       for k in kept_agents], d_players, dev)
                 _choose_all(step_jobs, obs, masks, d_players, runner, dev, actions)
 
                 if setup_override is not None:
@@ -1194,6 +1209,7 @@ class BatchMatchRunner:
         openings = [getattr(ag, "forced_opening", None) for ag in agents]
         setup_override = ScriptedSetupOverride(n) if any(openings) else None
         trackers = rule_trackers(agents, n)
+        kept_agents = _start_kept_players(agents, runner, dev)
         active = np.ones(n, dtype=bool)
         utils = np.zeros(n, dtype=np.float32)
         vps = np.zeros(n, dtype=np.int32)
@@ -1237,6 +1253,10 @@ class BatchMatchRunner:
             # Neural agents: the step's observations go to the device ONCE and are split there;
             # every agent's actions land in one device tensor, read back with one sync per step.
             # (Row-by-row CPU gathers and a copy + sync per agent were most of the loop's time.)
+            if kept_agents:
+                plays = [(k, index[id(k)]) for k in kept_agents]
+                _note_other_seats([(k, active & ((a_idx == x) | (b_idx == x)) & (actor != x)) for k, x in plays],
+                                  d_players, dev)
             nn_rows = active & np.array([isinstance(agents[x], NeuralAgent) for x in range(len(agents))])[actor]
             obs_dev = mask_dev = act_dev = None
             if nn_rows.any():
@@ -1258,11 +1278,12 @@ class BatchMatchRunner:
                     with torch.no_grad():
                         sel_obs = obs_dev.index_select(0, rows_t)[:, :want]
                         sel_mask = mask_dev.index_select(0, rows_t)
+                        net_in = _network_input(agent, runner, dev, sel_obs, sel_mask, d_players, rows)
                         act_t, _, _, _, _ = agent.model.sample_action(
-                            sel_obs, sel_mask, temperature=t_ag, deterministic=g_ag)
+                            net_in, sel_mask, temperature=t_ag, deterministic=g_ag)
                         if agent.obs_features & CANONICAL_LEARNED:
                             # P43 V3: the runs opening here take their order from this network's own logits.
-                            logits_t, _, _ = agent.model(sel_obs, sel_mask)
+                            logits_t, _, _ = agent.model(net_in, sel_mask)
                             full = np.zeros((n, logits_t.shape[1]), dtype=np.float32)
                             full[rows] = logits_t.float().cpu().numpy()
                             give_run_priorities(runner, full, rows=rows)

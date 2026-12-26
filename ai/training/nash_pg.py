@@ -41,7 +41,7 @@ from ai.training.card_event_targets import aux_label
 from ai.training.opponent_heads import OpponentTargets, opponent_head_losses
 from ai.training.two_level import (KeptState, PlayPartition, TwoLevelRows, applied_steps, partition_plays,
                                    rows_with_kept,
-                                   self_contained, tag, two_level_blockers, untag, with_kept)
+                                   self_contained, step_counts, tag, two_level_blockers, untag, with_kept)
 from ai.training.afterstate_critic import KIND_NAMES as AFTERSTATE_KINDS
 from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
 from ai.training.afterstate_critic import build_targets_with_prior as build_afterstate_targets
@@ -2956,13 +2956,19 @@ class BaseNashPGTrainer:
         assert self._kept is not None
         envs, sides = np.asarray(rows.envs), np.asarray(rows.sides)
         plays = self._kept.plays_of(envs, sides).to(rows.obs.device)
-        applied = applied_steps(self.env.runner, self.device)          # after this step: the moments' count
+        # Each moment's own count: what its side's next decision would read there, not the count after the step.
+        applied = step_counts(self.env.runner.get_afterstate_applied(), self.device)
+        if int(applied.numel()) != len(envs):
+            raise RuntimeError(f"P67: {len(envs)} captured moments, {int(applied.numel())} step counts")
         rows.obs = tag(rows.obs, plays, self._kept.age_of(envs, sides, applied).to(rows.obs.device))
         if rows.face_obs is not None:
             fr_np = np.asarray(rows.face_row, dtype=np.int64)
             fr = torch.from_numpy(fr_np).to(rows.face_obs.device)
+            # A roll's outcome comes after the die (and any the compound node covers): at least one step past its row,
+            # which is all the age reads of it (more steps than the side's own decisions).
+            face_applied = applied.index_select(0, fr.to(applied.device)) + 1
             rows.face_obs = tag(rows.face_obs, plays.to(rows.face_obs.device).index_select(0, fr),
-                                self._kept.age_of(envs[fr_np], sides[fr_np], applied).to(rows.face_obs.device))
+                                self._kept.age_of(envs[fr_np], sides[fr_np], face_applied).to(rows.face_obs.device))
 
     def _rows_with_own_kept(self, net: nn.Module, obs: torch.Tensor, sel: Any) -> torch.Tensor:
         """Buffer rows `sel` (a slice or an index tensor) as `net`'s level-2 input, its own level 1 run once on each
@@ -3527,7 +3533,7 @@ class BaseNashPGTrainer:
                         # P67: each side's view of the park reads that side's kept output (its own, possibly from an
                         # earlier turn: what it holds at that moment).
                         _ones = np.ones(_pe.size)
-                        _applied = applied_steps(self.env.runner, self.device)
+                        _applied = step_counts(np.asarray(self.env.runner.get_predeal_applied())[_pe], self.device)
                         _pd_us = tag(_pd_us, self._kept.plays_of(_pe, _ones), self._kept.age_of(_pe, _ones, _applied))
                         _pd_ussr = tag(_pd_ussr, self._kept.plays_of(_pe, -_ones),
                                        self._kept.age_of(_pe, -_ones, _applied))

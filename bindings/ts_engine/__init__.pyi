@@ -1727,6 +1727,16 @@ class VectorizedBatchRunner:
         P67: per env, the steps step_flat_all has applied since the runner was made -- each accepted action, then each auto-advanced forced step and die (Engine::auto_advance_step's count), plain or keyed chance -- as a numpy uint64 array. Monotonic; read differences.
         """
 
+    def get_afterstate_applied(self) -> Annotated[NDArray[numpy.uint64], dict(shape=(None,))]:
+        """
+        P67: each row's env's applied-step count (get_applied_steps' scale) at the moment the row was kept, in get_afterstates' order; a roll outcome of a before-roll row is at least one step later.
+        """
+
+    def get_predeal_applied(self) -> Annotated[NDArray[numpy.uint64], dict(shape=(None,))]:
+        """
+        P67: per env, its applied-step count (get_applied_steps' scale) at the turn-end park get_predeal holds; meaningful where get_predeal's flag is set.
+        """
+
     def get_env_scalars(self) -> tuple:
         """
         (decision players, turns, victory points, terminals, terminal utilities) per env as numpy arrays in one call: get_decision_players / get_turns / get_victory_points / get_terminals / get_terminal_utilities without five Python lists.
