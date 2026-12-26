@@ -37,6 +37,7 @@
 #include <atomic>
 #include <cstring>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 #include "ts/card_data.hpp"
@@ -212,21 +213,59 @@ inline turn_record::Fields entry(const GameState& s, int i) noexcept {
     return turn_record::decode(s.turn_record.entries[static_cast<size_t>(i)]);
 }
 
-// Under an overflowed record the occurrence cannot be counted: the event is keyed by everything in the state
-// instead (bytes, the stream itself excluded), so two of its dice in one turn still differ wherever the
-// state does. Rare (the cap is 192 entries a turn); coupling is lost there, uniqueness is not by construction.
-inline uint64_t state_hash(const GameState& s) noexcept {
-    GameState c = s;
-    c.rng_state = 0;
-    const auto* b = reinterpret_cast<const unsigned char*>(&c);
-    uint64_t h = kOverflow;
+// Folds one value's bytes into h. A type with padding does not compile: its padding would be hashed, and that is
+// whatever the memory held before, so two equal states could hash apart.
+template <typename T>
+inline uint64_t hash_value(uint64_t h, const T& v) noexcept {
+    static_assert(std::has_unique_object_representations_v<T>, "hash a type with padding member by member");
+    const auto* b = reinterpret_cast<const unsigned char*>(&v);
     size_t i = 0;
-    for (; i + 8 <= sizeof(GameState); i += 8) {
+    for (; i + 8 <= sizeof(T); i += 8) {
         uint64_t w;
         std::memcpy(&w, b + i, 8);
         h = mix(h, w);
     }
-    for (; i < sizeof(GameState); ++i) h = mix(h, b[i]);
+    if (i < sizeof(T)) {
+        uint64_t w = 0;
+        std::memcpy(&w, b + i, sizeof(T) - i);
+        h = mix(h, w);
+    }
+    return h;
+}
+template <typename... T>
+inline uint64_t hash_values(uint64_t h, const T&... v) noexcept {
+    ((h = hash_value(h, v)), ...);
+    return h;
+}
+
+inline uint64_t frame_hash(uint64_t h, const DecisionContext& c) noexcept {
+    const auto& [player, type, op_mode, op_card, ops_value, steps, per_country, early_stop, resolving, timing, start,
+                 visited, node_counts, suppress, granted, roll, roll_target, roll_actor, stage, ops_plain, canon_floor,
+                 canon_left, canon_tag] = c;
+    return hash_values(h, player, type, op_mode, op_card, ops_value, steps, per_country, early_stop, resolving, timing,
+                       start, visited, node_counts, suppress, granted, roll, roll_target, roll_actor, stage, ops_plain,
+                       canon_floor, canon_left, canon_tag);
+}
+
+// Under an overflowed record the occurrence cannot be counted: the event is keyed by everything in the state
+// instead (every member but the stream itself), so two of its dice in one turn still differ wherever the
+// state does. Rare (the cap is 192 entries a turn); coupling is lost there, uniqueness is not by construction.
+// Member by member, never the raw bytes: the padding between members is not part of the state. The bindings name
+// every member, so one added to GameState or DecisionContext does not compile until it is hashed here.
+inline uint64_t state_hash(const GameState& s) noexcept {
+    const auto& [vp, defcon, us_mil, ussr_mil, us_space, ussr_space, turn, round, phasing, hl_us, hl_ussr, hl_first,
+                 hl_second, hl_stage, hl_first_owner, hl_second_owner, phase, forced_player, forced_card, dropped_to_2,
+                 last_roll, last_die, last_opp_die, tracks, track_count, deal_us, deal_ussr, deal_us_n, deal_ussr_n,
+                 deal_us_pos, deal_ussr_pos, china_holder, china_playable, seat_rules, canon_prio, canon_prio_tag,
+                 effects, cards, countries, frames, depth, record, last_play, open_play, rng] = s;
+    static_cast<void>(rng);   // the stream itself: left out
+    uint64_t h = hash_values(kOverflow, vp, defcon, us_mil, ussr_mil, us_space, ussr_space, turn, round, phasing, hl_us,
+                             hl_ussr, hl_first, hl_second, hl_stage, hl_first_owner, hl_second_owner, phase,
+                             forced_player, forced_card, dropped_to_2, last_roll, last_die, last_opp_die, tracks,
+                             track_count, deal_us, deal_ussr, deal_us_n, deal_ussr_n, deal_us_pos, deal_ussr_pos,
+                             china_holder, china_playable, seat_rules, canon_prio, canon_prio_tag, effects, cards,
+                             countries, depth, record, last_play, open_play);
+    for (const DecisionContext& c : frames) h = frame_hash(h, c);
     return h;
 }
 

@@ -97,10 +97,10 @@ struct Outcome {
 namespace detail {
 
 // The bytes of a GameState that hold its members: everything up to the end of its last member, rng_state.
-// GameState is alignas(64), so sizeof (2,496) ends in 24 bytes of tail padding past its members (2,472). Copy-
+// GameState is alignas(64), so sizeof (3,904) ends in 24 bytes of tail padding past its members (3,880). Copy-
 // assignment, and member or aggregate initialisation from another state, copy only the member bytes -- GameState has
 // default member initialisers, so it is not POD for layout and the Itanium ABI may reuse its tail padding -- so the
-// tail of an assigned-to local keeps whatever was on the stack (whole-object copy-construction copies all 2,496).
+// tail of an assigned-to local keeps whatever was on the stack (whole-object copy-construction copies all 3,904).
 // The dedup below compared sizeof(GameState) bytes, padding included: two equal states merged or not depending on
 // stack garbage, and the outcome probabilities' float sums regrouped -- a 1-ulp difference between identical launches
 // (2026-12-11). Comparing the member bytes only makes the merge, and every probability, a function of the states.

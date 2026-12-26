@@ -152,6 +152,36 @@ def _rolling(kind: Any, target: int, roller: Any, card: int = 0, ops: int = 3) -
     return ts.state_from_save_dict(saved)
 
 
+def test_an_overflowed_record_keys_by_every_member_and_no_padding() -> None:
+    """With the turn record overflowed the key hashes the state: every member's bytes, never the padding between them
+    (whatever the memory held before, so two equal states drew apart), nor the stream. The offsets are GameState's
+    layout; a member added there does not compile in `state_hash` until it is named, and moves them here."""
+    frame, overflow = 512, 3010
+    padding = {87, 182, 183, 303, *range(472, 512), 3011, *range(3866, 3872), *range(3880, 3904)}
+    for f in range(6):
+        at = frame + 128 * f
+        padding |= {*range(at + 10, at + 16), at + 81, *range(at + 84, at + 128)}
+    stream = set(range(3872, 3880))
+    s = _rolling(ts.RollType.SPACE_RACE, 255, ts.Player.US)
+    raw = bytearray(bytes(s.raw_bytes()))
+    assert len(raw) == 3904 and raw[overflow] == 0
+    raw[overflow] = 1
+
+    def key(b: bytearray) -> int:
+        return int(ts.keyedev_dice_key(ts.state_from_raw_bytes(bytes(b)), 7))
+
+    base = key(raw)
+    unread = set()
+    for i in range(len(raw)):
+        if i == overflow:
+            continue
+        other = bytearray(raw)
+        other[i] ^= 1
+        if key(other) == base:
+            unread.add(i)
+    assert unread == padding | stream
+
+
 def test_a_coup_keys_by_its_event_not_by_its_card_or_ops_and_a_repeat_rolls_afresh() -> None:
     iran = next(i for i in range(84) if ts.MapData.get_country_info(i)["name"] == "Iran")
     four = _rolling(ts.RollType.COUP, iran, ts.Player.US, ops=4)
