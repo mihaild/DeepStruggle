@@ -71,6 +71,7 @@ best and B6's soup beside the head-to-head.
 |:---|---:|---:|---:|---:|---:|
 | 3,200M | 49.0% ± 0.46 (48.5 / 49.5) | 49.3% ± 0.45 (48.5 / 50.1) | 49.3 / 50.7 / 50.6% | 41.9 / 44.8 / 43.1% | 1.13-1.16, mean 1.15 |
 | 4,000M | 47.7% ± 0.45 (46.8 / 48.7) | 48.6% ± 0.46 (47.8 / 49.5) | 53.1 / 53.0 / 51.8% | 45.4 / 47.8 / 48.8% | 1.26-1.32, mean 1.28 |
+| 4,800M | 50.8% ± 0.46 (47.2 / 54.5) | 54.0% ± 0.46 (50.8 / 57.1) | 53.2 / 54.6 / 49.0% | 47.8 / 47.6 / 44.6% | 1.40-1.46, mean 1.42 |
 
 At 3,200M REPRODUCE's self-play is 47.1 / 52.9 and the plain run's 45.5 / 54.5, so the constant arm's US seat is ahead of
 both and its USSR seat behind both.
@@ -80,6 +81,18 @@ and 2.6 ahead of the plain run.
 The US win rate in training self-play was 46-49% to 3,900M, then 55.6% over 3,900-4,000M and 58.0% in the first part of the next
 100M, with the entropy up from 0.985 to 1.021. The other two runs stay at 45% there and fall to 41-43% later. The cause is not known.
 The 4,000M average holds only the first 100M of it.
+It passed by itself: 59.4% over 4,000-4,100M, 53.5% over the next 100M, then 46-47% to 4,700M with the entropy back at 0.975, and
+49.8% in the last 100M. Its cause is still not known.
+
+At 4,800M the self-play is 39.0 / 61.0 for REPRODUCE and 39.1 / 60.9 for the plain run: the constant arm's US seat is 8.2 and 11.7
+points ahead of theirs, its USSR seat 6.5 and 3.8 behind.
+
+**The three reads together: no difference from REPRODUCE that these reads can show.** Head-to-head 49.0, 47.7, 50.8%. Against the
+fixed opponents, the mean of the three steps is 51.9 / 52.8 / 50.5% on J1's best and 45.0 / 46.7 / 45.5% on B6's soup (constant /
+REPRODUCE / plain): behind REPRODUCE by about 1 to 2 points at the first two steps on B6's soup and level there at the last. With the layers turning
+42% more per step by 4,800M, the arm neither gained nor lost anything lasting. The 54.0% against the plain run is read at that
+run's low point (REPRODUCE has 52.4% there), so it is not a gain of this arm. How much two equal runs differ is what the repeat measures. The arm is
+stopped at 4,800M.
 
 ## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, queued)
 
