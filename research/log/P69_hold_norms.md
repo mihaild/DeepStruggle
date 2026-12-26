@@ -87,12 +87,13 @@ It passed by itself: 59.4% over 4,000-4,100M, 53.5% over the next 100M, then 46-
 At 4,800M the self-play is 39.0 / 61.0 for REPRODUCE and 39.1 / 60.9 for the plain run: the constant arm's US seat is 8.2 and 11.7
 points ahead of theirs, its USSR seat 6.5 and 3.8 behind.
 
-**The three reads together: no difference from REPRODUCE that these reads can show.** Head-to-head 49.0, 47.7, 50.8%. Against the
-fixed opponents, the mean of the three steps is 51.9 / 52.8 / 50.5% on J1's best and 45.0 / 46.7 / 45.5% on B6's soup (constant /
-REPRODUCE / plain): behind REPRODUCE by about 1 to 2 points at the first two steps on B6's soup and level there at the last. With the layers turning
-42% more per step by 4,800M, the arm neither gained nor lost anything lasting. The 54.0% against the plain run is read at that
-run's low point (REPRODUCE has 52.4% there), so it is not a gain of this arm. How much two equal runs differ is what the repeat measures. The arm is
-stopped at 4,800M.
+**The three reads together: no lasting gain or loss against REPRODUCE.** Head-to-head 49.0, 47.7 and 50.8%, mean 49.2%. Against
+the fixed opponents, the mean of the three steps is 51.9 / 52.8 / 50.5% on J1's best and 45.0 / 46.7 / 45.5% on B6's soup (constant /
+REPRODUCE / plain). On B6's soup it is 2.9 and 2.4 points behind REPRODUCE at the first two steps and level at the last. The 47.7%
+at 4,000M is outside the match's own error, but by 4,800M it is gone, although the layers by then turn 42% more per step. The 54.0%
+against the plain run is read where that run is low (REPRODUCE has 52.4% there), so it is not counted as a gain of this arm.
+How far two equal runs differ is what the repeat measures; until then differences of this size cannot be put down to the
+step size. The arm is stopped at 4,800M.
 
 ## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, queued)
 
