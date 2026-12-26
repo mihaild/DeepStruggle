@@ -65,13 +65,23 @@ learning speed, 49.0% or under = it already helps). **They are not to be applied
 that two runs from this state can differ by more than that for reasons not known. All three reads are taken together, with J1's
 best and B6's soup beside the head-to-head.
 
-## The repeat, `E9-A53-R219-S45@2400M+S46` (prepared, not approved)
+## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, queued)
 
 The direct measure of drift: the plain run's 2,400M to 4,800M again from the same saved state, nothing held, with seed 46 in
 place of 45. On a resume that reseeds the action sampling and minibatch shuffling (torch, CUDA, numpy, Python) and the
 environments' game seeds; the weights, `pi_ref`, the optimiser's state, the step count and the schedule are the state's, there
 is no opponent pool, and every other flag is the same. Two things beside the seed: the games in progress at 2,400M are
 dealt afresh, as on every resume (REPRODUCE's were too), and it runs on REPRODUCE's code, which is later than the plain run's.
+
+Approved by the owner on 2026-12-26: it starts when the constant-step arm ends at 4,800M, and P68's arm R waits behind it.
+Reads at 3,200 / 4,000 / 4,800M against the plain run, REPRODUCE and the constant-step arm.
+
+**The later code trains the same.** The plain run's code was b7624af to 4,070M and b70d6c5 after; the keyed-chance,
+outcome-merge and pick-hook commits lie between those and today's. `tools/scripts/trainer_identity.py` on each pair, 16 updates,
+30,287 recorded arrays: b70d6c5 against today's, every array bit for bit; b7624af against today's, all but two, which differ by
+one unit in the last place in one afterstate's average (1.5e-8) and face probability (6.0e-8), the known effect of merging equal
+outcomes. The network, buffer, advantages and returns are bit for bit equal after every update. So what the repeat
+shows against the plain run is the seed and the fresh deals, not the code.
 
 ## The sides' weights grew alike
 
@@ -90,5 +100,24 @@ unit. Self-play of 600 sampled games a snapshot, each decision with the decider'
 | base, 30,400M | 0.556 / 0.552 | 0.296 / 0.292 |
 
 The branch head's output layer (`branch_head_net.2`, part of the policy) does grow more on the US side, in both runs: 13.2 /
-10.9 at 4,800M and 42.4 / 24.1 at 32,800M in the wide run, 42.8 / 25.9 at 30,400M in the base. What that does to play was
-not measured.
+10.9 at 4,800M and 42.4 / 24.1 at 32,800M in the wide run, 42.8 / 25.9 at 30,400M in the base.
+
+**It is what each side has to choose, not an imbalance in play** (2026-12-26; 8,192 sampled self-play games a network, wide at
+32,800M / base at 30,400M). The head corrects 20 outputs: the event branches, done, the DEFCON value (How I Learned to Stop
+Worrying) and the region (Chernobyl). In the wide run the branch and done rows are the same size on both sides (4.2 / 4.2 /
+4.2 US, 4.6 / 4.6 / 5.1 USSR). The squared gap is the DEFCON rows (about 55%; the US meets that choice 4 times as often) and
+the region rows (about 45%), which are exactly zero for the USSR because Chernobyl's choice is always the US's. Two or more
+of these options are open in 0.3% of decisions. Between the top two, in the wide run (base in brackets):
+
+| choice | n | median logit margin | margin under 0.25 | mean probability of the top |
+|:---|---:|---:|---:|---:|
+| US, branch | 691 (660) | 4.64 (4.82) | 1.3% (1.4%) | 0.951 (0.957) |
+| USSR, branch | 6,778 (6,925) | 4.46 (4.21) | 0.4% (0.3%) | 0.976 (0.972) |
+| US, DEFCON value | 2,032 (1,786) | 4.65 (4.88) | 1.1% (1.4%) | 0.931 (0.935) |
+| USSR, DEFCON value | 507 (455) | 2.30 (2.25) | 4.5% (9.9%) | 0.802 (0.781) |
+| US, region | 1,625 (1,587) | 1.02 (0.88) | 13.9% (18.0%) | 0.602 (0.583) |
+
+The logit spread (largest less smallest option, 10th / 50th / 90th percentile) over all of a side's choices is 2.0 / 6.0 / 7.9 for
+the US and 3.3 / 4.5 / 5.5 for the USSR in the wide run. The US's branch choices are as decided as the USSR's; the near ties are Chernobyl's
+region, about one choice in five games. It is unlikely to affect play noticeably; whether the close region choices are truly
+close in value was not measured.

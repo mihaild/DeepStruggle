@@ -154,3 +154,11 @@ On the owner's word, to give the card to P68's calibration ([`P68_rescaled_plate
 Stopped right after a save: `resume_state.pt` and the last metrics row are both at 2,780,037,120 steps, so no steps were lost. The last
 strength read is 2,400M; the 3,200M read is due 420M steps after a restart. After the calibration the owner chooses between resuming
 this run from that state and adding level 1 to a rescaled wide network in place.
+
+## Level 1 attached to a trained plain network (built 2026-12-26, nothing launched)
+
+`--resume-attach-level1` (branch `attach-level1`, da54507) puts a fresh level 1 in front of a plain run's resume state. On the wide run's
+32,800M state, 2,000 positions of the K1 bank in float64: the network and `pi_ref` give the plain ones' outputs bit for bit.
+(The bank was played on an earlier engine; the identity needs only real rows.) Every saved Adam moment stays with its
+parameter. Level 1's start fresh, in an optimiser group of its own with `--level1-lr-mult`, and `--level1-warmup-steps`
+counts from the branch point. Whether it is used is the owner's decision after P68's arm R.
