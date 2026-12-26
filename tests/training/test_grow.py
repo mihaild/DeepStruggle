@@ -251,6 +251,12 @@ def test_the_trunk_is_widened_only_where_the_fusion_layer_is_the_whole_trunk() -
         widen_state_dict(old, 1, 2, seed=0)
     with pytest.raises(ValueError, match="integer multiple"):
         widen_factors(_net(16, 24).state_dict(), _net(16, 36).state_dict())
+    level1 = _net(16, 24, side_nets=True, level1=dict(layers=1, dim=32, heads=4, mlp_mult=2, registers=2)).state_dict()
+    with pytest.raises(ValueError, match="whole trunk; level1"):
+        widen_state_dict(level1, 1, 2, seed=0)
+    record = _net(16, 24, record_gru_dim=16, obs_features=ts.OBS_FEATURE_TURN_RECORD).state_dict()
+    with pytest.raises(ValueError, match="whole trunk; rec_gru_out"):
+        widen_state_dict(record, 1, 2, seed=0)
 
 
 def _blob(tmp_path: Any, net: LadderNet, ref: LadderNet, ema: bool) -> tuple[str, torch.optim.AdamW]:

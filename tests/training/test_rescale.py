@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import pytest
 import torch
 import torch.nn as nn
 
+import ts_engine as ts
+from ai.models.hold_norms import held_parameters
 from ai.models.ladder_net import LadderNet
 from ai.models.rescale import (normed_linears, other_matrices, rescale_factors, rescale_optimizer_state,
                                rescale_state_dict, turn_degrees)
@@ -22,6 +24,15 @@ HEADS: Dict[str, Any] = dict(side_nets=True, branch_head=True, play_mode_head=Tr
 #: Every layer of the base's network (A48) that a LayerNorm follows, in each side's network.
 LAYERS = ("global_proj.0", "lad_board.0", "lad_card.0", "fusion_in.0", "policy_head.0", "val_win_head.0", "val_vp_head.0",
           "defcon_risk_head.0")
+
+
+#: Networks with a module that adds to a normalised layer's output before its LayerNorm, and that module's name.
+ADDENDS: List[Tuple[Dict[str, Any], str]] = [
+    (dict(level1=dict(layers=1, dim=32, heads=4, mlp_mult=2, registers=2)), "level1"),
+    (dict(value_temp_inputs=True), "value_temp"),
+    (dict(record_layers=1, record_dim=32, record_queries=2, obs_features=ts.OBS_FEATURE_TURN_RECORD), "rec_trunk_out"),
+    (dict(record_scatter_dim=8, record_scatter_proj=16, obs_features=ts.OBS_FEATURE_TURN_RECORD), "rec_scatter_out"),
+    (dict(record_gru_dim=16, obs_features=ts.OBS_FEATURE_TURN_RECORD), "rec_gru_out")]
 
 
 def _shrunk(net: LadderNet, f: float) -> Dict[str, torch.Tensor]:
@@ -167,6 +178,11 @@ def test_what_it_cannot_do_it_refuses(tmp_path: Any) -> None:
         load_resume_state(path_shared, shared, _trainer(shared, shared), seed=45, rescale_from=other, grow_tokens=True)
     with pytest.raises(ValueError, match="head-norm"):
         normed_linears(_net(16, 24, head_norm=True, **HEADS))
+    for extra, name in ADDENDS:
+        net = _net(16, 24, **HEADS, **extra)
+        for refuses in (normed_linears, held_parameters):
+            with pytest.raises(ValueError, match=f"network with {name} "):
+                refuses(net)
     sd = old.state_dict()
     layers: List[str] = normed_linears(old)
     with pytest.raises(ValueError, match="missing from the snapshot"):
