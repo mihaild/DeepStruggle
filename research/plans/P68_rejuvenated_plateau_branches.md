@@ -7,6 +7,9 @@ play unchanged and restores the size of its steps; a control and an arm are bran
 at equal steps. If the pair reproduces the one ceiling result we know -- width -- it becomes the standard cheap
 test; if not, it is dropped after a day.
 
+**Answer, 2026-12-27: it does not reproduce width's gain, so the method is dropped as a test.** The rescaled and widened arm reads 49.6% ± 0.65
+against its control at +2,400M, a fail by the rule ([log](../log/P68_rescaled_plateau_calibration.md)).
+
 ## Why
 
 * **Branches from the plateau have given false negatives.** Width grown in place read level over 2,400M (50.6%)

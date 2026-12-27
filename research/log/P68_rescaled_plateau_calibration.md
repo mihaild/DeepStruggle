@@ -177,8 +177,9 @@ the control had KL 0.0029, 4.9%, 0.0856 and 0.864. The scaled layers turn 1.8-2.
 |:---|---:|---:|---:|---:|---:|---:|---:|:---|
 | +800M | **50.8% ± 0.64** | 49.8 / 51.7 | 44.7% ± 0.63 | 45.5% ± 0.63 | 66.4 / 66.0% | 60.5 / 58.0% | 48.7 / 49.5% | no |
 | +1,600M | **48.6% ± 0.63** | 48.2 / 49.0 | 43.9% ± 0.63 | 44.9% ± 0.63 | 66.7 / 67.5% | 61.3 / 59.6% | 48.4 / 47.9% | no |
+| +2,400M | **49.6% ± 0.65** | 49.6 / 49.5 | 45.4% ± 0.64 | 44.9% ± 0.65 | 68.3 / 68.8% | 61.2 / 60.9% | 50.0 / 49.5% | no |
 
-The control scores 51.0 / 49.0 by seat (US / USSR) against itself at +800M and 49.5 / 50.5 at +1,600M.
+The control scores 51.0 / 49.0 by seat (US / USSR) against itself at +800M, 49.5 / 50.5 at +1,600M and 47.8 / 52.2 at +2,400M.
 
 **+800M: no width gain yet.** 50.8% is 1.2 standard errors above level, and the fixed opponents give +0.4, +2.5 and -0.8 (each difference ± 1.3). The rescale's cost is still there: 5 points
 behind arm U and 4.5 behind the base. The copies have separated well past arm U's: 12.9° on the board, 11.3° on the cards, 15.4° in the
@@ -189,3 +190,17 @@ entropy 0.91, US win rate 47.7%.
 (-0.8, +1.7, +0.5, each ± 1.3), so this is level rather than behind. The gaps to arm U and the base have not closed. The copies keep separating (16.0° board, 14.3° cards,
 19.9° fusion) while the turn per 10M steps slows by 1-11% in 800M steps. Training over the last 100M: KL 0.0031, clip fraction 3.9%, explained variance 0.867, entropy
 0.91, US win rate 47.8%.
+
+**+2,400M: 49.6%, arm R FAILS by its rule** (51% or under). The three reads average 49.6% and do not rise (50.8, 48.6, 49.6); the fixed opponents give -0.5, +0.3
+and +0.5 (each ± 1.3). No read was flagged: neither branch's training US win rate left its running mean by more than 0.5 points in this window. The arm is still
+4.6 points behind arm U and 5.1 behind the base, as at +800M. Training over the last 100M: KL 0.0029, clip fraction 3.6%, explained variance 0.871, entropy 0.90,
+US win rate 47.9%. The arm stopped at 32,800M as planned.
+
+## What the calibration says (2026-12-27)
+
+- **A widened branch does not show the gain width has from scratch (+25-35 Elo, about 53.6-55%), with or without the rescale.** The likely reason differs from
+  arm U's. There the copies of a unit stayed 5-6° apart; here they are 17.7° (board), 16.2° (cards) and 23.2° (fusion) apart, about 80-100% of each unit's own turn since the branch,
+  so the added units did become different and still bought nothing measurable in 2,400M steps.
+- **So a branch from a rescaled plateau is not a cheap test for a ceiling change.** It misses a gain known to exist, and a level result from it says nothing about the
+  change. The rescale also costs about 5 points that 2,400M steps do not win back.
+- It does not show that widening in place can never pay: 2,400M steps at 1e-4 were tested, not a longer run or the early rate of 3e-4.
