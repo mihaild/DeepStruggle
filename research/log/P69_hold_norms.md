@@ -121,10 +121,16 @@ The plain run was itself resumed once inside this stretch, after the fault at 4,
 | step | against the plain run | against REPRODUCE | against the constant-step arm | J1's best: repeat / plain / REPRODUCE / constant | B6's soup: the same |
 |:---|---:|---:|---:|---:|---:|
 | 3,200M | 49.7% ± 0.45 (47.5 / 51.9) | 49.5% ± 0.45 (47.4 / 51.5) | 51.6% ± 0.45 (51.4 / 51.8) | 50.3 / 50.6 / 50.7 / 49.3% | 45.0 / 43.1 / 44.8 / 41.9% |
+| 4,000M | 49.9% ± 0.44 (47.1 / 52.6) | 50.4% ± 0.44 (48.5 / 52.3) | 52.0% ± 0.44 (50.7 / 53.2) | 53.9 / 51.8 / 53.0 / 53.1% | 48.8 / 48.8 / 47.8 / 45.4% |
 
 At 3,200M the two equal runs are level: 800M steps of drift do not show in this match. Their layers have the same norms (within
 0.4%) and turn alike (ratio 0.99-1.01). The repeat's self-play is 46.3 / 53.7. The constant-step arm is behind all three others here,
 by 0.7 to 1.6 points head-to-head and lowest on both fixed opponents; whether that is more than drift waits for the later reads.
+
+At 4,000M the three are level again (repeat, plain and REPRODUCE within 0.4 points head-to-head; repeat's self-play 45.7 / 54.3, turn ratio
+0.98-1.01). The constant-step arm is behind all three, by 1.4 to 2.3 points, while they do not differ among themselves by more
+than the matches' error. So its deficit at this step is larger than the drift seen here, though it is one run, and it was in
+the passing swing of its US win rate then. Against J1's best it is level with the others; on B6's soup it is 2.4 to 3.4 points lower.
 
 ## The sides' weights grew alike
 
