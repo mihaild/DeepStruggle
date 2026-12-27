@@ -172,3 +172,14 @@ A verdict resting on a flagged read is marked as such and not acted on without a
 **+45M: healthy.** KL 0.0030, clip fraction 5.0%, value loss 0.0846, explained variance 0.864, entropy 0.93, US win rate 48.0%, 99,800 steps/s;
 the control had KL 0.0029, 4.9%, 0.0856 and 0.864. The scaled layers turn 1.8-2.6° per 10M steps in the figures logged. The copies of a unit are already
 3.5-4.5° apart (arm U: 3.8-5.7° after 2,400M).
+
+| arm R at | vs the control | as US / USSR | vs arm U | vs the base's last average | J1's best: R / control | B6's soup | R185 | flagged |
+|:---|---:|---:|---:|---:|---:|---:|---:|:---|
+| +800M | **50.8% ± 0.64** | 49.8 / 51.7 | 44.7% ± 0.63 | 45.5% ± 0.63 | 66.4 / 66.0% | 60.5 / 58.0% | 48.7 / 49.5% | no |
+
+The control scores 51.0 as the US and 49.0 as the USSR against itself at +800M.
+
+**+800M: no width gain yet.** 50.8% is 1.2 standard errors above level, and the fixed opponents give +0.4, +2.5 and -0.8 (each difference ± 1.3). The rescale's cost is still there: 5 points
+behind arm U and 4.5 behind the base. The copies have separated well past arm U's: 12.9° on the board, 11.3° on the cards, 15.4° in the
+fusion layer (arm U after 2,400M: 5.9, 4.7, 5.7). Training over the last 100M: KL 0.0034, clip fraction 4.3%, explained variance 0.866,
+entropy 0.91, US win rate 47.7%.
