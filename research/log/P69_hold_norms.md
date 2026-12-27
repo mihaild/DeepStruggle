@@ -144,9 +144,44 @@ normal throughout. The plain run had a smaller one (39% at 4,400-4,500M). It is 
 
 **What the four runs show together.** At 3,200M and 4,000M nothing separates REPRODUCE from the two plain runs. At 4,800M both runs with held
 norms beat both without: REPRODUCE by 2.4 and 3.6 points, the constant-step arm by 4.0 and 7.2, and on the fixed opponents 53-55% against
-49% (J1's best) and 48% against 41-45% (B6's soup). Both plain runs had the US slide in this window; neither held run did, though the
-constant-step arm had a swing the other way earlier. That fits held norms making the slide less likely, but it is two runs against two at one step, and the
-plain run was at 57.3% on J1's best by 5,600M, so its low point passed. **Undetermined**: no run with held norms has gone past 4,800M.
+49% (J1's best) and 48% against 41-45% (B6's soup). That is an observation at one step, two runs a side, with the plain run's average inside its
+own dip and the repeat's inside its slide. **Undetermined**: no run with held norms has gone past 4,800M, and the plain run was at 57.3% on
+J1's best by 5,600M.
+
+### How often the seats slide (2026-12-27, training logs only)
+
+The rollout US win rate by 100M block against the mean of the run's previous 1,000M (a branch takes its parent's blocks before the branch
+point). An excursion is a stretch of blocks beyond the band; 20M blocks give the same excursions at 8 and 12 points.
+
+| 2,400-4,800M | widest below / above | beyond 5 | beyond 8 | beyond 12 |
+|:---|---:|---:|---:|---:|
+| base | -2.9 / +1.6 | 0 | 0 | 0 |
+| plain wide run | -6.3 / +0.8 | 1 down | 0 | 0 |
+| seed repeat | -15.7 / +3.0 | 1 down | 1 down (4,400-4,600M) | 1 down |
+| REPRODUCE (held) | -3.4 / +3.0 | 0 | 0 | 0 |
+| constant-step arm (held) | -3.8 / +11.1 | 1 up | 1 up (3,900-4,100M) | 0 |
+
+**Held norms do not prevent slides.** The constant-step arm had the second largest excursion of all, towards the US. An earlier version of this
+section said neither held run had a slide; that was true only of slides against the US. In all, the two plain wide runs had one excursion beyond 8 points in 4,800M steps and the two held runs
+had one in 4,800M.
+
+**Nor is the lack of a US slide in the held runs surprising.** Beyond 5 points the plain runs had two in 4,800M; at that rate the held runs would have none 14% of the time (95%
+interval on the rate: 0.07% to 79%). Beyond 8 points it is one, and 37% (0.4% to 98%). REPRODUCE dipped too, to 40% at 4,640-4,680M.
+
+**Drift by stretch**, the two long runs (100M blocks, widest below / above):
+
+| | 0-2,400M | 2,400-4,800M | 4,800-9,600M | 9,600-20,000M | after 20,000M |
+|:---|---:|---:|---:|---:|---:|
+| base | -3.6 / +0.7 | -2.9 / +1.6 | -0.7 / +2.5 | -0.5 / +0.6 | -0.5 / +0.6 |
+| plain wide run | -3.5 / +3.3 | -6.3 / +0.8 | -0.9 / +3.1 | -0.5 / +0.8 | -0.5 / +0.6 |
+
+Neither long run ever passed 8 points, over 62,000M steps, so a rate of such slides can only be given for 2,400-4,800M, from two events. The first 1,000M has no
+running mean and is left out. The drift was already shrinking before the rate drops began at 6,571M (spread of 20M blocks around a centred
+median: 1.0-1.2 points at 2,400-4,800M, 0.8-1.0 at 4,800-6,560M, 0.5 to 9,600M, 0.4 after), so the rate is not the only cause; step and rate
+cannot be separated further with these runs.
+
+**At the plateau the reads carry almost none of this.** Over their last 5,000M both long runs stay within 1.1 points by 20M block. Arm U stays within 0.6 by
+100M block, the rescaled control within 1.6.
 
 ## The sides' weights grew alike
 

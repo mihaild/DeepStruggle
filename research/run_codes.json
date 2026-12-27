@@ -5409,6 +5409,37 @@
     "gae_lambda": 0.96,
     "resume_widen_split": 1.0
    }
+  },
+  "R232": {
+   "description": "R229's rescale (every linear layer a LayerNorm follows scaled back to its 600M norm) and R230's widening in place with the split at 1.0 together (P68, arm R; owner, 2026-12-25).",
+   "first": "E9-A48-R219-S45@30400M+A55-R232_20261227_121856",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "resume_rescale_norms_from": "<this lineage's snapshot at 600M>",
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "side_independent_update": true,
+    "block_lambda": "off",
+    "lr_schedule": "cosine",
+    "lr_schedule_start": 4800000000,
+    "lr_schedule_span": 4800000000,
+    "lr_min": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96,
+    "resume_widen_split": 1.0
+   }
   }
  },
  "views": {

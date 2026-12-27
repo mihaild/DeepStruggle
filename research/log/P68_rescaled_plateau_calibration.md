@@ -34,6 +34,8 @@ from a median of 0.11 to 0.30, at most 0.58, so the clip at 1.0 never acted.
 |:---|:---|:---|
 | control | `E9-A48-R219-S45@30400M+A52-R229` | 2026-12-24 23:57 UTC |
 | arm | `E9-A48-R219-S45@30400M+A55-R229` | 2026-12-25 13:12 UTC |
+| arm U | `E9-A48-R219-S45@30400M+A55-R230` | 2026-12-25 14:38 UTC |
+| arm R | `E9-A48-R219-S45@30400M+A55-R232` | 2026-12-27 12:18 UTC |
 
 Against the base, `launch_flags.py --diff` prints the rescale, `leaky_stop` (the view the base was trained in) and the run length;
 for the arm also the two widths and `--resume-widen`.
@@ -152,3 +154,21 @@ a unit, with the units' own turn since the branch in brackets:
 So the result is about widening a network whose layers turn only 0.4-0.6° per 10M steps: over 2,400M steps at 1e-4 it gains nothing
 measurable. It does not say what the same width does where the layers turn faster; that is arm R, still to run. Training was healthy
 throughout (last 100M: KL 0.0015, clip fraction 1.4%, explained variance 0.879, US win rate 0.484, 99,800 steps/s).
+
+## Arm R: how it is read (written 2026-12-27, before its first read)
+
+Reads at +800M, +1,600M and +2,400M: 400M averages, greedy, keyed chance, 2,000 deals a side against the rescaled control at the same step
+and against arm U at the same step. The rule is unchanged: 52.5% or more against the control at +2,400M and rising WORKS; 51% or under FAILS; in between
+the arm goes on to +4,800M. Each read also gives:
+
+- **The training US win rate of both branches** over the averaged window, by 100M block against the mean of the 1,000M before each block. A read is flagged
+  if any block of either branch is 3 points or more away. Slides early in training pass 8 points
+  ([P69](P69_hold_norms.md)), but at the plateau nothing has passed 1.6, so 8 would never flag anything here.
+- **The fixed opponents for both branches** at the same step: J1's best, B6's soup, R185 (1,000 deals a side).
+- **The mean of the reads so far** beside the last one.
+
+A verdict resting on a flagged read is marked as such and not acted on without a further read.
+
+**+45M: healthy.** KL 0.0030, clip fraction 5.0%, value loss 0.0846, explained variance 0.864, entropy 0.93, US win rate 48.0%, 99,800 steps/s;
+the control had KL 0.0029, 4.9%, 0.0856 and 0.864. The scaled layers turn 1.8-2.6° per 10M steps in the figures logged. The copies of a unit are already
+3.5-4.5° apart (arm U: 3.8-5.7° after 2,400M).
