@@ -25,7 +25,7 @@ improve arms.
 **The result, as measured.** The layers turn as the plain run's do: 0.93-1.11 of it, mean 1.01. The two are level at 3,200M
 and 4,000M (50.4, 49.8%). At 4,800M the branch scores 52.4%, outside the band. **Whether that is drift between two
 continuations or a benefit of the held norms is undetermined**, and stays so until the plain stretch is repeated under
-another seed (below). The layers that are not held have the same norms within about 2% (the USSR's `pe_country.2` within
+another seed (below; read 2026-12-27: two equal runs are as far apart as this at 4,800M). The layers that are not held have the same norms within about 2% (the USSR's `pe_country.2` within
 6%), and the KL, clip fraction and explained variance agree.
 
 **Does the plain run come out of its low point to where the branch already is?** Yes, against the fixed opponents (400M
@@ -95,7 +95,7 @@ against the plain run is read where that run is low (REPRODUCE has 52.4% there),
 How far two equal runs differ is what the repeat measures; until then differences of this size cannot be put down to the
 step size. The arm is stopped at 4,800M.
 
-## The repeat, `E9-A53-R219-S45@2400M+S46` (approved 2026-12-26, launched 20:17 UTC)
+## The repeat, `E9-A53-R219-S45@2400M+S46` (2026-12-26 to 27, finished at 4,800M)
 
 The direct measure of drift: the plain run's 2,400M to 4,800M again from the same saved state, nothing held, with seed 46 in
 place of 45. On a resume that reseeds the action sampling and minibatch shuffling (torch, CUDA, numpy, Python) and the
@@ -122,6 +122,7 @@ The plain run was itself resumed once inside this stretch, after the fault at 4,
 |:---|---:|---:|---:|---:|---:|
 | 3,200M | 49.7% ± 0.45 (47.5 / 51.9) | 49.5% ± 0.45 (47.4 / 51.5) | 51.6% ± 0.45 (51.4 / 51.8) | 50.3 / 50.6 / 50.7 / 49.3% | 45.0 / 43.1 / 44.8 / 41.9% |
 | 4,000M | 49.9% ± 0.44 (47.1 / 52.6) | 50.4% ± 0.44 (48.5 / 52.3) | 52.0% ± 0.44 (50.7 / 53.2) | 53.9 / 51.8 / 53.0 / 53.1% | 48.8 / 48.8 / 47.8 / 45.4% |
+| 4,800M | **47.6% ± 0.44** (36.3 / 59.0) | 46.4% ± 0.45 (36.6 / 56.2) | 42.8% ± 0.47 (39.5 / 46.1) | 48.6 / 49.0 / 54.6 / 53.2% | 41.0 / 44.6 / 47.6 / 47.8% |
 
 At 3,200M the two equal runs are level: 800M steps of drift do not show in this match. Their layers have the same norms (within
 0.4%) and turn alike (ratio 0.99-1.01). The repeat's self-play is 46.3 / 53.7. The constant-step arm is behind all three others here,
@@ -131,6 +132,21 @@ At 4,000M the three are level again (repeat, plain and REPRODUCE within 0.4 poin
 0.98-1.01). The constant-step arm is behind all three, by 1.4 to 2.3 points, while they do not differ among themselves by more
 than the matches' error. So its deficit at this step is larger than the drift seen here, though it is one run, and it was in
 the passing swing of its US win rate then. Against J1's best it is level with the others; on B6's soup it is 2.4 to 3.4 points lower.
+
+**At 4,800M two equal runs are 2.4 points apart.** The repeat loses to the plain run 47.6 / 52.4, the same distance as REPRODUCE's
+lead over it, so REPRODUCE's 52.4% alone is no evidence of a gain from holding the norms. The layers are the same size and turn alike (ratio
+0.97-1.02). The repeat's self-play is 34.5 / 65.5.
+
+The gap comes from a slide of the US side inside the averaged window. The US win rate in training self-play fell from 49% at
+about 4,280M to 26% at 4,540M, was back above 40% from 4,600M and stood at 43% over the last 100M, with entropy, clip fraction and KL
+normal throughout. The plain run had a smaller one (39% at 4,400-4,500M). It is mostly the US getting weaker: as the US the repeat scores 41.0% on J1's best and
+36.1% on B6's soup, against REPRODUCE's 50.0 and 43.1%, while as the USSR it is within about 6 points of the others on both.
+
+**What the four runs show together.** At 3,200M and 4,000M nothing separates REPRODUCE from the two plain runs. At 4,800M both runs with held
+norms beat both without: REPRODUCE by 2.4 and 3.6 points, the constant-step arm by 4.0 and 7.2, and on the fixed opponents 53-55% against
+49% (J1's best) and 48% against 41-45% (B6's soup). Both plain runs had the US slide in this window; neither held run did, though the
+constant-step arm had a swing the other way earlier. That fits held norms making the slide less likely, but it is two runs against two at one step, and the
+plain run was at 57.3% on J1's best by 5,600M, so its low point passed. **Undetermined**: no run with held norms has gone past 4,800M.
 
 ## The sides' weights grew alike
 
