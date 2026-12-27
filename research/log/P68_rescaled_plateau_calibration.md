@@ -176,10 +176,16 @@ the control had KL 0.0029, 4.9%, 0.0856 and 0.864. The scaled layers turn 1.8-2.
 | arm R at | vs the control | as US / USSR | vs arm U | vs the base's last average | J1's best: R / control | B6's soup | R185 | flagged |
 |:---|---:|---:|---:|---:|---:|---:|---:|:---|
 | +800M | **50.8% ± 0.64** | 49.8 / 51.7 | 44.7% ± 0.63 | 45.5% ± 0.63 | 66.4 / 66.0% | 60.5 / 58.0% | 48.7 / 49.5% | no |
+| +1,600M | **48.6% ± 0.63** | 48.2 / 49.0 | 43.9% ± 0.63 | 44.9% ± 0.63 | 66.7 / 67.5% | 61.3 / 59.6% | 48.4 / 47.9% | no |
 
-The control scores 51.0 as the US and 49.0 as the USSR against itself at +800M.
+The control scores 51.0 / 49.0 by seat (US / USSR) against itself at +800M and 49.5 / 50.5 at +1,600M.
 
 **+800M: no width gain yet.** 50.8% is 1.2 standard errors above level, and the fixed opponents give +0.4, +2.5 and -0.8 (each difference ± 1.3). The rescale's cost is still there: 5 points
 behind arm U and 4.5 behind the base. The copies have separated well past arm U's: 12.9° on the board, 11.3° on the cards, 15.4° in the
 fusion layer (arm U after 2,400M: 5.9, 4.7, 5.7). Training over the last 100M: KL 0.0034, clip fraction 4.3%, explained variance 0.866,
 entropy 0.91, US win rate 47.7%.
+
+**+1,600M: 48.6%, no width gain.** Mean of the two reads 49.7%. The deficit is 2.2 standard errors, but the fixed opponents do not repeat it
+(-0.8, +1.7, +0.5, each ± 1.3), so this is level rather than behind. The gaps to arm U and the base have not closed. The copies keep separating (16.0° board, 14.3° cards,
+19.9° fusion) while the turn per 10M steps slows by 1-11% in 800M steps. Training over the last 100M: KL 0.0031, clip fraction 3.9%, explained variance 0.867, entropy
+0.91, US win rate 47.8%.
