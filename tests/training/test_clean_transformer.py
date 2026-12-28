@@ -1,9 +1,11 @@
 """P66 (research/plans/P66_clean_transformer.md): the token transformer as the main path with J5's handicaps removed, each
 change behind a flag whose default is today's function.
 
-* Flags off is J5 (A35) bit for bit: the A35 shape's initialisation and outputs, eager, are pinned against the code
-  before P66 (`clean_transformer.golden.json`, recorded on that code; no A35 checkpoint survives under data/), for one
-  network, a network a side and the asymmetric layout.
+* Flags off is J5 (A35): the A35 shape's initialisation and outputs, eager, are pinned against the code before P66
+  (`clean_transformer.golden.json`; no A35 checkpoint survives under data/), for one network, a network a side and the
+  asymmetric layout. The golden holds signed sums compared within a rounding tolerance, not hashes of the bytes: torch's
+  random initialisation and matrix kernels round differently per CPU instruction set (up to 4e-8 in a weight and 1e-6 in
+  an output between AVX2 and the plain kernels), so a hash held only on the kind of CPU that wrote it.
 * Register tokens: R learned vectors after the global token, through the global token's MLP; the configuration (count
   and read-out) comes back from the weights, also where the widths coincide (R = 2); every register gets a gradient.
 * Invariances: a row's outputs do not depend on the rows beside it (the side split pads with copies); permuting the
@@ -28,7 +30,6 @@ Regenerate the golden only on purpose (it pins the code before P66):
 
 from __future__ import annotations
 
-import hashlib
 import json
 import pathlib
 import sys
@@ -88,32 +89,24 @@ def _golden_obs() -> torch.Tensor:
     return o
 
 
-def _sha(tensors: List[torch.Tensor], names: List[str] | None = None) -> str:
-    h = hashlib.sha256()
-    for i, t in enumerate(tensors):
-        if names is not None:
-            h.update(names[i].encode())
-        h.update(t.detach().cpu().contiguous().numpy().tobytes())
-    return h.hexdigest()
+def _signed_sum(t: torch.Tensor) -> float:
+    """The tensor's sum under fixed random signs, over the square root of its size: a changed, moved or permuted entry
+    moves it, and rounding noise in the entries stays at the size it has in one entry."""
+    x = t.detach().cpu().double().numpy().ravel()
+    signs = np.random.RandomState(0).randint(0, 2, x.size) * 2.0 - 1.0
+    return float(x @ signs) / float(np.sqrt(x.size))
 
 
 def _golden_values() -> Dict[str, Dict[str, Any]]:
-    """Each variant at seed 0: its weights' hash and its eager outputs' hash (4 threads), with the outputs' sums."""
-    threads = torch.get_num_threads()
-    torch.set_num_threads(4)
-    try:
-        out: Dict[str, Dict[str, Any]] = {}
-        for name, cfg in VARIANTS.items():
-            torch.manual_seed(0)
-            net = create_ladder_net("cpu", **cfg).eval()
-            sd = net.state_dict()
-            with torch.no_grad():
-                res = list(net(_golden_obs(), None))
-            out[name] = {"weights": _sha(list(sd.values()), list(sd)), "outputs": _sha(res),
-                         "sums": [round(float(t.double().sum()), 4) for t in res]}
-        return out
-    finally:
-        torch.set_num_threads(threads)
+    """Each variant at seed 0: every weight's shape and signed sum, and the signed sum of each eager output's rows."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for name, cfg in VARIANTS.items():
+        net = _net(cfg)
+        with torch.no_grad():
+            res = list(net(_golden_obs(), None))
+        out[name] = {"weights": {k: [list(v.shape), round(_signed_sum(v), 9)] for k, v in net.state_dict().items()},
+                     "outputs": [[round(_signed_sum(row), 9) for row in t] for t in res]}
+    return out
 
 
 def _same_config(recovered: Dict[str, Any] | None, net: Any) -> bool:
@@ -137,16 +130,24 @@ def _obs(n: int = 6) -> torch.Tensor:
     return o
 
 
-# ------------------------------------------------------------------ flags off: J5 bit for bit
+# ------------------------------------------------------------------ flags off: J5
 
 
-def test_flags_off_is_a35_bit_for_bit() -> None:
+#: Above the rounding between CPUs (module docstring), far below what a change of the function makes.
+WEIGHT_TOL, OUTPUT_TOL = 1e-6, 1e-5
+
+
+def test_flags_off_is_a35() -> None:
     gold = json.loads(GOLDEN.read_text())
     now = _golden_values()
+    assert set(now) == set(gold)
     for name in VARIANTS:
-        assert now[name]["weights"] == gold[name]["weights"], f"{name}: the initialisation moved"
-        assert now[name]["outputs"] == gold[name]["outputs"], (f"{name}: outputs moved (sums {now[name]['sums']} "
-                                                               f"against {gold[name]['sums']})")
+        was, new = gold[name]["weights"], now[name]["weights"]
+        assert {k: v[0] for k, v in new.items()} == {k: v[0] for k, v in was.items()}, f"{name}: the weights' shapes"
+        moved = {k: (was[k][1], v[1]) for k, v in new.items() if not abs(v[1] - was[k][1]) <= WEIGHT_TOL}
+        assert not moved, f"{name}: the initialisation moved (golden, now): {moved}"
+        np.testing.assert_allclose(now[name]["outputs"], gold[name]["outputs"], rtol=0.0, atol=OUTPUT_TOL,
+                                   err_msg=f"{name}: outputs moved")
 
 
 def test_flags_off_adds_nothing_to_the_weights_or_the_configuration() -> None:
@@ -456,5 +457,5 @@ def test_bf16_token_blocks_agree_with_float32(compiled: bool) -> None:
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--write-golden"]:
-        GOLDEN.write_text(json.dumps(_golden_values(), indent=1, sort_keys=True) + "\n")
+        GOLDEN.write_text(json.dumps(_golden_values(), sort_keys=True) + "\n")
         print(f"wrote {GOLDEN}")
