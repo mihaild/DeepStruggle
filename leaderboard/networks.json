@@ -179,7 +179,7 @@
     "sha256": "796fd98002ece437c3b461e3c8243ca5a2f202e53fbc6b3332b886cb69865ae4",
     "description": "Seed soup of the wide network: the uniform average of three seeds' 400M-step weight averages over 32,400-32,800M. The wide run E9-A53-R219-S45 (A53: per-side networks, 512 / 960 wide) and its seed branches S46 and S47, which start from its saved state at 32,000M with only the seed changed. It scores 51.0 ± 0.3% against the wide run's own 400M average of the same window (greedy, 8,000 deals a side). [average over 32,400-32,800M, a 400M window]",
     "old_names": [],
-    "hf": null,
+    "hf": "_models/E9-A53-R219-S45@32000M+(S45,46,47)@32400..32800M.pt",
     "report": null
   }
 }
