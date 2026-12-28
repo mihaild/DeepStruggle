@@ -56,6 +56,9 @@ the old Python session, the readout against `read_policy` / `read_critic`).
     action by default (`trace_top_k=0`) so the workbench can paint each probability where it
     belongs. **Every reader must treat both keys as absent by default** — a heuristic bot has no
     distribution, a human game no model, and old replays neither.
+  - A step's `rng_key`, when present, is the value `rng_state` is set to before the step (a game between people
+    imported from twilightstruggle.app, `tools/lib/tsn.py`); absent, the RNG runs on. A save's `turn_record`
+    (`SaveTurnRecordDict`) holds the turn's public micro-actions, 9 bytes an entry, and is absent while empty.
   - `start_position` in the metadata marks a game begun from a loaded position (a shared link)
     rather than from the seed; such a replay cannot be re-driven from the seed alone.
   - `ReplayManager`: discovers and loads those files, confined to the replay directory.

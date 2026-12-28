@@ -300,3 +300,21 @@ def test_diff_names_each_setting_by_its_flag(capsys: Any, monkeypatch: Any) -> N
     assert lf.main() == 0
     out = capsys.readouterr().out
     assert "  --ladder-head-context" in out.splitlines() and "  --target-region europe" in out.splitlines()
+
+
+def test_settings_recorded_only_when_on_are_filled_in_off() -> None:
+    """The trainer and the network record these only off their defaults, so a run that says nothing had them off: listed as
+    unrecorded, every diff against an older run would report them as impossible to check."""
+    lf = _lf()
+    run = _run({"ent_coef": 0.01, "ladder_config": {"hidden_dim": 480, "num_res_blocks": 0}})
+    rec, dflt, miss = lf.recorded(run), lf._defaults(), set(lf.unrecorded(run))
+    named = [*lf._LADDER_WHEN_ABSENT, "resume_rescale_norms_from", "ladder_token_precision", "token_no_decay",
+             "level1_lr_mult", "level1_warmup_steps", "level1_groups", "level1_skip_unread", "hold_norms", "hold_norms_rate",
+             "opponent_seat", "overlap_rollout"]
+    for dest in named:
+        assert dest not in miss and rec[dest] == dflt[dest], dest
+    on = _run({"hold_norms": True, "resume_rescale_norms_from": "x.pt", "token_precision": "bf16",
+               "ladder_config": {"hidden_dim": 480, "token_registers": 8}})
+    rec = lf.recorded(on)
+    assert (rec["hold_norms"], rec["resume_rescale_norms_from"], rec["ladder_token_precision"],
+            rec["ladder_token_registers"]) == (True, "x.pt", "bf16", 8)

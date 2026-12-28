@@ -117,6 +117,11 @@ graph TD
 │   │                           # hold_norms.py (--hold-norms: the same layers scaled back to a fixed
 │   │                           # norm after every optimiser step, so the learning rate alone sets
 │   │                           # how far they turn);
+│   │                           # level1.py (P67: a token transformer run once a card play, read
+│   │                           # through zero read-ins; --resume-attach-level1 puts it in front of
+│   │                           # a trained plain network); token_transformer.py (P66: the token path
+│   │                           # itself -- register tokens, the readout, --ladder-token-precision,
+│   │                           # chunked and compiled runs of the same function);
 │   │                           # head_registry.py (the one list of policy / value heads that muP,
 │   │                           # head L2, the head reset, head norms and grow all read, and the
 │   │                           # side copies of --ladder-side-heads / --ladder-side-nets: a USSR
@@ -127,6 +132,8 @@ graph TD
 │   ├── training/               # train.py (CLI behind tools/train.py), nash_pg.py, rollout_buffer.py,
 │   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
 │   │                           # host, read back a chunk at a time by ChunkLoader),
+│   │                           # two_level.py (P67: each side's kept level-1 output, its age, the plays
+│   │                           # the update recomputes it on; --level1-groups, --level1-skip-unread),
 │   │                           # temperature_pairs.py (P64 --temperature-pairs: per-game (US, USSR)
 │   │                           # sampling temperatures; the value heads told the pair; 3c's
 │   │                           # --explore-windows, each turn's explorer, and the headline detector),
@@ -149,7 +156,9 @@ graph TD
 │   │                           # its own, which --per-player-gae takes densely, each side's rewards on
 │   │                           # its own chain (rollout_buffer._gae_per_player_both)
 │   ├── search/                 # rollout_root.py, gumbel_root.py, batched_mcts.py, dmcts.py,
-│   │                           # pimcts.py, heuristic_mcts.py
+│   │                           # pimcts.py, heuristic_mcts.py; critic_argmax.py (no search: the move
+│   │                           # whose position the critic likes best, spec critic:...; margin=<m> keeps
+│   │                           # the policy's move unless the critic's is better by m)
 │   └── eval/                   # probe suite: calibration, ablations, behaviour, human-corpus agreement, ...
 │                               # playout.py (the one batched self-play loop, in the model's own view:
 │                               # model_view/make_env/make_runner/Sampler/play_out) and loading.py
@@ -337,7 +346,8 @@ the rollout thread while the update ran, where any sync or `cudaMalloc` of the u
 threaded run equals its two phases run one after the other in either order, and its rollouts equal the pre-update
 learner's own collection, bit for bit (`tests/training/test_overlap_rollout.py`; on the GPU
 `tests/training/test_overlap_rollout_gpu.py` and `tools/scripts/overlap_soak.py`, run alone). `step_flat_all` releases
-the GIL for it. Off: today's iteration bit for bit.
+the GIL for it. Off: today's iteration bit for bit. **Off by default and not adopted** (R227, 2026-12: 43.2% at equal
+steps after 1,600M, under the arm's own bar of 45%); the flag is kept.
 Every `training_metrics.jsonl` metric is mirrored to `<run-dir>/tb` for TensorBoard
 (`.venv/bin/python -m tensorboard.main --logdir <run-dir>/tb`; `--no-tensorboard` to skip).
 How to run and rate an arm, and how to record it: `research/method/running_experiments.md`,

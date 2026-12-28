@@ -37,6 +37,7 @@ from bindings.ts_env import TsVectorizedEnv, legal_mask, observe
 from tests.training.test_side_split import _batch
 from tools.lib.batch_tournament import BatchMatchRunner
 from tools.lib.game_step import drain_chance
+from tools.lib.learner_rules import RULES
 from tools.lib.player_agent import NeuralAgent, RandomAgent
 from tools.scripts import launch_flags
 
@@ -470,6 +471,65 @@ def test_raw_play_in_the_match_runner(tmp_path: Any) -> None:
     assert int(held.state.opp_n.sum()) > 0
 
 
+def _saved_agent(net: LadderNet, path: Any) -> NeuralAgent:
+    torch.save(net.state_dict(), path)
+    return NeuralAgent.from_checkpoint(str(path), device="cpu")
+
+
+def test_every_decision_of_a_match_is_noted_once(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each decision of a P67 agent's games reaches its kept state exactly once, its own or the opponent's: also in
+    steps where it decides nothing, before its first decision, and in a second chunk (a fresh player). The match's own
+    step count is the reference; the pairing and the packed runner alike."""
+    seen = {"own": 0, "other": 0}
+    players: List[KeptPlayer] = []
+    own, other = KeptPlayer.inputs, KeptPlayer.note_others
+
+    def inputs(self: KeptPlayer, *a: Any) -> torch.Tensor:
+        seen["own"] += int(a[3].numel())
+        if not any(self is p for p in players):
+            players.append(self)
+        return own(self, *a)
+
+    def note_others(self: KeptPlayer, envs: torch.Tensor, who: torch.Tensor) -> None:
+        seen["other"] += int(envs.numel())
+        other(self, envs, who)
+
+    monkeypatch.setattr(KeptPlayer, "inputs", inputs)
+    monkeypatch.setattr(KeptPlayer, "note_others", note_others)
+    agent = _saved_agent(_apart(_small()), tmp_path / "net.pt")
+    # One env a chunk (one seat, one deal): the agent has no row in every step the opponent decides.
+    res = BatchMatchRunner.play_parallel_matchup(agent, RandomAgent(), games_per_side=2, batch_chunk_size=2,
+                                                 device="cpu", temperature=1.0, seat_a="ussr")
+    assert len(players) == 2                                     # a fresh player a chunk
+    assert seen["own"] > 0 and seen["other"] > 0
+    assert seen["own"] + seen["other"] == round(res["avg_steps"] * res["total_games"])
+    seen.update(own=0, other=0)
+    res = BatchMatchRunner.play_packed_matchups([(agent, RandomAgent())], games_per_side=1, device="cpu",
+                                                temperature=1.0)[0]
+    assert seen["other"] > 0 and seen["own"] + seen["other"] == round(res["avg_steps"] * 2)
+    # Both seats the same agent: every decision is its own.
+    seen.update(own=0, other=0)
+    res = BatchMatchRunner.play_parallel_matchup(agent, agent, games_per_side=1, device="cpu", temperature=1.0)
+    assert seen["other"] == 0 and seen["own"] == round(res["avg_steps"] * 2)
+
+
+def test_the_packed_runner_plays_a_level_1_network_as_the_pairing_does(tmp_path: Any) -> None:
+    a = _saved_agent(_apart(_small()), tmp_path / "a.pt")
+    b = _saved_agent(_apart(_small(1), seed=6), tmp_path / "b.pt")
+    kw: Dict[str, Any] = dict(games_per_side=2, device="cpu", deterministic=True)
+    one = BatchMatchRunner.play_parallel_matchup(a, b, **kw)
+    packed = BatchMatchRunner.play_packed_matchups([(a, b), (b, a)], **kw)[0]
+    for key in ("a_wins", "b_wins", "avg_steps", "avg_turn", "avg_vp_margin_a", "deal_scores"):
+        assert one.get(key) == packed.get(key), key
+
+
+def test_a_rule_player_on_a_level_1_network_is_refused(tmp_path: Any) -> None:
+    agent = _saved_agent(_small(), tmp_path / "net.pt")
+    setattr(agent, "learner_rule", next(iter(RULES)))
+    with pytest.raises(ValueError, match="level 1"):
+        BatchMatchRunner.play_parallel_matchup(agent, RandomAgent(), games_per_side=1, device="cpu")
+
+
 def test_a_plain_width_row_is_refused() -> None:
     obs, masks = _batch(4)
     with pytest.raises(ValueError, match="level 1"):
@@ -639,6 +699,55 @@ def test_the_runners_applied_step_counter_is_the_engine_stream(chance: str) -> N
                 assert after[i] - before[i] == (draws - seq_prev) - (0 if ts.Engine.is_terminal(now) else 1)
             checked += 1
     assert checked > 1000
+
+
+@pytest.mark.parametrize("forced", [True, False])
+@pytest.mark.parametrize("faces", [False, True])
+def test_a_captured_moment_reads_its_own_step_count(faces: bool, forced: bool) -> None:
+    """With the afterstate and pre-deal captures on, the walk's own steps are counted: the env's total is the total with
+    no capture, and each kept row's and park's count is that of a copy stepped alone to where its observation is."""
+    n = 8
+    env, plain = (TsVectorizedEnv(num_envs=n, base_seed=21, game_seed=22) for _ in range(2))
+    _, masks, _ = env.reset_all()
+    plain.reset_all()
+    env._auto_advance = plain._auto_advance = forced
+    env.runner.set_capture_afterstates(True, faces)
+    env.runner.set_capture_predeal(True)
+    rng = np.random.default_rng(6)
+    before = np.asarray(env.runner.get_applied_steps()).astype(np.int64)
+    rows = later = parks = 0
+    for _ in range(400):
+        acts = np.array([rng.choice(np.flatnonzero(m)) for m in np.asarray(masks)])
+        states = [env.runner.get_state(i) for i in range(n)]
+        env.runner.set_afterstate_envs(np.ones(n, dtype=np.uint8))
+        _, masks, _, _, _ = env.step(acts)
+        plain.step(acts)
+        after = np.asarray(env.runner.get_applied_steps()).astype(np.int64)
+        assert np.array_equal(after, np.asarray(plain.runner.get_applied_steps()).astype(np.int64))
+        streams: List[List[ts.GameState]] = []        # streams[i][k]: env i's state k steps after `before`
+        for i, s in enumerate(states):
+            ts.Engine.step_flat(s, int(acts[i]))
+            seen = [states[i], s.clone()]
+            while len(seen) <= after[i] - before[i] and ts.Engine.auto_advance_step(s, 1):
+                seen.append(s.clone())
+            streams.append(seen)
+        envs, sides, _, obs, cut = env.runner.get_afterstates()
+        counts = np.asarray(env.runner.get_afterstate_applied()).astype(np.int64)
+        assert cut == 0 and len(counts) == len(np.asarray(envs))
+        for e, side, o, c in zip(np.asarray(envs), np.asarray(sides), np.asarray(obs), counts):
+            at = streams[e][c - before[e]]
+            want = observe(at, ts.Player.US if side == 1 else ts.Player.USSR, 0)
+            assert c > before[e] and np.array_equal(o[:len(want)], want)
+            rows += 1
+            later += int(c - before[e] > 1)
+        flag, us, _ = env.runner.get_predeal()
+        park = np.asarray(env.runner.get_predeal_applied()).astype(np.int64)
+        for e in np.flatnonzero(np.asarray(flag)):
+            want = observe(streams[e][park[e] - before[e]], ts.Player.US, 0)
+            assert np.array_equal(np.asarray(us)[e][:len(want)], want)
+            parks += 1
+        before = after
+    assert rows > 1000 and later > 50 and (parks > 20) == forced       # the park is captured in the forced settle only
 
 
 def test_the_exact_flag_under_keyed_chance() -> None:

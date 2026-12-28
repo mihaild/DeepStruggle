@@ -9,7 +9,9 @@ step without changing what it plays.
 
 * **Which layers**: every Linear directly followed by its LayerNorm inside an `nn.Sequential`, found from the model's own
   modules (`normed_linears`), every side's network alike. Everything else is left alone. --ladder-head-norm's
-  LayerNorms sit outside their heads' Sequentials, so a network with them is refused rather than half rescaled.
+  LayerNorms sit outside their heads' Sequentials, so a network with them is refused rather than half rescaled. So is
+  one with a module that adds to such a layer's output before its LayerNorm (`ADDS_BEFORE_NORM`): LN(f (W x + b) + e) is
+  not LN(W x + b + e), the addend would count 1 / f times as much.
 * **The factor**: f = ||W in the snapshot|| / ||W in the state||, Frobenius, on the weight alone, one factor per layer,
   applied to its weight and bias. pi_ref and an --ema-weights average take the network's factors, so they keep their
   relation to it.
@@ -28,8 +30,20 @@ import torch
 import torch.nn as nn
 
 
+#: LadderNet's modules whose output is added between a normalised Linear and its LayerNorm: level 1's read-in (P67) and the
+#: turn record's readers (P65) into the fusion layer, the temperature inputs (P64) into the value heads' first layers.
+ADDS_BEFORE_NORM: Dict[str, str] = {
+    "level1": "--ladder-level1-layers", "value_temp": "--temperature-pairs / --explore-windows",
+    **{f"rec_{r}_out": "a turn-record reader" for r in ("trunk", "scatter", "gru")}}
+
+
 def normed_linears(model: nn.Module) -> List[str]:
-    """The module names of every Linear directly followed by a LayerNorm over its output in an nn.Sequential."""
+    """The module names of every Linear directly followed by a LayerNorm over its output in an nn.Sequential. Refuses a
+    network where the size of such a layer is part of the function, so every caller may scale the layers it is given."""
+    adds = sorted({leaf for n, _ in model.named_modules() for leaf in (n.rpartition(".")[2],) if leaf in ADDS_BEFORE_NORM})
+    if adds:
+        raise ValueError(f"the normalised layers cannot be scaled in a network with {adds[0]} ({ADDS_BEFORE_NORM[adds[0]]}): "
+                         "it adds to such a layer's output before the LayerNorm, so the layer's size is part of the function")
     if any(".head_norms." in f".{n}." for n, _ in model.named_modules()):
         raise ValueError("rescaling the normalised layers is not defined under --ladder-head-norm: its LayerNorms sit "
                          "outside the heads they follow")

@@ -21,6 +21,7 @@ from ai.models.record_encoder import RECORD_ROWS, RecordGRU, record_length, set_
 from ai.training import history_fit as HF
 from ai.training import history_rows as H
 from tests.training.test_history_rows import write_random_dataset
+from tools.scripts.history_fit_read import speed_of
 
 #: A48's shape (R226's flags) at a test's size.
 SMALL: Dict[str, Any] = dict(
@@ -323,3 +324,14 @@ def test_a_record_chunk_is_the_same_function(rows: Dict[str, torch.Tensor], extr
     assert len(g_whole) == len(g_parts)
     for a, b in zip(g_whole, g_parts):
         assert torch.allclose(a, b, atol=1e-9)
+
+
+def test_a_forms_speed_is_the_cost_benchs_at_the_fits_record_length() -> None:
+    """The bench names a record form `<label>@<rows>` and a network without the record by its label alone."""
+    cost = {"A48": {"predicted_vs_first": 1.0}, "iii@96": {"predicted_vs_first": 0.7}, "iii@128": {"predicted_vs_first": 0.6},
+            "iv@128": {"failed": "out of memory", "bucket": 128.0}}
+    assert (speed_of(cost, "iii", 128), speed_of(cost, "iii", 96), speed_of(cost, "A48", 128)) == (0.6, 0.7, 1.0)
+    with pytest.raises(SystemExit, match="no ii at 128"):
+        speed_of(cost, "ii", 128)
+    with pytest.raises(SystemExit, match="could not time iv@128: out of memory"):
+        speed_of(cost, "iv", 128)

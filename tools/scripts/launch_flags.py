@@ -256,6 +256,20 @@ _BEFORE_RECORDED = {
     "resume_grow_sphere": lambda meta: False,
     # P68 (2026-12-24): no layer rescaled on resume before it existed.
     "resume_rescale_norms_from": lambda meta: None,
+    # P67 (2026-12-26): no level 1 attached on resume before it existed; recorded only when on.
+    "resume_attach_level1": lambda meta: False,
+    # Recorded only off their defaults, so a run that says nothing had them off: P66 / P67's training settings, the held
+    # norms (P69), the seat of a fixed opponent. --overlap-rollout did not exist before it was recorded (2026-12-12).
+    "ladder_token_precision": lambda meta: "auto",
+    "token_no_decay": lambda meta: False,
+    "level1_lr_mult": lambda meta: 1.0,
+    "level1_warmup_steps": lambda meta: 0,
+    "level1_groups": lambda meta: 1,
+    "level1_skip_unread": lambda meta: False,
+    "hold_norms": lambda meta: False,
+    "hold_norms_rate": lambda meta: None,
+    "opponent_seat": lambda meta: None,
+    "overlap_rollout": lambda meta: False,
     # P68 (2026-12-25): every widening before the split was a setting used 0.01 (ai/models/grow.py SPLIT_BEFORE_RECORDED).
     "resume_widen_split": lambda meta: SPLIT_BEFORE_RECORDED if meta.get("resume_widen") else None,
     "mup_base_proj_dim": lambda meta: 256,
@@ -299,7 +313,18 @@ _BEFORE_RECORDED = {
 
 
 #: Settings of _BEFORE_RECORDED whose value before they were recorded is None (off), filled in all the same.
-_BEFORE_RECORDED_NONE = frozenset({"temperature_pairs", "resume_widen_split"})
+_BEFORE_RECORDED_NONE = frozenset({"temperature_pairs", "resume_widen_split", "resume_rescale_norms_from",
+                                   "hold_norms_rate", "opponent_seat"})
+
+#: `ladder_config` settings the network records only when they are on (or off their default), and what a config that does
+#: not name them had.
+_LADDER_WHEN_ABSENT: Dict[str, Any] = {
+    "ladder_head_norm": False, "ladder_trunk_norm": False, "ladder_side_heads": False, "ladder_res_dropout": 0.05,
+    "ladder_res_post_norm": False, "ladder_sphere_blocks": 0, "ladder_sphere_expansion": 4, "ladder_sphere_out_scale": 1.0,
+    "ladder_sphere_carry_norm": False, "ladder_token_main": False, "ladder_token_heads": 4, "ladder_token_mlp_mult": 2,
+    "ladder_token_card_memory": 0, "ladder_token_registers": 0, "ladder_token_readout": "mean", "ladder_level1_layers": 0,
+    "ladder_level1_dim": 128, "ladder_level1_heads": 4, "ladder_level1_mlp_mult": 2, "ladder_level1_registers": 8,
+}
 
 
 #: Defaults that changed at an engine epoch: {dest: (the first epoch with today's default, the default
@@ -360,7 +385,8 @@ def recorded(run_dir: str, split: bool = True) -> dict:
                         out[f"ladder_level1_{lk}"] = lv
                 elif ck in _LADDER:
                     out[_LADDER[ck]] = cv
-            out.setdefault("ladder_level1_layers", 0)
+            for dest, absent in _LADDER_WHEN_ABSENT.items():
+                out.setdefault(dest, absent)
             # added 2026-09-25; every ladder config before it had uncentred heads
             out.setdefault("ladder_head_center", bool(v.get("head_center", False)))
             # P30 C1 (2026-10-01): recorded only when on; off, the width is inert at its default

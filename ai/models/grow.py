@@ -42,7 +42,8 @@ one) and keeps its moments. A --ladder-side-nets network widens each side's netw
 too), and --ladder-side-heads' USSR head copies (`ussr_heads.`) read the shared trunk's copies the same way.
 
 The trunk is widened only where it is the fusion layer alone: residual blocks, a trunk norm or a sphere trunk after it
-are refused (their streams would widen too), as are card lookup and token layers (they read the projections).
+are refused (their streams would widen too), as are level 1 and the turn record's readers (they add to the fusion
+layer's units), and card lookup and token layers (they read the projections).
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ TRUNK_UNIT = ("fusion_in.0.weight", "fusion_in.0.bias", "fusion_in.1.weight", "f
 #: per-country inputs), and every training-only head.
 TRUNK_READERS: Tuple[str, ...] = tuple(h.name for h in HEADS if not h.entity and h.name != "region_attn") + AUX_HEADS
 #: Modules that read the trunk or the projections in a way the widening does not define.
-_REFUSED_TRUNK = ("res_blocks.", "trunk_norm.", "sphere.")
+_REFUSED_TRUNK = ("res_blocks.", "trunk_norm.", "sphere.", "level1.", "rec_trunk_out.", "rec_scatter_out.", "rec_gru_out.")
 _REFUSED_PROJ = ("cl_", "tok_")
 #: The asymmetric split's default relative size: copy m of an outgoing weight w is w * (1 + d_m) / k, d_m ~ SPLIT, sum d_m
 #: = 0. Order 1, so the copies' gradients differ in direction; SPLIT_BEFORE_RECORDED is what every widening before
@@ -112,9 +113,9 @@ def widen_factors(saved: Mapping[str, torch.Tensor], target: Mapping[str, torch.
 
 def check_widenable(sd: Mapping[str, Any], k_proj: int, k_trunk: int) -> None:
     """Refuse a network (a state dict, or a model's) whose widened parts are read or extended by modules the widening
-    does not define: residual blocks, a trunk norm or a sphere trunk after a widened fusion trunk; card lookup or token
-    layers beside widened projections. Checked on the saved state and on the model it resumes into (a sphere grown in
-    the same resume is only in the model)."""
+    does not define: residual blocks, a trunk norm or a sphere trunk after a widened fusion trunk, level 1 or a record
+    reader adding to it; card lookup or token layers beside widened projections. Checked on the saved state and on the
+    model it resumes into (a sphere grown in the same resume is only in the model)."""
     copies = ("", f"{SIDE_NET_COPY}.")
     for k, refused, what in ((k_trunk, _REFUSED_TRUNK, "the fusion trunk can be widened only where it is the whole "
                                                        "trunk"),

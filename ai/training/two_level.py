@@ -26,7 +26,7 @@ rollout's play table, -1 for none); the play table holds each play's level-1 obs
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -135,7 +135,7 @@ class KeptState:
         self.refreshed = torch.zeros((2, num_envs), dtype=torch.bool, device=device)
         self.l1_obs = torch.zeros((2, num_envs, obs_dim), device=device)
         self.play = torch.full((2, num_envs), -1, dtype=torch.long, device=device)
-        #: Decisions applied since each side's pass: its own, the opponent's; and the turn of the pass.
+        #: Decisions applied since each side's pass: its own, the opponent's; and the env's applied-step count at the pass.
         self.own_n = torch.zeros((2, num_envs), dtype=torch.long, device=device)
         self.opp_n = torch.zeros((2, num_envs), dtype=torch.long, device=device)
         self.pass_applied = torch.zeros((2, num_envs), dtype=torch.long, device=device)
@@ -204,10 +204,11 @@ class KeptState:
 
     def age_of(self, envs: np.ndarray, sides: np.ndarray, applied: torch.Tensor) -> torch.Tensor:
         """The kept output's age for rows captured now (afterstate and pre-deal moments) -- sides as +1 US / -1 USSR,
-        `applied` each env's applied-step count now (one per env of the runner); zeros for a side keeping nothing."""
+        `applied` the env's applied-step count at each row's own moment (one a row: get_afterstate_applied,
+        get_predeal_applied), not after the step; zeros for a side keeping nothing."""
         e = torch.from_numpy(np.asarray(envs, dtype=np.int64)).to(self.device)
         s = torch.from_numpy((np.asarray(sides) != 1).astype(np.int64)).to(self.device)
-        since = applied.to(self.device).long().index_select(0, e) - self.pass_applied[s, e]
+        since = applied.to(self.device).long() - self.pass_applied[s, e]
         age = kept_age(self.own_n[s, e], self.opp_n[s, e], since)
         return torch.where(self.valid[s, e].unsqueeze(1), age, torch.zeros_like(age))
 
@@ -489,4 +490,9 @@ class KeptPlayer:
 
 def applied_steps(runner: "ts.VectorizedBatchRunner", device: torch.device) -> torch.Tensor:
     """The runner's applied-step count per env (VectorizedBatchRunner.get_applied_steps), as int64 on `device`."""
-    return torch.from_numpy(np.asarray(runner.get_applied_steps()).astype(np.int64)).to(device)
+    return step_counts(runner.get_applied_steps(), device)
+
+
+def step_counts(counts: Any, device: torch.device) -> torch.Tensor:
+    """One of the runner's applied-step arrays (uint64) as int64 on `device`."""
+    return torch.from_numpy(np.asarray(counts).astype(np.int64)).to(device)
