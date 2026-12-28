@@ -6,6 +6,7 @@ from __future__ import annotations
 import pathlib
 
 from tools.scripts import checkpoint_report as cr
+from tools.scripts.event_play_census import Holding
 
 NET = "E7-A1-R1-S44@100M"
 PLAYER = f"{NET}~rollout(k=4,worlds=32,horizon=4,rule=z2)"
@@ -63,3 +64,22 @@ def test_the_census_written_alone_is_titled_a_leak_report(tmp_path: pathlib.Path
                    note="n")
     assert md.split("\n")[0] == f"# {PLAYER}: {cr.LEAK}"
     assert cr.GAMES_LINE not in md
+
+
+def _row(text: str, card: str, side: str) -> str:
+    [row] = [line for line in text.split("\n") if line.startswith(f"| {card} | {side} |")]
+    return row
+
+
+def test_the_rarely_evented_section_counts_what_the_holder_could_have_evented() -> None:
+    nato, summit = cr.ID["NATO"], cr.ID["Summit"]
+    holdings = [Holding(nato, cr.US, "ops", True, 2, 1) for _ in range(38)]
+    holdings += [Holding(nato, cr.US, "headline", True, 3, 0), Holding(nato, cr.US, "event", True, 9, 4)]
+    holdings += [Holding(nato, cr.US, "ops", False, 1, 1),        # NATO without its prerequisite: no event to play
+                 Holding(nato, cr.USSR, "fired", False, 1, 1)]    # the opponent's play, not a choice of the event
+    holdings += [Holding(summit, cr.US, "event", True, 5, 2), Holding(summit, cr.US, "ops", True, 5, 2)]
+    text = cr.rarely_evented_section(holdings)
+    assert _row(text, "NATO", "US") == "| NATO | US | 40 | 5.0% | 1 | 1 | 0 | 1 |"
+    assert "| NATO | USSR |" not in text
+    assert _row(text, "Summit", "US") == "| Summit | US | 2 | **50.0%** | 0 | 0 | 1 | 0 |"
+    assert _row(text, "Summit", "USSR") == "| Summit | USSR | 0 | — | — | — | — | — |"

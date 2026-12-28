@@ -108,6 +108,11 @@ ORTEGA = ID["Ortega Elected in Nicaragua"]
 WARSAW_PACT = ID["Warsaw Pact Formed"]
 RED_SCARE = ID["Red Scare/Purge"]
 CHERNOBYL = ID["Chernobyl"]
+#: Cards strong players almost never play for the event (a Twilight Struggle player's list, 2026-12-28).
+RARELY_EVENTED = [ID[n] for n in ("NATO", "Formosan Resolution", "NORAD", "Comecon", "Flower Power",
+                                  "Ortega Elected in Nicaragua", "Summit", "Nuclear Test Ban")]
+#: The share of events above which that section prints a card in bold.
+RARELY_EVENTED_MAX = 0.05
 #: The engine's `Region` order, which is also Chernobyl's designation (`primary_id`).
 REGIONS = ["Europe", "Asia", "Middle East", "Africa", "Central America", "South America"]
 _MAP = {c["name"]: c for c in _rules("map.json")["countries"]}
@@ -1120,6 +1125,33 @@ def red_scare_section(holdings: Sequence[Holding], retrievals: Sequence[Dict[str
     return "\n".join(out)
 
 
+def rarely_evented_section(holdings: Sequence[Holding]) -> str:
+    """How often each side plays the `RARELY_EVENTED` cards for the event, of the holdings in which it
+    could have (the same count as the every-card table), with the turns the events fell in."""
+    out = ["## Cards almost never worth the event", "",
+           "Cards strong players almost always play for Ops, so a high share here is worth a look. Counted for the "
+           "card's owner, and for both sides when it is neutral, over the holdings in which the event could be "
+           f"played; a share above {100 * RARELY_EVENTED_MAX:.0f}% is in bold.", "",
+           "| card | side | holdings | evented | headlined | in turns 1-3 | in turns 4-7 | in turns 8-10 |",
+           "|:---|:---|---:|---:|---:|---:|---:|---:|"]
+    for card in RARELY_EVENTED:
+        owner = str(CARDS[card]["side"]).upper()
+        for name, side in (("US", US), ("USSR", USSR)):
+            if owner in ("US", "USSR") and owner != name:
+                continue
+            hs = [h for h in holdings if h.card == card and h.side == side and h.legal]
+            if not hs:
+                out.append(f"| {CARDS[card]['name']} | {name} | 0 | — | — | — | — | — |")
+                continue
+            events = [h for h in hs if h.outcome in ("headline", "event")]
+            share = _pct(len(events), len(hs))
+            cells = [f"{sum(lo <= h.turn <= hi for h in events):,}" for lo, hi in ((1, 3), (4, 7), (8, 10))]
+            out.append(f"| {CARDS[card]['name']} | {name} | {len(hs):,} | "
+                       f"{f'**{share}**' if len(events) > RARELY_EVENTED_MAX * len(hs) else share} | "
+                       f"{sum(h.outcome == 'headline' for h in events):,} | " + " | ".join(cells) + " |")
+    return "\n".join(out)
+
+
 def warsaw_section(choices: Sequence[Dict[str, Any]]) -> str:
     out = ["## Warsaw Pact Formed: the USSR's choice", "",
            "Warsaw Pact Formed (USSR, 3 Ops): the USSR either removes all US influence from 4 Eastern European "
@@ -1615,6 +1647,7 @@ def report(path: str, d: Dict[str, Any], merged: bool, feats: int,
             warsaw_section(d.get("warsaw_pact", [])), "",
             blockade_section(d.get("blockade"), d.get("player")), "",
             chernobyl_section(d.get("chernobyl", {}), d.get("endings", [])), "",
+            rarely_evented_section(holdings), "",
             "## Every card: what each side does with it", "",
             census_table(holdings, d["games"], opponent=int(d.get("holdings_version", 1)) >= HOLDINGS_VERSION)]
     return _with_contents("\n".join(out)) + "\n"
