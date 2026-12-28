@@ -35,13 +35,17 @@ is one -- links it, on the line after its Games line. Writing into `research/log
 rewrites the index and those links; `--index` does that alone.
 
     PYTHONPATH=.:build/release python tools/scripts/checkpoint_report.py \\
-        --checkpoints <pt> [<pt> ...] --games 16384
+        --checkpoints <pt> [<pt> ...]
     # or a leaderboard player -- a network under a search plays its own self-play games:
     PYTHONPATH=.:build/release python tools/scripts/checkpoint_report.py \\
         --players '<network>~rollout(k=4,worlds=16,horizon=4,rule=z2)'
-    # the census alone, for a player too slow to play 16,384 games:
+    # the census alone, for a player too slow to play any games:
     PYTHONPATH=.:build/release python tools/scripts/checkpoint_report.py \\
         --players '<player>' --games 0 --leak <leak.md.json>
+
+By default the network alone plays 4,096 games and a player that searches 2,048 (`--games` sets another
+number): a share is then good to about 1-2 points (one standard error) for most cards, and 2-3 for the
+Late War ones.
 
 Each checkpoint gets `research/log/per_checkpoint/<run>_<step>M.md` (and the raw records in
 `data/eval/per_checkpoint/`); the directory's `README.md` index is rewritten to list every report.
@@ -113,6 +117,9 @@ REGIONS = ["Europe", "Asia", "Middle East", "Africa", "Central America", "South 
 _MAP = {c["name"]: c for c in _rules("map.json")["countries"]}
 COUNTRY_REGION = {int(c["id"]): REGIONS.index(c["region"]) for c in _MAP.values()}
 LATE_WAR = 8
+#: Self-play games of a report when --games is not given: the network alone, and a player that searches
+#: at every decision, whose games cost far more.
+GAMES, SEARCHED_GAMES = 4096, 2048
 #: The Chernobyl section analyses a checkpoint only when the US plays the event in more than this
 #: share of its plays of the card.
 CHERNOBYL_EVENT_MIN = 0.01
@@ -1676,6 +1683,11 @@ def write_index(report_dir: str = REPORT_DIR) -> None:
         + "\n".join(rows[LEAK]) + "\n")
 
 
+def games_to_play(games: Optional[int], agent_spec: Optional[str]) -> int:
+    """--games as given, or the default for the network alone (`agent_spec` None) or for a searched player."""
+    return games if games is not None else GAMES if agent_spec is None else SEARCHED_GAMES
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
@@ -1685,14 +1697,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     src.add_argument("--players", nargs="+",
                      help="leaderboard player ids (leaderboard/players.json): the network registered for each, "
                           "played as the player plays -- under its search, if it has one")
-    ap.add_argument("--games", type=int, default=16384,
-                    help="self-play games; 0 plays none and writes the --leak census alone")
+    ap.add_argument("--games", type=int, default=None,
+                    help=f"self-play games (default: {GAMES:,}, or {SEARCHED_GAMES:,} for a player that searches); "
+                         f"0 plays none and writes the --leak census alone")
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--seed", type=int, default=55_000)
     ap.add_argument("--load", action="store_true", help="rebuild the reports from the saved records")
     ap.add_argument("--workers", type=int, default=1,
                     help="processes playing batches in parallel (the same games and records as one); worth it "
-                         "for a search player, whose playouts are single-threaded")
+                         "for a search player, whose playouts are single-threaded. At most --games / --batch of them "
+                         "are busy, so give more workers a smaller --batch")
     ap.add_argument("--output-dir", default=REPORT_DIR)
     ap.add_argument("--data-dir", default=DATA_DIR, help="where the raw records go (and --load reads them)")
     ap.add_argument("--labels", nargs="+", default=None,
@@ -1742,7 +1756,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         why = check_leak(lk, a.checkpoints[k], agents[k]) if lk is not None else None
         if why:
             ap.error(f"--leak {(a.leak or [])[k]}: {why}")
-    if a.games <= 0 and not a.load and not any(leaks):
+    if a.games is not None and a.games <= 0 and not a.load and not any(leaks):
         ap.error("--games 0 writes the --leak census alone; give one")
     os.makedirs(a.output_dir, exist_ok=True)
     os.makedirs(a.data_dir, exist_ok=True)
@@ -1750,6 +1764,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for k, path in enumerate(a.checkpoints):
         label = a.labels[k] if a.labels else None
         note = a.notes[k] if a.notes else None
+        games = games_to_play(a.games, agents[k])
         stem = re.sub(r"[^A-Za-z0-9.+-]+", "_", label).strip("_") if label else _label(path)[2]
         dump = os.path.join(a.data_dir, f"{stem}.json")
         merged = checkpoint_merged_influence(path)
@@ -1781,7 +1796,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if d["games"] and "endings" not in d:  # ... and before the endings section: replay the games
                 d["endings"] = play_endings(model, merged, int(d["games"]), int(d["seed"]), int(d["batch"]))
                 _write_record(dump, d)
-        elif a.games <= 0:
+        elif games <= 0:
             if os.path.exists(dump):
                 raise SystemExit(f"{dump} exists: --load adds the census to its records")
             d = {"games": 0, "seed": a.seed, "batch": a.batch,
@@ -1794,10 +1809,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if a.workers > 1:
                 # Each worker's OpenMP pool shares the machine's cores rather than claiming all of them.
                 os.environ.setdefault("OMP_NUM_THREADS", str(max(1, (os.cpu_count() or 1) // a.workers)))
-                d = play_parallel(path, agent_spec, player, merged, a.games, a.seed, a.batch, a.workers)
+                d = play_parallel(path, agent_spec, player, merged, games, a.seed, a.batch, a.workers)
             else:
                 agent = load_agent(agent_spec, device=dev) if agent_spec is not None else None
-                d = play(model, merged, a.games, a.seed, a.batch, agent=agent, player=player)
+                d = play(model, merged, games, a.seed, a.batch, agent=agent, player=player)
             d["identity"] = want
             if leaks[k] is None and kept_leak is not None:
                 # The searched-leak census these records held (`--games 0 --leak`): a rerun keeps it.
