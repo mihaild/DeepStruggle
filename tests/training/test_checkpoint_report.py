@@ -22,6 +22,12 @@ def _write(d: pathlib.Path, name: str, subject: str, selfplay: bool, leak: bool)
     return p
 
 
+def test_a_searched_player_plays_fewer_games_unless_told() -> None:
+    assert cr.games_to_play(None, None) == cr.GAMES == 4096
+    assert cr.games_to_play(None, "rollout:x.pt:4:64:4:z2") == cr.SEARCHED_GAMES == 2048
+    assert cr.games_to_play(0, None) == 0 and cr.games_to_play(16384, "rollout:x.pt:4:64:4:z2") == 16384
+
+
 def test_a_networks_behaviour_report_links_its_players_leak_reports(tmp_path: pathlib.Path) -> None:
     net = _write(tmp_path, "net.md", NET, selfplay=True, leak=False)
     _write(tmp_path, "player_leak.md", PLAYER, selfplay=False, leak=True)
@@ -63,9 +69,3 @@ def test_the_census_written_alone_is_titled_a_leak_report(tmp_path: pathlib.Path
                    note="n")
     assert md.split("\n")[0] == f"# {PLAYER}: {cr.LEAK}"
     assert cr.GAMES_LINE not in md
-
-
-def test_a_searched_player_plays_fewer_games_unless_told() -> None:
-    assert cr.games_to_play(None, None) == cr.GAMES == 4096
-    assert cr.games_to_play(None, "rollout:x.pt:4:64:4:z2") == cr.SEARCHED_GAMES == 2048
-    assert cr.games_to_play(0, None) == 0 and cr.games_to_play(16384, "rollout:x.pt:4:64:4:z2") == 16384
