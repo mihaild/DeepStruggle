@@ -690,5 +690,32 @@
     },
     "description": "R185's 19,920-20,000M SWA under the raced 64-world keyed rollout root (k4, horizon 4, rule z2, stop earlier, leaf=own: each side's own network and critic, keyedev chance (each chance event keyed by itself, bindings/keyed_chance.hpp), aligned, box 4, race 16) -- B6's soup's rollout player's configuration. The site default search from 2026-12-16 (owner: keyedev on par with keyed against Ames, and symmetric between the sides).",
     "report": null
+  },
+  "E9-A53-R219-S45@32000M+(S45,46,47)@32400..32800M": {
+    "network": "E9-A53-R219-S45@32000M+(S45,46,47)@32400..32800M",
+    "inference": {
+      "kind": "policy",
+      "temperature": 0.0
+    },
+    "description": "The wide network's seed soup, greedy.",
+    "report": null
+  },
+  "E9-A53-R219-S45@32000M+(S45,46,47)@32400..32800M~rollout(k=4,worlds=64,horizon=4,rule=z2,stop=earlier,leaf=own,chance=keyedev,aligned=true,box4=true,race=16)": {
+    "network": "E9-A53-R219-S45@32000M+(S45,46,47)@32400..32800M",
+    "inference": {
+      "kind": "rollout",
+      "k": 4,
+      "worlds": 64,
+      "horizon": 4,
+      "rule": "z2",
+      "stop": "earlier",
+      "leaf": "own",
+      "chance": "keyedev",
+      "aligned": true,
+      "box4": true,
+      "race": 16
+    },
+    "description": "The wide network's seed soup under the site's search: the raced 64-world rollout root with keyedev chance, the same spec as R185's keyedev player (Ames).",
+    "report": null
   }
 }

@@ -155,6 +155,11 @@ Stopped right after a save: `resume_state.pt` and the last metrics row are both 
 strength read is 2,400M; the 3,200M read is due 420M steps after a restart. After the calibration the owner chooses between resuming
 this run from that state and adding level 1 to a rescaled wide network in place.
 
+**Resumed 2026-12-28, 10:07 UTC**, from the 2,780,037,120-step state, in place, after the wide seed soup was measured and registered (owner,
+2026-12-27: "Then resume transformer"; [`E9_wide_seed_soup.md`](E9_wide_seed_soup.md)). Same flags as the leg before it; only the description
+changed. Reads at 3,200M, 4,800M, 6,400M, then every 2,400M, on 400M averages for both networks, with the health watch and the weights by side
+at each. It stops only if it is under 47% against the wide run at the same step at two reads running, or on a training fault.
+
 ## Level 1 attached to a trained plain network (built 2026-12-26, nothing launched)
 
 `--resume-attach-level1` (branch `attach-level1`, da54507) puts a fresh level 1 in front of a plain run's resume state. On the wide run's
