@@ -39,9 +39,9 @@ from ai.models.level1 import AGE_WIDTH
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
 from ai.training.card_event_targets import aux_label
 from ai.training.opponent_heads import OpponentTargets, opponent_head_losses
-from ai.training.two_level import (KeptState, PlayPartition, TwoLevelRows, applied_steps, partition_plays,
-                                   rows_with_kept,
-                                   self_contained, step_counts, tag, two_level_blockers, untag, with_kept)
+from ai.training.two_level import (AGE_APPLIED, KeptOpponent, KeptState, PlayPartition, TwoLevelRows, age_count_of,
+                                   applied_steps, kept_opponent_blockers, partition_plays, rows_with_kept, self_contained,
+                                   set_age_count, step_counts, tag, two_level_blockers, untag, with_kept)
 from ai.training.afterstate_critic import KIND_NAMES as AFTERSTATE_KINDS
 from ai.training.afterstate_critic import AfterstateCapture, AfterstateRows
 from ai.training.afterstate_critic import build_targets_with_prior as build_afterstate_targets
@@ -1243,7 +1243,12 @@ class BaseNashPGTrainer:
         #: side's kept output (`_kept`), each buffer row's play (`_row_plays`), and the rollout's play table -- each
         #: play's level-1 observation and its rollout-time kept output. None without level 1.
         self.two_level = kept_width(active_net) > 0
+        if self.two_level:
+            # The age count the network came with (generic_trainer: its run's); every step the env applied for a new one.
+            set_age_count(active_net, age_count_of(active_net) or AGE_APPLIED)
         self._kept: Optional[KeptState] = None
+        #: A frozen P67 opponent's seat (`_kept_opponent_begin`); None unless the pool's fixed member has level 1.
+        self._opp_kept: Optional[KeptOpponent] = None
         self._row_plays: Optional[torch.Tensor] = None
         #: Each buffer row's kept output's age (ai/training/two_level.py kept_age), stored as the rollout read it.
         self._row_age: Optional[torch.Tensor] = None
@@ -2941,7 +2946,8 @@ class BaseNashPGTrainer:
                                  + ", ".join(why))
             self._two_level_checked = True
         if self._kept is None:
-            self._kept = KeptState(self.num_envs, self.buffer.obs_dim, kept_width(self.active_net), self.device)
+            self._kept = KeptState(self.num_envs, self.buffer.obs_dim, kept_width(self.active_net), self.device,
+                                   age_count_of(self.active_net) or AGE_APPLIED)
         shape = (self.buffer.buffer_size, self.num_envs)
         if self._row_plays is None or tuple(self._row_plays.shape) != shape:
             self._row_plays = torch.full(shape, -1, dtype=torch.long, device=self.device)
@@ -2950,6 +2956,20 @@ class BaseNashPGTrainer:
         assert self._row_age is not None
         self._row_age.zero_()
         self._kept.begin_rollout(cast(LadderNet, self.active_net))
+
+    def _kept_opponent_begin(self) -> None:
+        """A rollout against a frozen network with level 1 (P67): its seat made once, or refused."""
+        nets = [] if self.opponent_pool is None else [n for n in self.opponent_pool.nets if kept_width(n)]
+        if not nets:
+            self._opp_kept = None
+            return
+        why = kept_opponent_blockers(self)
+        if why:
+            raise ValueError("an opponent with level 1 (P67) cannot be seated: " + "; ".join(why))
+        if self._opp_kept is None or self._opp_kept.net is not nets[0]:
+            self._opp_kept = KeptOpponent(cast(LadderNet, nets[0]), self.num_envs, self.buffer.obs_dim,
+                                          ActionEncoder.FLAT_ACTION_SIZE, self.device, self._graphs is not None)
+        self._opp_kept.begin_rollout()
 
     def _tag_afterstates(self, rows: AfterstateRows) -> None:
         """Each captured moment (and each of its roll outcomes) tagged with the play its side holds now."""
@@ -3048,6 +3068,7 @@ class BaseNashPGTrainer:
         self.buffer.reset()
         if self.two_level:
             self._two_level_begin()
+        self._kept_opponent_begin()
         if self._opp_targets is not None:
             self._opp_targets.reset()
         # P64: each env's game's pair (a device copy, refreshed when a game ends), the rows' records, and the sums the
@@ -3199,10 +3220,12 @@ class BaseNashPGTrainer:
                                                                   _dp_l, applied_steps(self.env.runner, self.device))
                 self._row_plays[self.buffer.step] = _row_play
                 self._row_age[self.buffer.step] = _row_age
+            # P67: a frozen opponent with level 1 fills its own rows after the learner's pass (`_opp_kept` below).
+            _pass_np = np.ones_like(_learner_seat_np) if self._opp_kept is not None else learner_np
             with torch.no_grad():
                 if self._graphs is not None:
-                    logits, v_win_t, v_vp_t = self._graphed_forward(_obs_in, masks_t, learner_np)
-                elif self.opponent_pool is None or bool(learner_np.all()):
+                    logits, v_win_t, v_vp_t = self._graphed_forward(_obs_in, masks_t, _pass_np)
+                elif self.opponent_pool is None or bool(_pass_np.all()):
                     logits, v_win_t, v_vp_t = self.active_net(_obs_in, masks_t)
                 else:
                     # One learner pass over the whole batch gives the learner's logits AND the
@@ -3222,6 +3245,8 @@ class BaseNashPGTrainer:
                         opp_idx = torch.from_numpy(_rows).to(self.device)
                         opp_logits, _, _ = _net(obs_t.index_select(0, opp_idx), masks_t.index_select(0, opp_idx))
                         logits.index_copy_(0, opp_idx, opp_logits.float())
+                if self._opp_kept is not None:
+                    logits = self._opp_kept.fill(logits, obs_t, masks_t, _dp, _learner_seat_np, self.env.runner)
                 v_win_t = v_win_t.squeeze(-1)
                 v_vp_t = v_vp_t.squeeze(-1)
                 if self.restart_pool is not None and self.restart_pool.awaiting_v.any():
@@ -3567,6 +3592,8 @@ class BaseNashPGTrainer:
             if self._kept is not None:
                 # After this step's afterstate and pre-deal rows took their plays: a finished game keeps nothing.
                 self._kept.reset(np.flatnonzero(np.asarray(self._dones_np) > 0.5))
+            if self._opp_kept is not None:
+                self._opp_kept.player.reset(np.flatnonzero(np.asarray(self._dones_np) > 0.5))
             if self.learner_rule is not None:
                 self.learner_rule.reset(np.flatnonzero(self._dones_np > 0.5))
             if self.temp_pairs is not None:

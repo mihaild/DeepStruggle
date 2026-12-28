@@ -86,6 +86,8 @@ REVIEWED: FrozenSet[str] = frozenset({
     # observation tensor (the prefetch's device copy on the fast path) and writes only its own tensors -- nothing of the
     # runner's buffers -- and a host sync for the point count (ai/training/two_level.py KeptState.advance).
     'two_level', '_kept', '_row_plays', '_row_age', '_play_obs', '_play_kept', '_two_level_checked',
+    # The seat of a frozen level-1 opponent: None without a pool, and `opponent_pool` (SAFE) refuses the path with one.
+    '_opp_kept',
     # --level1-groups: read by the update only.
     'level1_groups', '_collect_after',
     # --hold-norms: scales the network's weights after an optimiser step; touches nothing of the rollout's.

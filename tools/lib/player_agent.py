@@ -23,6 +23,7 @@ from ai.search.critic_argmax import CriticArgmaxAgent
 from ai.search.heuristic_mcts import HeuristicMCTSConfig, make_heuristic_mcts_agent
 from ai.search.rollout_root import (EntryRolloutAgent, RolloutRootAgent, SparseRolloutAgent, rollout_spec_config,
                                     rollout_spec_leaf)
+from ai.training.two_level import recorded_age_count, set_age_count
 from bindings.ts_env import (CANONICAL_LEARNED, check_obs_width, give_state_priority, legal_mask,
                              model_obs_features, observe)
 from tools.lib.action_view import checkpoint_macro_influence, checkpoint_merged_influence
@@ -275,6 +276,8 @@ class NeuralAgent:
 
         agent = cls._load_checkpoint(checkpoint_path, name=name, device=device)
         agent.merged_influence = checkpoint_merged_influence(checkpoint_path)
+        # P67: the age count a level-1 network was trained on, from its run's record (KeptPlayer refuses it without one).
+        set_age_count(agent.model, recorded_age_count(checkpoint_path))
         # P42: the macro view is in the weights (a 304-wide policy); the run directory must agree where it says so.
         agent.macro_influence = bool(getattr(agent.model, "macro_influence", False))
         if checkpoint_macro_influence(checkpoint_path) and not agent.macro_influence:

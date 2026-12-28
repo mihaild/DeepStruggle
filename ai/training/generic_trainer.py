@@ -53,6 +53,7 @@ from ai.training.temperature_pairs import make_explore_windows, parse_temperatur
 from ai.training.run_name import is_run_name
 from ai.training.schedule import WeightEMA, scheduled_lr, warmup_factor
 from ai.training.training_rng import preserves_training_rng
+from ai.training.two_level import AGE_COUNT_KEY, age_count_of, run_age_count, set_age_count
 from ai.training.nash_pg import (DEFAULT_ROLLOUT_TEMPS, NashPGTrainer, check_per_player_gae, optimizer_param_names,
                                  optimizer_state_in_model_order, regroup_optimizer_state)
 from ai.training.restart_pool import RestartPool, parse_turn_weights
@@ -1189,6 +1190,7 @@ def evaluate_and_log_snapshot(
             # the legacy v1 backbone is special-cased.
             frozen_net = create_like(model, dev)
         frozen_net.load_state_dict(model.state_dict())
+        set_age_count(frozen_net, age_count_of(model))
         frozen_net.to(dev)
         frozen_net.eval()
         opponents.append(NeuralAgent(model=frozen_net, device=dev, name=f"Snapshot_{elapsed_seconds}s"))
@@ -2963,6 +2965,10 @@ def train_pipeline(
         resolve_resume(resume) if resume else None)
 
     metadata_path = os.path.join(out_dir, "metadata.json")
+    # P67: read before this leg's own record replaces the run's (a continuation in place).
+    _age_source = resolve_resume(resume) if resume else warmup_checkpoint
+    _age_count = run_age_count(_age_source, new_level1=not _age_source or resume_attach_level1) \
+        if (ladder_config or {}).get("level1") else None
     metadata_info = {
         "run_id": os.path.basename(out_dir),
         # The run's registered short name. None for a run launched before the field existed, or
@@ -3287,6 +3293,8 @@ def train_pipeline(
         **({"level1_warmup_steps": int(level1_warmup_steps)} if level1_warmup_steps else {}),
         **({"level1_groups": int(level1_groups)} if level1_groups != 1 else {}),
         **({"level1_skip_unread": True} if level1_skip_unread else {}),
+        # What this run's rows count for the age's first number: every evaluation of its networks counts the same.
+        **({AGE_COUNT_KEY: _age_count} if _age_count is not None else {}),
         "setup_block_lambda": bool(setup_block_lambda),
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),
@@ -3372,6 +3380,7 @@ def train_pipeline(
                                      "obs_features": int(obs_features)})
         # P67: with level 1 the token settings are its own (the plain network has no token path).
         _l1s = [m for m in model.modules() if isinstance(m, Level1)]
+        set_age_count(model, _age_count)
         if token_chunk:
             if not (getattr(model, "token_layers", 0) or _l1s):
                 raise ValueError("--ladder-token-chunk needs --ladder-token-layers or level 1")

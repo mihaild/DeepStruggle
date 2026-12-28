@@ -21,7 +21,7 @@ from tools.lib.learner_rules import RuleTracker
 from bindings.ts_env import CANONICAL_LEARNED, agent_view, give_run_priorities, refuse_learned_order
 from tools.lib.player_agent import BatchActor, BatchSelector, NeuralAgent, PlayerAgent, resolve_device
 from ai.models.ladder_net import LadderNet, kept_width
-from ai.training.two_level import KeptPlayer, applied_steps
+from ai.training.two_level import KeptPlayer
 from ai.game_length import ply as game_ply
 from ai.search.turn_pricing import Candidate, price, priceable
 from tools.lib.game_ending import classify_game_ending_reason
@@ -319,7 +319,7 @@ def _network_input(agent: NeuralAgent, runner: "ts.VectorizedBatchRunner", dev: 
         raise RuntimeError(f"{agent.name}: no kept level-1 outputs for this runner (_start_kept_players)")
     envs = torch.from_numpy(np.asarray(rows, dtype=np.int64)).to(dev)
     players = torch.from_numpy(np.asarray(d_players)[rows].astype(np.int64)).to(dev)
-    return held[1].inputs(obs_t, mask_t, players, envs, applied_steps(runner, dev).index_select(0, envs))
+    return held[1].inputs(obs_t, mask_t, players, envs, runner)
 
 
 def rule_trackers(agents: Sequence[Any], num_envs: int) -> List[Optional[RuleTracker]]:
