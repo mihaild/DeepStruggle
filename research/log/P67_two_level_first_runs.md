@@ -1,12 +1,10 @@
 # P67: the two-level network's first runs on our own card (2026-12-22)
 
-**Conclusion so far.** From scratch the two-level network (size S, the run `E9-A54-R228-S45`) is ahead of the wide
-network at equal steps, but **its lead has been shrinking since 1,200M**: head to head 63.2% at 1,200M, 60.1% at 1,600M,
-55.6% at 2,400M (67.2, 57.4 and 62.5% at 200M, 400M and 800M). Against J1's best and B6's soup the lead went 11.2 / 10.6
-points, 8.6 / 9.1, 7.7 / 7.6. It still improves at every read and scores at 2,400M what the wide network scores near
-4,100M (1.7 times the steps; 2.0 at 1,200M). A step costs it about 5 times as much, so after the same hours it was still
-behind when last played (36.6% at 800M). Whether the lead becomes a higher level is what the read at 3,200M is for. The
-run continues, watched for degradation (owner, 2026-12-23).
+**Conclusion so far.** From scratch the two-level network (size S, the run `E9-A54-R228-S45`) is still ahead of the wide
+network at equal steps at 3,200M, **but its lead has nearly gone, because it stood still from 2,400M to 3,200M while the wide network
+improved**: head to head 61.0% at 2,400M and 52.9 ± 0.65% at 3,200M (400M averages for both). Against J1's best and B6's soup it moved
+-0.9 and +0.3 points (each change ± about 1.3), the wide network +4.5 and +3.3. A step costs it about 5 times as much. One read
+does not separate a plateau from a pause; the 4,800M read does more. The run continues, watched for degradation.
 
 Plan: [`../plans/P67_two_level_network.md`](../plans/P67_two_level_network.md). Run by the running session on
 the freed GPU after the width run was stopped at about 32,930M; read here from its logs
@@ -159,6 +157,24 @@ this run from that state and adding level 1 to a rescaled wide network in place.
 2026-12-27: "Then resume transformer"; [`E9_wide_seed_soup.md`](E9_wide_seed_soup.md)). Same flags as the leg before it; only the description
 changed. Reads at 3,200M, 4,800M, 6,400M, then every 2,400M, on 400M averages for both networks, with the health watch and the weights by side
 at each. It stops only if it is under 47% against the wide run at the same step at two reads running, or on a training fault.
+
+### The 3,200M read (2026-12-28)
+
+400M averages for both networks, greedy, keyed chance; 2,000 deals a side against the wide network, 1,000 the others. The 2,400M read is
+replayed on the same averages, so the two are comparable (the table above has it on 80M averages: 55.6%).
+
+| step | against the wide network | against the base | J1's best: two-level / wide | B6's soup: two-level / wide | R185: two-level / wide |
+|:---|---:|---:|---:|---:|---:|
+| 2,400M | 61.0% ± 0.65 (US 59.5, USSR 62.6) | 61.1% ± 0.88 | 54.3% / 46.1% | 45.5% / 39.9% | not played |
+| **3,200M** | **52.9% ± 0.65** (US 53.4, USSR 52.4) | 55.8% ± 0.93 | 53.4% / 50.6% | 45.8% / 43.1% | 35.3% / 34.1% |
+
+* Matches against the fixed opponents are ± about 0.95 each.
+* **Training health: no alert, one number to watch.** The US network's trunk rank is 113 against the wide network's 142 (118 against 129 at
+  2,400M): it has not grown since 2,400M, the wide one's has, and the alert is at three quarters (106). USSR 120 against 128. Entropy, KL,
+  dormant units and explained variance are steady; level 1 is still used (without it the top move changes on 33 to 37% of rows).
+* The weights turn per 10M steps as the wide network's do (level-2 input projection 2.7 against 2.8 degrees, US).
+* The stretch from 2,780M is after the pause. The training numbers are the same on both sides of it, so nothing points at the resume.
+* The stop rule (under 47% against the wide network at two reads running) is not touched.
 
 ## Level 1 attached to a trained plain network (built 2026-12-26, nothing launched)
 
