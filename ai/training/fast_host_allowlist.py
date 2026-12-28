@@ -88,6 +88,8 @@ REVIEWED: FrozenSet[str] = frozenset({
     'two_level', '_kept', '_row_plays', '_row_age', '_play_obs', '_play_kept', '_two_level_checked',
     # --level1-groups: read by the update only.
     'level1_groups', '_collect_after',
+    # --hold-norms: scales the network's weights after an optimiser step; touches nothing of the rollout's.
+    'norm_hold',
 })
 
 

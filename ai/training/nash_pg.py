@@ -33,6 +33,7 @@ from ai.models.head_registry import is_side_split
 from ai.models.ladder_net import (LadderNet, has_value_temp_inputs, kept_width, level1_columns, level1_kept,
                                   set_value_temp_play,
                                   temperature_value_inputs, value_input_width, with_value_inputs)
+from ai.models.hold_norms import NormHold
 from ai.models.hyperspherical import register_sphere_projection
 from ai.models.level1 import AGE_WIDTH
 from ai.search.batched_mcts import BatchedMCTS, BatchedMCTSConfig
@@ -432,7 +433,8 @@ def make_optimizer(net: nn.Module, lr: float, weight_decay: float = 1e-4,
                    decay_norms_biases: bool = True, betas: Tuple[float, float] = (0.9, 0.999), eps: float = 1e-8,
                    lr_mults: Optional[Dict[str, float]] = None,
                    no_decay: Optional[Collection[str]] = None,
-                   apart: Optional[Collection[str]] = None) -> torch.optim.AdamW:
+                   apart: Optional[Collection[str]] = None,
+                   held: Optional[Collection[str]] = None) -> torch.optim.AdamW:
     """The RL update's AdamW. By default one group with every parameter decayed (every run before P38, so their
     optimiser states resume unchanged); with `decay_norms_biases` False, the parameters of fewer than two dimensions
     -- LayerNorm gains and biases -- go undecayed in a second group.
@@ -447,8 +449,13 @@ def make_optimizer(net: nn.Module, lr: float, weight_decay: float = 1e-4,
     the groups are the contiguous runs of the last form.
 
     `apart` (P67, --level1-warmup-steps) names parameters kept in groups of their own, marked `level1: True`, so the
-    schedule can ramp them on their own warm-up."""
-    skip = frozenset(no_decay or ())
+    schedule can ramp them on their own warm-up.
+
+    `held` (--hold-norms, ai/models/hold_norms.py) names the layers held at a fixed norm: undecayed, since the
+    projection after each step undoes what decay takes, and in groups of their own, marked `held: True`, so the schedule
+    can give them their own multiplier (--hold-norms-rate)."""
+    hold = frozenset(held or ())
+    skip = frozenset(no_decay or ()) | hold
     sep = frozenset(apart or ())
     if lr_mults is None and decay_norms_biases and not skip and not sep:
         opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=float(weight_decay), betas=betas, eps=eps)
@@ -469,17 +476,17 @@ def make_optimizer(net: nn.Module, lr: float, weight_decay: float = 1e-4,
         groups: List[Dict[str, Any]] = []
         unknown = (skip | sep) - {n for n, _ in net.named_parameters()}
         if unknown:
-            raise ValueError(f"no_decay / apart name parameters the network does not have: {sorted(unknown)[:5]}")
+            raise ValueError(f"no_decay / apart / held name parameters the network does not have: {sorted(unknown)[:5]}")
         for name, p in net.named_parameters():
             wd = float(weight_decay) if ((decay_norms_biases or p.ndim >= 2) and name not in skip) else 0.0
             mult = float((lr_mults or {}).get(name, 1.0))
-            own = name in sep
+            own, fixed = name in sep, name in hold
             if groups and groups[-1]["weight_decay"] == wd and groups[-1]["lr_mult"] == mult and \
-                    bool(groups[-1].get("level1", False)) == own:
+                    bool(groups[-1].get("level1", False)) == own and bool(groups[-1].get("held", False)) == fixed:
                 groups[-1]["params"].append(p)
             else:
                 groups.append({"params": [p], "weight_decay": wd, "lr_mult": mult, "lr": lr * mult,
-                               **({"level1": True} if own else {})})
+                               **({"level1": True} if own else {}), **({"held": True} if fixed else {})})
         opt = torch.optim.AdamW(groups, lr=lr, betas=betas, eps=eps)
     # A hyperspherical trunk (P38 rung 2) keeps its weight rows at unit norm: re-projected after every step, wherever
     # the step is taken (the update and every auxiliary fit share this optimiser; other trainers register the same).
@@ -567,6 +574,8 @@ class BaseNashPGTrainer:
     buffer: PhaseScoped[RolloutBuffer] = PhaseScoped()
     _as_rows: PhaseScoped[List[AfterstateRows]] = PhaseScoped()
     _predeal_rows: PhaseScoped[List[PredealRows]] = PhaseScoped()
+    #: --hold-norms (ai/models/hold_norms.py), set by the pipeline once the network is the one the run trains.
+    norm_hold: Optional[NormHold] = None
 
     def __init__(
         self,
@@ -584,6 +593,7 @@ class BaseNashPGTrainer:
         lr_mults: Optional[Dict[str, float]] = None,
         no_decay: Optional[Sequence[str]] = None,
         optimizer_apart: Optional[Sequence[str]] = None,
+        optimizer_held: Optional[Sequence[str]] = None,
         eta: float = 0.1,              # NashPG KL-regularization strength
         clip_eps: float = 0.2,         # PPO clipping epsilon
         search_ce_coef: float = 0.0,   # P15-X4b: weight on CE toward the searcher. 0 = off
@@ -1193,7 +1203,7 @@ class BaseNashPGTrainer:
         # a LayerNorm's gain shrinks the normalised features themselves.
         self.optimizer = make_optimizer(self.active_net, lr, weight_decay, decay_norms_biases,
                                         betas=(float(adam_betas[0]), float(adam_betas[1])), eps=float(adam_eps),
-                                        lr_mults=lr_mults, no_decay=no_decay, apart=optimizer_apart)
+                                        lr_mults=lr_mults, no_decay=no_decay, apart=optimizer_apart, held=optimizer_held)
 
         self.env = env if env is not None else TsVectorizedEnv(num_envs=self.num_envs, base_seed=int(time.time()))
         check_reward_form(self.env.reward_calc, self.per_player_gae)

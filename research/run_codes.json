@@ -5440,6 +5440,71 @@
     "gae_lambda": 0.96,
     "resume_widen_split": 1.0
    }
+  },
+  "R233": {
+   "description": "R219 with every Linear a LayerNorm follows held at its weight norm of the branch state (--hold-norms), out of weight decay, its rate following the width run's own implicit decay (1 at 2,400M to 0.678 at 4,800M, log-log): the REPRODUCE test (owner, 2026-12-25).",
+   "first": "E9-A53-R219-S45@2400M+R233_20261225_214720",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "side_independent_update": true,
+    "hold_norms": true,
+    "hold_norms_rate": [
+     "2400000000:1",
+     "4800000000:0.678"
+    ],
+    "block_lambda": "off",
+    "lr_schedule": "cosine",
+    "lr_schedule_start": 4800000000,
+    "lr_schedule_span": 4800000000,
+    "lr_min": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
+  },
+  "R234": {
+   "description": "R219 with every Linear a LayerNorm follows held at its weight norm of the branch state (--hold-norms), out of weight decay, at the unchanged schedule rate: R233 without its rate, so the held layers keep the turn per step they had at the branch: the CONSTANT-STEP arm (owner, 2026-12-26).",
+   "first": "E9-A53-R219-S45@2400M+R234_20261226_125851",
+   "flags": {
+    "reward_scheme": "terminal",
+    "per_player_gae": true,
+    "predeal_value_coef": 1.0,
+    "afterstate_value_coef": 1.0,
+    "afterstate_frac": 1.0,
+    "afterstate_advantage": true,
+    "num_envs": 1024,
+    "opponent_self_pool": true,
+    "entropy_coef": 0.0,
+    "ref_update_freq": 400000,
+    "clip_eps": 0.1,
+    "compile_update": "max-autotune",
+    "zero_avoid_coef": 0.01,
+    "side_independent_update": true,
+    "hold_norms": true,
+    "hold_norms_rate": [],
+    "block_lambda": "off",
+    "lr_schedule": "cosine",
+    "lr_schedule_start": 4800000000,
+    "lr_schedule_span": 4800000000,
+    "lr_min": 0.0001,
+    "mup": true,
+    "batch_size": 32768,
+    "no_blunder_window": true,
+    "gae_lambda": 0.96
+   }
   }
  },
  "views": {
@@ -5896,7 +5961,13 @@
   "E9-A54-R228-S45_20261222_143203": "E9-A54-R228-S45",
   "E9-A48-R219-S45@30400M+A52-R229_20261224_235744": "E9-A48-R219-S45@30400M+A52-R229",
   "E9-A48-R219-S45@30400M+A55-R229_20261225_131220": "E9-A48-R219-S45@30400M+A55-R229",
-  "E9-A48-R219-S45@30400M+A55-R230_20261225_143802": "E9-A48-R219-S45@30400M+A55-R230"
+  "E9-A48-R219-S45@30400M+A55-R230_20261225_143802": "E9-A48-R219-S45@30400M+A55-R230",
+  "E9-A53-R219-S45@2400M+R233_20261225_214720": "E9-A53-R219-S45@2400M+R233",
+  "E9-A53-R219-S45@2400M+R234_20261226_125851": "E9-A53-R219-S45@2400M+R234",
+  "E9-A53-R219-S45@2400M+S46_20261226_201702": "E9-A53-R219-S45@2400M+S46",
+  "E9-A48-R219-S45@30400M+A55-R232_20261227_121856": "E9-A48-R219-S45@30400M+A55-R232",
+  "E9-A53-R219-S45@32000M+S46_20261227_192502": "E9-A53-R219-S45@32000M+S46",
+  "E9-A53-R219-S45@32000M+S47_20261227_214458": "E9-A53-R219-S45@32000M+S47"
  },
  "models": {
   "_swa_line/E7line_swa_0-80M.pt": "E7-A4-R1-S44@0..80M",
