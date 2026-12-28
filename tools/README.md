@@ -750,6 +750,10 @@ PYTHONPATH=.:build/release python tools/publish_hf.py default --player '<leaderb
 PYTHONPATH=.:build/release python tools/publish_hf.py index      # rebuild models.json from the repo
 ```
 
+`run` and `files` set the `hf` of each network whose file they upload, in the registry of the checkout they run from:
+publish from a checkout that has the network registered, then commit `leaderboard/networks.json`. `files` names each
+file no network there has, in its `--dry-run` too.
+
 `models.json` is the repo's catalogue, rewritten by every publish: each `.onnx` with date, sha256
 and size, for an average the steps it covers (`average_m`), `default`, the model a workbench link that names none opens, and `default_search`, how it
 plays when the link names no search (a workbench `search=` value). `default <onnx>` sets the model

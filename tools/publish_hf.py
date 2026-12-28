@@ -60,7 +60,7 @@ from tools.lib.average_window import SWA_WINDOW_M, average_window
 from tools.lib.data_root import data_path
 from tools.lib.engine_fingerprint import fingerprint, require_fresh
 from tools.lib.jsonl import sha256_file
-from tools.lib.leaderboard import HF_REPO, LeaderboardError, load, save_registry, validate
+from tools.lib.leaderboard import HF_REPO, Board, LeaderboardError, load, save_registry, validate
 from tools.lib.player_spec import spec_from_dict, workbench_search
 
 #: Never published: optimizer / opponent-pool state for resuming, the live process id, and the
@@ -197,10 +197,25 @@ def _local_paths_in(metadata: str) -> List[str]:
     return sorted(f"{k}={v}" for k, v in meta.items() if isinstance(v, str) and v.startswith("/"))
 
 
+def networks_by_path(board: Board) -> Dict[str, str]:
+    """Each registered network's file, as its path in the repo -> the network's name."""
+    return {repo_path(data_path(n["file"])): name for name, n in board.networks.items()}
+
+
+def name_unregistered(published: Sequence[str]) -> None:
+    """Say which files have no network in this checkout's registry: `register` cannot record their upload, and before
+    2026-12-28 it said nothing (a soup published from main while only another branch had it registered)."""
+    by_path = networks_by_path(load())
+    for rel in published:
+        if rel not in by_path:
+            print(f" NOTE: no network in this checkout's leaderboard/networks.json has the file {rel}, so its `hf` is not "
+                  "set anywhere; register it (tools/leaderboard.py add-network), or set `hf` where it is registered")
+
+
 def register(published: Sequence[str]) -> None:
     """Point every registered network whose file was just published at its path in the repo."""
     board = load()
-    by_path = {repo_path(data_path(n["file"])): name for name, n in board.networks.items()}
+    by_path = networks_by_path(board)
     changed = []
     for rel in published:
         name = by_path.get(rel)
@@ -363,6 +378,7 @@ def cmd_files(a: argparse.Namespace) -> int:
                     for local, dest in ((pt, rel), (onnx_path, _onnx_of(rel)))]
             added.append(manifest_entry(_onnx_of(rel), onnx_path, now))
         published.append(rel)
+    name_unregistered(published)
     if api is not None:
         ops.append(manifest_op(build_manifest(api, a.repo, added)))
         api.create_commit(repo_id=a.repo, operations=ops,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 import math
@@ -504,6 +505,48 @@ def test_the_hf_repo_mirrors_data_checkpoints(tmp_path: pathlib.Path, monkeypatc
     assert publish.repo_path(str(data / "checkpoints" / "_models" / "N@1M+(S1,2)@2M.pt")) == "_models/N@1M+(S1,2)@2M.pt"
     with pytest.raises(lb.LeaderboardError):
         publish.repo_path(str(tmp_path / "elsewhere.pt"))
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+@pytest.mark.parametrize("registered", [True, False])
+def test_a_published_file_sets_its_networks_hf_or_is_named(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str], absolute: bool,
+                                                           registered: bool) -> None:
+    """`publish_hf.py files` given an absolute or a relative path sets the `hf` of the network with that file; a file no
+    network here has is named, before the upload and in a dry run (2026-12-28: it was skipped in silence)."""
+    rel, local = "_models/N@1M+(S1,2)@2M.pt", "data/checkpoints/_models/N@1M+(S1,2)@2M.pt"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(publish, "data_path", lambda *p: str((tmp_path / "data").joinpath(*p)))
+    pt = tmp_path / local
+    pt.parent.mkdir(parents=True)
+    pt.touch()
+    pt.with_suffix(".onnx").touch()
+    board = _board(tmp_path, ["A", "B"], [])
+    board.networks["B@1M"]["file"] = "checkpoints/R/snapshot_5steps.pt"
+    board.networks["A@1M"]["file"] = f"checkpoints/{rel}" if registered else "checkpoints/R/snapshot_6steps.pt"
+    before = board.networks["A@1M"]["hf"]
+    saved: List[lb.Board] = []
+    hub: List[Any] = []
+
+    class Hub:
+        def create_commit(self, **k: Any) -> None:
+            hub.append(k)
+
+    monkeypatch.setattr(publish, "load", lambda: board)
+    monkeypatch.setattr(publish, "validate", lambda _: [])
+    monkeypatch.setattr(publish, "save_registry", saved.append)
+    monkeypatch.setattr(publish, "ensure_onnx", lambda p, _: str(pathlib.Path(p).with_suffix(".onnx")))
+    monkeypatch.setattr(publish, "manifest_entry", lambda *a: {})
+    monkeypatch.setattr(publish, "build_manifest", lambda *a: {})
+    monkeypatch.setattr(publish, "manifest_op", lambda m: m)
+    monkeypatch.setattr(publish, "_api", lambda dry_run: None if dry_run else Hub())
+    given = [str(pt) if absolute else local]
+    for dry_run in (True, False):
+        assert publish.cmd_files(argparse.Namespace(files=given, repo="r", dry_run=dry_run)) == 0
+        assert ("NOTE: no network" in capsys.readouterr().out) is not registered
+        assert len(hub) == int(not dry_run)
+        assert board.networks["A@1M"]["hf"] == (rel if registered and not dry_run else before)
+    assert len(saved) == int(registered)
 
 
 def test_only_the_final_snapshot_the_final_swa_and_leaderboard_files_get_an_onnx() -> None:
