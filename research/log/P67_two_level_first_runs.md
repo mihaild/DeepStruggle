@@ -203,8 +203,30 @@ players but do not give a pairing exactly. The largest are a searched player aga
 than the ratings say (by 1.4 points on average in E9, 3.3 in E7). A difference under about 2 points needs a direct match. The two-level
 network is not on the board, so this says nothing about it. Errors here are over games, not paired over deals.
 
-**How exploitable is each? Not started.** Today's trainer cannot seat a two-level network as a frozen opponent: it calls the opponent without
-the output level 1 kept (read from the code, not tried).
+**Was the drop from 61.0% to 52.9% partly a wrong input in the matches? No.** The first of the three age inputs says whether the opponent has
+moved since the pass. The trainer's afterstate capture makes the runner apply forced steps and dice itself, and those are not counted; the
+matches counted them. So every match of this network before 2026-12-28 (all figures above, the temperature table included) set the input
+in positions where training does not: 3.3% of greedy decisions, changing the greedy move about 0.23 times a game. Matches now count as
+training did (owner, 2026-12-28; branch `two-level-seat`, a856829): the run's `metadata.json` names its count (`level1_age_count`, here
+`decisions`; the old matches' is `applied_steps`), and a match refuses a two-level network without that record. Replayed on the same
+averages and deals, US / USSR in brackets:
+
+| match | as first played | as trained | change, paired over deals |
+|:---|---:|---:|---:|
+| the wide network, 2,400M | 61.0% (59.5 / 62.6) | 61.1% (59.8 / 62.4) | +0.06 ± 0.17 |
+| the wide network, 3,200M | 52.9% (53.4 / 52.4) | 52.8% (53.3 / 52.3) | -0.08 ± 0.18 |
+| the same at temperature 1 | 55.9% (54.2 / 57.6) | 55.9% (54.0 / 57.8) | +0.05 ± 0.96 |
+| J1's best, 2,400M | 54.3% (55.0 / 53.6) | 54.4% (55.0 / 53.8) | +0.03 ± 0.18 |
+| J1's best, 3,200M | 53.4% (55.1 / 51.8) | 53.2% (54.9 / 51.5) | -0.22 ± 0.20 |
+| B6's soup, 2,400M | 45.5% (44.9 / 46.1) | 45.7% (45.4 / 46.1) | +0.20 ± 0.26 |
+| B6's soup, 3,200M | 45.8% (47.5 / 44.1) | 46.4% (48.2 / 44.5) | +0.55 ± 0.26 |
+
+The earlier figures stand. 2,000 deals a side against the wide network, 1,000 the others. The sampled match draws other moves once one
+differs, hence its wider error. The matches against the base and R185, the reads before 2,400M and temperature 0.5 were not replayed. Every read from
+4,800M on uses the corrected count.
+
+**How exploitable is each? Built, waiting for 4,800M.** The trainer can now seat a frozen two-level network as the opponent (a856829). At 4,800M the
+run is paused, its read is played, then a plain wide network trains 400M steps against each network's 4,400-4,800M average in turn.
 
 ## Level 1 attached to a trained plain network (built 2026-12-26, nothing launched)
 
