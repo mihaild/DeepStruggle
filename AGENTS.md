@@ -133,7 +133,9 @@ graph TD
 │   │                           # rollout_store.py (--rollouts-per-update K > 1: K rollouts' rows on the
 │   │                           # host, read back a chunk at a time by ChunkLoader),
 │   │                           # two_level.py (P67: each side's kept level-1 output, its age, the plays
-│   │                           # the update recomputes it on; --level1-groups, --level1-skip-unread),
+│   │                           # the update recomputes it on; --level1-groups, --level1-skip-unread;
+│   │                           # the age's named count, recorded as level1_age_count in metadata.json;
+│   │                           # the seat of a frozen opponent with a level 1, the pool's only member),
 │   │                           # temperature_pairs.py (P64 --temperature-pairs: per-game (US, USSR)
 │   │                           # sampling temperatures; the value heads told the pair; 3c's
 │   │                           # --explore-windows, each turn's explorer, and the headline detector),
