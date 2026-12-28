@@ -84,6 +84,9 @@ class Level1(nn.Module):
         #: --level1-skip-unread: the last block computes the tokens the read-ins take (global, registers, countries), not
         #: the 110 cards' outputs nothing reads: the same function and gradient up to rounding, less work.
         self.skip_unread = False
+        #: How the steps behind the age's first number were counted in this network's training (ai/training/two_level.py
+        #: AGE_COUNTS), from its run's record; None: not known, and it is then not played.
+        self.age_count: str | None = None
 
     @property
     def kept_width(self) -> int:

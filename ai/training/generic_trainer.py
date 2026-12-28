@@ -50,6 +50,8 @@ from ai.training.temperature_pairs import make_explore_windows, parse_temperatur
 from ai.training.run_name import is_run_name
 from ai.training.schedule import WeightEMA, scheduled_lr, warmup_factor
 from ai.training.training_rng import preserves_training_rng
+from ai.training.two_level import (AGE_COUNT_KEY, age_count_of, check_resumed_age_count, recorded_age_count,
+                                   set_age_count, trainer_age_count)
 from ai.training.nash_pg import (DEFAULT_ROLLOUT_TEMPS, NashPGTrainer, check_per_player_gae, optimizer_param_names,
                                  optimizer_state_in_model_order, regroup_optimizer_state)
 from ai.training.restart_pool import RestartPool, parse_turn_weights
@@ -1186,6 +1188,7 @@ def evaluate_and_log_snapshot(
             # the legacy v1 backbone is special-cased.
             frozen_net = create_like(model, dev)
         frozen_net.load_state_dict(model.state_dict())
+        set_age_count(frozen_net, age_count_of(model))
         frozen_net.to(dev)
         frozen_net.eval()
         opponents.append(NeuralAgent(model=frozen_net, device=dev, name=f"Snapshot_{elapsed_seconds}s"))
@@ -2872,6 +2875,10 @@ def train_pipeline(
         resolve_resume(resume) if resume else None)
 
     metadata_path = os.path.join(out_dir, "metadata.json")
+    _age_count = trainer_age_count(afterstate_value_coef, per_player_gae) if (ladder_config or {}).get("level1") else None
+    if _age_count is not None and resume:
+        # Before this leg's own record replaces the run's (a continuation in place).
+        check_resumed_age_count(recorded_age_count(resolve_resume(resume)), _age_count, resolve_resume(resume))
     metadata_info = {
         "run_id": os.path.basename(out_dir),
         # The run's registered short name. None for a run launched before the field existed, or
@@ -3190,6 +3197,8 @@ def train_pipeline(
         **({"level1_warmup_steps": int(level1_warmup_steps)} if level1_warmup_steps else {}),
         **({"level1_groups": int(level1_groups)} if level1_groups != 1 else {}),
         **({"level1_skip_unread": True} if level1_skip_unread else {}),
+        # What this run's rows count for the age's first number: every evaluation of its networks counts the same.
+        **({AGE_COUNT_KEY: _age_count} if _age_count is not None else {}),
         "setup_block_lambda": bool(setup_block_lambda),
         "block_lambda": str(block_lambda),
         "inject_setup_only": bool(inject_setup_only),

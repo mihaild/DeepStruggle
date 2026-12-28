@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 from typing import Any, Dict, List, cast
 
@@ -29,9 +30,9 @@ from ai.training import NashPGTrainer
 from ai.training.nash_pg import BaseNashPGTrainer, make_optimizer
 from ai.training.side_split import SplitForward
 from ai.training.train import _ladder_config, build_parser
-from ai.training.two_level import (KeptPlayer, KeptState, TwoLevelRows, applied_steps, card_choice_rows,
-                                   headline_revealed_rows,
-                                   partition_plays, point_reference, self_contained, setup_rows, tag)
+from ai.training.two_level import (AGE_COUNT_KEY, AGE_DECISIONS, KeptPlayer, KeptState, TwoLevelRows, applied_steps,
+                                   card_choice_rows, headline_revealed_rows,
+                                   partition_plays, point_reference, self_contained, set_age_count, setup_rows, tag)
 from bindings.action_encoder import ActionEncoder
 from bindings.ts_env import TsVectorizedEnv, legal_mask, observe
 from tests.training.test_side_split import _batch
@@ -412,10 +413,13 @@ def test_a_finished_game_keeps_nothing() -> None:
     code = 1 if s.ctx().decision_player == ts.Player.US else -1
     assert ks.points(o, m, torch.full((4,), code)).tolist() == [False, True, False, True]
     # The match runner's player resets an env whose game starts again.
+    with pytest.raises(ValueError, match="not\\s+recorded"):
+        KeptPlayer(net, 2, int(ts.OBS_SIZE), torch.device("cpu"))
+    set_age_count(net, AGE_DECISIONS)
     kp = KeptPlayer(net, 2, int(ts.OBS_SIZE), torch.device("cpu"))
     kp.state.valid.fill_(True)
     kp.left_setup.fill_(True)
-    kp.inputs(o[:1], m[:1], torch.tensor([code]), torch.tensor([1]), torch.zeros(1, dtype=torch.long))
+    kp.inputs(o[:1], m[:1], torch.tensor([code]), torch.tensor([1]), ts.VectorizedBatchRunner(2, 1))
     side = 0 if code == 1 else 1
     assert bool(kp.state.valid[:, 0].all())                                     # env 0 untouched
     assert bool(kp.state.valid[side, 1]) and not bool(kp.state.valid[1 - side, 1])   # env 1 reset, its decider filed
@@ -461,6 +465,7 @@ def test_the_trainer_refuses_what_it_was_not_built_for() -> None:
 def test_raw_play_in_the_match_runner(tmp_path: Any) -> None:
     net = _apart(_small())
     torch.save(net.state_dict(), tmp_path / "net.pt")
+    (tmp_path / "metadata.json").write_text(json.dumps({AGE_COUNT_KEY: AGE_DECISIONS}))
     agent = NeuralAgent.from_checkpoint(str(tmp_path / "net.pt"), device="cpu")
     res = BatchMatchRunner.play_parallel_matchup(agent, RandomAgent(), games_per_side=1, device="cpu", temperature=1.0)
     assert res["total_games"] == 2
@@ -594,14 +599,21 @@ def _splitmix(state: int) -> "tuple[int, int]":
     return state, z ^ (z >> 31)
 
 
-@pytest.mark.parametrize("chance", ["plain", "keyedev", "keyedsym"])
+@pytest.mark.parametrize("chance", ["plain", "captured", "keyedev", "keyedsym"])
 def test_the_runners_applied_step_counter_is_the_engine_stream(chance: str) -> None:
     """VectorizedBatchRunner.get_applied_steps: each env's steps since the runner was made. Plain: against a copy of
     each env stepped by Engine.step_flat and Engine.auto_advance_step. Keyed: every keyed step draws the env's visible
     PRNG once (rng_state = its output) -- the auto-advance's closing call too, which finds nothing to step -- so a step's
-    count is the advance of the env's rng_state in that sequence, less that call where the game goes on."""
+    count is the advance of the env's rng_state in that sequence, less that call where the game goes on. Captured (plain
+    chance with the trainer's afterstate capture on, which keyed chance does not take): the capture's walk applies the
+    forced steps and dice itself, so a decision counts exactly one -- AGE_DECISIONS, not the engine's stream."""
     n = 12
     r = ts.VectorizedBatchRunner(n, 77)
+    captured, forced = chance == "captured", 0
+    if captured:
+        chance = "plain"
+        r.set_capture_predeal(True)
+        r.set_capture_afterstates(True, True)
     seq: Dict[int, Dict[int, int]] = {}
     if chance != "plain":
         r.set_chance(chance)
@@ -620,6 +632,8 @@ def test_the_runners_applied_step_counter_is_the_engine_stream(chance: str) -> N
         states = [r.get_state(i) for i in range(n)]
         masks = np.asarray(r.get_action_masks())
         acts = [int(rng.choice(np.flatnonzero(m))) if m.any() else 0 for m in masks]
+        if captured:
+            r.set_afterstate_envs(np.ones(n, dtype=np.uint8))
         r.step_flat_all(acts, True)
         after = np.asarray(r.get_applied_steps()).astype(np.int64)
         for i in range(n):
@@ -629,7 +643,9 @@ def test_the_runners_applied_step_counter_is_the_engine_stream(chance: str) -> N
             if chance == "plain":
                 s = states[i]
                 ts.Engine.step_flat(s, acts[i], False)
-                assert after[i] - before[i] == 1 + int(ts.Engine.auto_advance_step(s))
+                more = int(ts.Engine.auto_advance_step(s))
+                assert after[i] - before[i] == (1 if captured else 1 + more)
+                forced += more
             else:
                 # Each keyed call draws once, the auto-advance's last one too (it finds nothing to step) unless the
                 # game is over: draws this step = steps + (0 if it ended else 1).
@@ -638,7 +654,7 @@ def test_the_runners_applied_step_counter_is_the_engine_stream(chance: str) -> N
                 seq_prev = seq[i].get(int(states[i].rng_state), 0)
                 assert after[i] - before[i] == (draws - seq_prev) - (0 if ts.Engine.is_terminal(now) else 1)
             checked += 1
-    assert checked > 1000
+    assert checked > 1000 and (chance != "plain" or forced > 100)
 
 
 def test_the_exact_flag_under_keyed_chance() -> None:

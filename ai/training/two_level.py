@@ -25,6 +25,8 @@ rollout's play table, -1 for none); the play table holds each play's level-1 obs
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -32,8 +34,9 @@ import numpy as np
 import torch
 
 import ts_engine as ts
-from ai.models.ladder_net import LadderNet, level1_kept
-from ai.models.level1 import AGE_CAP, AGE_WIDTH
+from ai.models.ladder_net import LadderNet, level1_columns, level1_kept
+from ai.models.level1 import AGE_CAP, AGE_WIDTH, Level1
+from ai.training.graphed_forward import GraphCache
 from ai.training.overlap import SAFE as OVERLAP_SAFE
 
 _CARD_ROWS, _CARD_WIDTH, _GLOBALS = 110, 14, 100
@@ -97,12 +100,66 @@ def untag(tagged: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tenso
     return tagged[:, :w], tagged[:, w].round().long(), tagged[:, w + 1:]
 
 
+#: How the steps behind the age's first number are counted (owner, 2026-12-28, option b). A trainer's runner records the
+#: moments after every decision (its afterstate capture), and the walk that does so applies the forced steps and dice
+#: itself, which the runner's counter never sees: there one decision counts one, so the number says "the opponent has
+#: decided since the pass". A runner without the capture (every match) counts the forced steps and dice too, and the same
+#: network then reads 1 on about 3% more of its decisions. A network is evaluated under the count it was trained on:
+#: recorded in its run's metadata.json (AGE_COUNT_KEY), carried on its level 1 (`set_age_count`), asked for by KeptPlayer.
+AGE_DECISIONS = "decisions"
+AGE_APPLIED = "applied_steps"
+AGE_COUNTS = (AGE_DECISIONS, AGE_APPLIED)
+AGE_COUNT_KEY = "level1_age_count"
+
+
+def trainer_age_count(afterstate_value_coef: float, per_player_gae: bool) -> str:
+    """The count a trainer with these options stores with its rows. One trainer's rows follow one definition only: with
+    the capture on part of the decisions they would follow neither, so that is refused."""
+    if afterstate_value_coef <= 0.0:
+        return AGE_APPLIED
+    if not per_player_gae:
+        raise ValueError("a network with level 1 needs the afterstate capture on every decision (--per-player-gae) or on "
+                         "none: on some, its age's first number counts forced steps after some decisions and not others")
+    return AGE_DECISIONS
+
+
+def set_age_count(net: torch.nn.Module, count: Optional[str]) -> None:
+    """Mark a P67 network with the age count it was trained on (None: not recorded); nothing for another network."""
+    if count is not None and count not in AGE_COUNTS:
+        raise ValueError(f"unknown {AGE_COUNT_KEY} {count!r}; one of {AGE_COUNTS}")
+    l1 = getattr(net, "level1", None)
+    if isinstance(l1, Level1):
+        l1.age_count = count
+
+
+def age_count_of(net: torch.nn.Module) -> Optional[str]:
+    l1 = getattr(net, "level1", None)
+    return l1.age_count if isinstance(l1, Level1) else None
+
+
+def recorded_age_count(checkpoint_path: str) -> Optional[str]:
+    """The count the metadata.json beside a checkpoint (its run's) records; None where there is none."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(checkpoint_path)), "metadata.json"), encoding="utf-8") as f:
+            count = json.load(f).get(AGE_COUNT_KEY)
+    except (OSError, ValueError):
+        return None
+    return None if count is None else str(count)
+
+
+def check_resumed_age_count(recorded: Optional[str], trainer_count: str, source: str) -> None:
+    """A trained P67 state goes on under the count it was trained on, or not at all."""
+    if recorded != trainer_count:
+        raise ValueError(f"{source}: its network's age count is {recorded or 'not recorded'}, this trainer's rows use "
+                         f"{trainer_count!r} (metadata.json {AGE_COUNT_KEY}; ai/training/two_level.py)")
+
+
 def kept_age(own: torch.Tensor, opp: torch.Tensor, since: torch.Tensor) -> torch.Tensor:
-    """(B, 3), the kept output's age (owner, 2026-12-21, "make it exact"): [1.0 if the env has applied more steps since
-    the side's pass than the side's own decision rows -- an opponent's decision, an auto-advanced forced step or a die
-    (the runner's applied-step counter, VectorizedBatchRunner.get_applied_steps) --, the side's own decisions since the
-    pass, the opponent's], the counts capped at AGE_CAP and divided by it. `since` is the env's applied steps since the
-    pass."""
+    """(B, 3), the kept output's age (owner, 2026-12-21, "make it exact"): [1.0 if more steps are counted in the env since
+    the side's pass than the side's own decision rows, the side's own decisions since the pass, the opponent's], the
+    counts capped at AGE_CAP and divided by it. `since` is the env's counted steps since the pass, by the network's
+    definition: AGE_APPLIED counts an opponent's decision, an auto-advanced forced step and a die, AGE_DECISIONS the
+    decisions alone."""
     other = (since > own).float()
     cap = float(AGE_CAP)
     return torch.stack([other, own.clamp(max=AGE_CAP).float() / cap, opp.clamp(max=AGE_CAP).float() / cap], dim=1)
@@ -124,9 +181,10 @@ class KeptState:
 
     The kept output's age is counted here, per env and side: the decisions of each side applied since that side's last
     pass (`note_applied`: every decision row of the env, whoever made it; `advance` notes its own rows), and the env's
-    applied-step count at the pass (the runner's counter: every accepted action and every auto-advanced forced step and
-    die, under any chance mode), which the caller hands in with each row (`applied`: the env's count at that row). Exact,
-    and the same in the rollout, the update (stored with each row), a match and pi_ref."""
+    step count at the pass, which the caller hands in with each row (`applied`: the env's count at that row). The trainer
+    hands in its runner's counter (VectorizedBatchRunner.get_applied_steps), which with the afterstate capture on counts
+    decisions only (AGE_DECISIONS); the update and pi_ref read the age stored with each row; KeptPlayer hands in the
+    count its network was trained on."""
 
     def __init__(self, num_envs: int, obs_dim: int, kept_width: int, device: torch.device) -> None:
         self.num_envs, self.obs_dim, self.kept_width, self.device = int(num_envs), int(obs_dim), int(kept_width), device
@@ -457,18 +515,29 @@ def two_level_blockers(trainer: object) -> List[str]:
 class KeptPlayer:
     """Raw play of a P67 network outside the trainer (tournaments, the trainer's evaluations): a KeptState over a
     runner's envs, reset when an env's game starts again -- a SETUP decision of a side that had left setup -- since a
-    match runner may reuse its envs. Holds no play table."""
+    match runner may reuse its envs. Holds no play table.
+
+    The age's first number is counted as the network was trained (`age_count_of`; refused where that is not known):
+    AGE_DECISIONS by the decisions this player sees, its own and `note_others`' (so every decision of the env must reach
+    it), AGE_APPLIED by the runner's counter."""
 
     def __init__(self, net: LadderNet, num_envs: int, obs_dim: int, device: torch.device) -> None:
-        self.net = net
+        count = age_count_of(net)
+        if count is None:
+            raise ValueError(f"a network with level 1 is played under the age count it was trained on, and this one's is not "
+                             f"recorded: its run's metadata.json must say {AGE_COUNT_KEY}, one of {AGE_COUNTS} "
+                             f"(ai/training/two_level.py)")
+        self.net, self.age_count = net, count
+        #: Decisions seen per env since this player was made (AGE_DECISIONS).
+        self.decisions = torch.zeros(num_envs, dtype=torch.long, device=device)
         self.state = KeptState(num_envs, obs_dim, int(net.level1.kept_width) if net.level1 is not None else 0, device)
         self.left_setup = torch.zeros((2, num_envs), dtype=torch.bool, device=device)
 
     def inputs(self, obs: torch.Tensor, masks: torch.Tensor, players: torch.Tensor, envs: torch.Tensor,
-               applied: torch.Tensor) -> torch.Tensor:
-        """Level 2's input for these rows (env envs[i] deciding row i, its env's applied-step count applied[i]), level
-        1 run on the point rows."""
+               runner: "ts.VectorizedBatchRunner") -> torch.Tensor:
+        """Level 2's input for these rows (env envs[i] of `runner` deciding row i), level 1 run on the point rows."""
         e = envs.to(self.state.device).long()
+        steps = (self.decisions if self.age_count == AGE_DECISIONS else applied_steps(runner, self.state.device))[e]
         s = side_index(players)
         setup = setup_rows(obs)
         restart = setup & self.left_setup[s, e]
@@ -477,7 +546,8 @@ class KeptPlayer:
             self.state.reset(ee)
             self.left_setup[:, torch.from_numpy(ee).to(self.state.device)] = False
         self.left_setup[s, e] = self.left_setup[s, e] | ~setup
-        out, _, _ = self.state.advance(self.net, obs, masks, players, applied, envs=e)
+        out, _, _ = self.state.advance(self.net, obs, masks, players, steps, envs=e)
+        self.decisions[e] += 1
         self.state._tables, self.state._kept_rows, self.state.n_plays = [], [], 0   # raw play keeps no table
         return out
 
@@ -485,6 +555,67 @@ class KeptPlayer:
         """Decisions of these envs made by another agent this step (a match's other seat): applied, for the age."""
         if envs.numel():
             self.state.note_applied(envs, players)
+            self.decisions[envs.to(self.state.device).long()] += 1
+
+    def reset(self, envs: np.ndarray) -> None:
+        """These envs' games ended (a caller that sees it says so; otherwise `inputs` notices the next one's setup)."""
+        if len(envs):
+            self.state.reset(envs)
+            self.left_setup[:, torch.from_numpy(np.asarray(envs, dtype=np.int64)).to(self.state.device)] = False
+
+
+class KeptOpponent:
+    """A frozen P67 network as the rollout's opponent (--opponent-checkpoints): it plays its rows as it does in a match
+    (KeptPlayer: level 1 at its points, its kept output and age read by level 2), every other decision of the step
+    noted for its age. The learner's pass over the batch never reads it. One fixed member only
+    (`kept_opponent_blockers`): a member seated in the middle of a game would hold no kept output for it.
+
+    `graphs`: level 2 is replayed from CUDA graphs of its own width at the rows' bucket (GraphCache.run_rows), after
+    the learner's on the same stream; level 1 runs eagerly on its point rows, as the learner's does."""
+
+    def __init__(self, net: LadderNet, num_envs: int, obs_dim: int, action_dim: int, device: torch.device,
+                 graphs: bool) -> None:
+        self.net, self.device = net, device
+        self.player = KeptPlayer(net, num_envs, obs_dim, device)
+        self.graphs: Optional[GraphCache] = GraphCache(num_envs, obs_dim + level1_columns(net), action_dim, device) \
+            if graphs else None
+
+    def begin_rollout(self) -> None:
+        if self.graphs is not None:
+            self.graphs.begin_rollout()
+
+    def fill(self, logits: torch.Tensor, obs: torch.Tensor, masks: torch.Tensor, players: np.ndarray,
+             learner_rows: np.ndarray, runner: "ts.VectorizedBatchRunner") -> torch.Tensor:
+        """The step's logits with the opponent's rows (`~learner_rows`) its own. Called once every step, whoever moves:
+        the learner's decisions count in the age."""
+        learner = np.asarray(learner_rows, dtype=bool)
+        players_t = torch.from_numpy(np.asarray(players).astype(np.int64)).to(self.device)
+        others = torch.from_numpy(np.flatnonzero(learner)).to(self.device)
+        self.player.note_others(others, players_t.index_select(0, others))
+        rows = np.flatnonzero(~learner)
+        if not rows.size:
+            return logits
+        idx = torch.from_numpy(rows).to(self.device)
+        with torch.no_grad():
+            m = masks.index_select(0, idx)
+            x = self.player.inputs(obs.index_select(0, idx), m, players_t.index_select(0, idx), idx, runner)
+            out = self.net(x, m)[0] if self.graphs is None else self.graphs.run_rows(self.net, x, m)
+        return logits.float().index_copy(0, idx, out.float())
+
+
+def kept_opponent_blockers(trainer: object) -> List[str]:
+    """Why `trainer`'s pool cannot seat its P67 member ([] if it can)."""
+    pool = getattr(trainer, "opponent_pool", None)
+    out: List[str] = []
+    if len(getattr(pool, "nets", [])) != 1:
+        out.append("it must be the pool's only member (a member seated in mid-game holds no kept output)")
+    out.extend(f"{name} starts games in the middle" for name in ("restart_pool", "seeder")
+               if getattr(trainer, name, None) is not None)
+    if any(age_count_of(n) == AGE_APPLIED for n in getattr(pool, "nets", [])) and \
+            float(getattr(trainer, "afterstate_value_coef", 0.0)) > 0.0:
+        out.append("its age counts forced steps and dice, which this trainer's runner does not count (the afterstate "
+                   "capture applies them)")
+    return out
 
 
 def applied_steps(runner: "ts.VectorizedBatchRunner", device: torch.device) -> torch.Tensor:
