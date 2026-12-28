@@ -176,6 +176,36 @@ replayed on the same averages, so the two are comparable (the table above has it
 * The stretch from 2,780M is after the pause. The training numbers are the same on both sides of it, so nothing points at the resume.
 * The stop rule (under 47% against the wide network at two reads running) is not touched.
 
+## Checks on the 3,200M ranking (owner, 2026-12-28)
+
+**Does it hold when both sides sample? Yes.** The two-level network against the wide one, both 400M averages at 3,200M, both sides at the
+same temperature, 2,000 deals a side, keyed chance:
+
+| both sides play | two-level's score | as US | as USSR |
+|:---|---:|---:|---:|
+| greedy (the read above) | 52.9% ± 0.65 | 53.4 | 52.4 |
+| temperature 0.5 | 54.1% ± 0.67 | 55.2 | 52.9 |
+| temperature 1 | 55.9% ± 0.67 | 54.2 | 57.6 |
+
+At temperature 1 the two-level network loses more games to its own DEFCON decisions (227 against the wide network's 129) and leads all the same.
+
+**Is one rating number enough? On the leaderboard's records, to about 1-2 points of score.** No new games: every recorded pairing against
+what the fitted ratings predict.
+
+| epoch | players | pairings | typical miss (rms) | largest | A beats B beats C beats A |
+|:---|---:|---:|---:|---:|---:|
+| E9 | 10 | 15 | 1.5 points | 3.4 | 0 of 6 triples |
+| E8 | 13 | 23 | 1.2 | | 0 of 13 |
+| E7 | 31 | 165 | 1.7 | 5.7 | 0 of 432 |
+
+The misses are larger than the matches' own errors (chi-squared 34 on 6 degrees of freedom in E9, 490 on 135 in E7), so the ratings order the
+players but do not give a pairing exactly. The largest are a searched player against its own greedy network, where the search does better
+than the ratings say (by 1.4 points on average in E9, 3.3 in E7). A difference under about 2 points needs a direct match. The two-level
+network is not on the board, so this says nothing about it. Errors here are over games, not paired over deals.
+
+**How exploitable is each? Not started.** Today's trainer cannot seat a two-level network as a frozen opponent: it calls the opponent without
+the output level 1 kept (read from the code, not tried).
+
 ## Level 1 attached to a trained plain network (built 2026-12-26, nothing launched)
 
 `--resume-attach-level1` (branch `attach-level1`, da54507) puts a fresh level 1 in front of a plain run's resume state. On the wide run's
