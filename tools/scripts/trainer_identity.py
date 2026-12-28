@@ -39,7 +39,10 @@ report says what and by how much). Or one build at a time, and the comparison:
 Outputs (`<prefix>.json`, hashes and counts; `<prefix>.npz`, the kept arrays, tens of MB) go under the shared data tree
 (`data/scratch/trainer_identity/<stamp>`), removed after `pair` unless `--keep`. The default feature set is the width
 run's (E9-A53-R219-S45, the default of new runs plus own_known); `--features` takes others (B1's: leaky_stop in place of
-coup_loss_slot) and `--overlap` runs --overlap-rollout (B1's R227).
+coup_loss_slot) and `--overlap` runs --overlap-rollout (B1's R227). `--level1 <age count>` runs the two-level network (P67's R228: a
+small level 1 on the side networks, with --level1-skip-unread, --level1-groups, --level1-lr-mult and --token-no-decay)
+under that age count (ai/training/two_level.py), without the chance-node counts, which no network's shape changes. A
+build from before the counts were named (2026-12-28) has one, `decisions` under this capture.
 """
 from __future__ import annotations
 
@@ -58,7 +61,9 @@ import numpy as np
 import torch
 
 import ts_engine as ts
-from ai.models.ladder_net import create_ladder_net
+from ai.models.ladder_net import create_ladder_net, token_vector_names
+from ai.models.level1 import Level1
+from ai.training import two_level as age
 from ai.rewards.reward_calculator import ZeroSumTerminalReward
 from ai.training import nash_pg
 from ai.training.generic_trainer import obs_feature_bits
@@ -86,6 +91,9 @@ def as_array(x: Any) -> np.ndarray:
     if isinstance(x, torch.Tensor):
         return x.detach().cpu().contiguous().numpy()
     return np.ascontiguousarray(np.asarray(x))
+
+#: P67's two-level network, small: A54's structure (a network a side, each with its own level 1).
+LEVEL1: Dict[str, Any] = dict(layers=2, dim=32, heads=4, mlp_mult=2, registers=2)
 
 
 class Recorder:
@@ -249,14 +257,28 @@ def run(args: argparse.Namespace) -> int:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     dev = torch.device("cpu")
-    net = create_ladder_net(dev, **{**CFG, "obs_features": feats})
+    two_level: Dict[str, Any] = {}
+    if args.level1:
+        net = create_ladder_net(dev, **{**CFG, "obs_features": feats, "level1": LEVEL1})
+        for m in net.modules():
+            if isinstance(m, Level1):
+                m.skip_unread = True
+        if hasattr(age, "set_age_count"):
+            age.set_age_count(net, args.level1)
+        elif args.level1 != "decisions":
+            raise SystemExit("this build's trainer stores the age count `decisions` only")
+        own = [n for n, _ in net.named_parameters() if ".level1." in f".{n}"]
+        two_level = dict(level1_groups=2, lr_mults={n: 0.25 for n in own}, optimizer_apart=own,
+                         no_decay=token_vector_names(net))
+    else:
+        net = create_ladder_net(dev, **{**CFG, "obs_features": feats})
     env = TsVectorizedEnv(num_envs=args.envs, base_seed=1000 + args.seed, game_seed=1000 + args.seed,
                           reward_calculator=ZeroSumTerminalReward())
     t = NashPGTrainer(active_net=net, env=env, num_envs=args.envs, buffer_size=args.steps, batch_size=args.batch,
                       lr=args.lr, eta=0.1, ref_update_freq=2 * args.envs * args.steps, clip_eps=0.1, ent_coef=0.0,
                       gae_lambda=0.96, zero_avoid_coef=0.01, afterstate_value_coef=1.0, afterstate_frac=1.0,
                       afterstate_advantage=True, per_player_gae=True, predeal_value_coef=1.0,
-                      side_independent_update=True, cuda_graphs=False, overlap_rollout=args.overlap, device=dev)
+                      side_independent_update=True, cuda_graphs=False, overlap_rollout=args.overlap, device=dev, **two_level)
     for k, v in sorted(t.active_net.state_dict().items()):
         rec.put("net0." + k, v)
     for it in range(1, args.iters + 1):
@@ -335,7 +357,9 @@ def pair(args: argparse.Namespace) -> int:
                    "--features", *args.features]
             if args.overlap:
                 cmd.append("--overlap")
-            if not args.no_count:
+            if args.level1:
+                cmd += ["--level1", args.level1]
+            elif not args.no_count:
                 cmd.append("--count")
             print(f"== {name}: {wt}", flush=True)
             subprocess.run(cmd, env=env, cwd=wt, check=True)
@@ -358,6 +382,8 @@ def add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--threads", type=int, default=4, help="torch / OpenMP threads; compare runs with the same")
     p.add_argument("--features", nargs="+", default=list(FEATURES))
     p.add_argument("--overlap", action="store_true", help="--overlap-rollout (B1's R227)")
+    p.add_argument("--level1", choices=("decisions", "applied_steps"), default=None,
+                   help="the two-level network's path (P67's R228) under this age count")
 
 
 def build_parser() -> argparse.ArgumentParser:
