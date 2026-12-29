@@ -1009,8 +1009,11 @@ void record_step(GameState& post, const MicroAction& action, const RecordPre& pr
     turn_record::Staged& staged = turn_record::staged;
     const bool chance = pre.decider == Player::NONE && pre.decision_type == DecisionType::ROLL_DIE;
     // The setup is not a turn; a step that ended the turn (the cleanup, the Eagle/Bear Landed discard) has
-    // cleared the record for the next one inside it.
-    if (pre.phase == Phase::SETUP || post.turn != pre.turn || (chance && pre.pending_roll == RollType::TURN_CLEANUP)) {
+    // cleared the record for the next one inside it. The discard is named as well: when a held scoring card then
+    // loses the game the turn does not advance, and its resolving id (250) is no card -- kept in the entry's 7
+    // bits it read 122, and the loader refused the finished game's save (2026-12-29).
+    if (pre.phase == Phase::SETUP || post.turn != pre.turn || (chance && pre.pending_roll == RollType::TURN_CLEANUP) ||
+        pre.card == card_ids::EAGLE_BEAR_LANDED_DISCARD) {
         staged.n = 0;
         return;
     }

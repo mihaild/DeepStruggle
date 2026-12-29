@@ -18,7 +18,8 @@
 //     Five Year Plan's discard (who: the USSR), Terrorism's discard(s) (who: the side discarding), Grain Sales'
 //     draw (who: the US) -- SELECT_CARD with the card, after the step's own entry;
 //   * not the turn's cleanup (a "die" that rolls nothing and deals the next hands), nor a step that ends the turn
-//     or the setup (the record is cleared within it).
+//     or the setup (the record is cleared within it), nor the Eagle/Bear Landed discard even when a held scoring
+//     card ends the game there and the turn never advances.
 // Facts: for an entry that points at a country -- a POINT_NODE on 0..83, or the die of a coup, a realignment or a
 // war (roll_target), where the result is -- both sides' influence there just before and just after the step;
 // DEFCON and VP after the step, for every entry.

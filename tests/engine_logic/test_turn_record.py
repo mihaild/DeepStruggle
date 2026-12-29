@@ -20,6 +20,8 @@ SELECT_CARD, POINT_NODE, ROLL_DIE = 1, 5, 7
 COUP, REALIGN, WAR, OLYMPICS, SUMMIT, CLEANUP = 1, 2, 4, 5, 6, 8
 FIVE_YEAR_PLAN, GRAIN_SALES, TERRORISM = 5, 67, 92
 DRAWERS = {FIVE_YEAR_PLAN, GRAIN_SALES, TERRORISM}
+EAGLE_BEAR_LANDED_DISCARD = 250   # card_ids: the turn-end discard's resolving id, not a card
+EUROPE_SCORING, DUCK_AND_COVER = 2, 4
 HANDS = {"US": (2, 3), "USSR": (4, 5)}
 Entry = Tuple[int, ...]
 
@@ -43,7 +45,8 @@ def _expected(pre: ts.GameState, pre_d: Dict[str, Any], ma: Any, post: ts.GameSt
     c = pre.ctx()
     chance = c.decision_player == ts.Player.NONE and c.decision_type == ts.DecisionType.ROLL_DIE
     if pre.current_phase == ts.Phase.SETUP or int(post.turn) != int(pre.turn) or \
-            (chance and int(c.pending_roll_type) == CLEANUP):
+            (chance and int(c.pending_roll_type) == CLEANUP) or \
+            int(c.resolving_card) == EAGLE_BEAR_LANDED_DISCARD:
         return None
     card = int(c.resolving_card) or int(c.pending_op_card)
     tail = (int(post.defcon), int(post.victory_points))
@@ -240,6 +243,67 @@ def test_the_record_round_trips_through_a_save() -> None:
     back = ts.state_from_save_json(s.to_save_json())
     assert back.turn_record() == s.turn_record()
     assert back.raw_bytes() == s.raw_bytes() or back.to_save_json() == s.to_save_json()
+
+
+def _at_the_landed_discard(holder: ts.Player) -> ts.GameState:
+    """`holder`, alone on box 6, asked to discard at the turn's end while it holds a scoring card."""
+    s = _to_headline(7)
+    rng = random.Random(7)
+    while s.current_phase != ts.Phase.ACTION_ROUND or len(s.turn_record()) < 20:
+        legal = np.flatnonzero(np.asarray(ts.Engine.get_flat_action_mask(s, False, False)))
+        ts.Engine.step_flat(s, int(legal[rng.randrange(len(legal))]))
+        assert not ts.Engine.is_terminal(s)
+    for c in range(1, 111):
+        if s.get_card_location(c) in (ts.hand_of(ts.Player.US), ts.hand_of(ts.Player.USSR)):
+            s.set_card_location(c, ts.CardLocation.DISCARD_PILE)
+    s.set_card_location(EUROPE_SCORING, ts.hand_of(holder))
+    s.set_card_location(DUCK_AND_COVER, ts.hand_of(holder))
+    s.us_space_track, s.ussr_space_track = (6, 5) if holder == ts.Player.US else (5, 6)
+    c = s.ctx()
+    c.decision_player = holder
+    c.decision_type = ts.DecisionType.SELECT_CARD
+    c.resolving_card = EAGLE_BEAR_LANDED_DISCARD
+    c.allow_early_stop = 1
+    return s
+
+
+@pytest.mark.parametrize("holder", [ts.Player.US, ts.Player.USSR])
+@pytest.mark.parametrize("discards", [True, False])
+def test_a_game_lost_on_the_landed_discard_saves_and_loads(holder: ts.Player, discards: bool) -> None:
+    """The turn does not advance when the held scoring card loses the game, so nothing clears the record: the discard
+    was written with resolving card 250, kept in 7 bits as 122, and the loader refused the save (2026-12-29)."""
+    s = _at_the_landed_discard(holder)
+    before = s.turn_record()
+    assert before
+    ts.Engine.step(s, ts.MicroAction(ts.DecisionType.SELECT_CARD, DUCK_AND_COVER, 0, 0) if discards
+                   else ts.MicroAction(ts.DecisionType.SELECT_CARD, 0, 0, ts.ACTION_FLAG_CONFIRM_DONE))
+    assert ts.Engine.is_terminal(s) and int(s.victory_points) == (-20 if holder == ts.Player.US else 20)
+    assert s.turn_record() == before, "the Eagle/Bear Landed discard is not written"
+    assert ts.state_from_save_json(s.to_save_json()).to_save_json() == s.to_save_json()
+
+
+def test_every_position_of_a_random_game_saves_and_loads() -> None:
+    """Every position, the final one included. A move that ends the game by DEFCON is passed over while another is
+    legal, so the games reach the late turns; the three listed seeds ended on the Eagle/Bear Landed discard with a
+    scoring card held, whose save the loader refused (2026-12-29)."""
+    for seed in [*range(60), 355, 804, 860]:
+        rng = random.Random(seed)
+        s = ts.GameState()
+        ts.Engine.init_game(s, seed + 1)
+        while True:
+            saved = s.to_save_json()
+            assert ts.state_from_save_json(saved).to_save_json() == saved, (seed, int(s.turn))
+            if ts.Engine.is_terminal(s):
+                break
+            legal = [int(i) for i in np.flatnonzero(np.asarray(ts.Engine.get_flat_action_mask(s)))]
+            rng.shuffle(legal)
+            after = s
+            for flat in legal:
+                after = s.clone()
+                ts.Engine.step_flat(after, flat)
+                if not (ts.Engine.is_terminal(after) and int(after.defcon) == 1):
+                    break
+            s = after
 
 
 def test_the_block_is_opt_in_and_reads_the_record() -> None:

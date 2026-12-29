@@ -996,7 +996,9 @@ unchanged, and the behaviour digest is the same.
   own -- Five Year Plan's discard (who: the USSR), Terrorism's (the side discarding), Grain Sales' draw (the US) -- are
   staged by the handler (`turn_record::stage_draw`) and written after the step's own entry as the `SELECT_CARD` a
   choice of that card would be, the drawing card as the card resolved. **Not written**: the turn's cleanup (a "die"
-  that rolls nothing), a step that ends the turn (the Eagle/Bear Landed discard: the record is cleared inside it).
+  that rolls nothing), a step that ends the turn (the Eagle/Bear Landed discard: the record is cleared inside it;
+  since 2026-12-29 also when a held scoring card then loses the game, where the turn never advances -- its resolving
+  id 250, no card, was written as 122 and the loader refused the finished game's save).
 * **Facts** (raw, no judgement): for an entry that points at a country -- a `POINT_NODE` on 0..83, or the die of a
   coup, a realignment or a war (its `roll_target`, where the result is) -- both sides' influence there before and after
   the step; DEFCON and VP after the step on every entry. "After" is the end of the step: in about 1.3% of
@@ -1018,7 +1020,8 @@ unchanged, and the behaviour digest is the same.
 
 Tests: `tests/engine_logic/test_turn_record.py` (the record against the decision stream of 150 random games stepped
 one micro-action at a time, dice and draws included; the headline only at the reveal; a failed coup and a realignment
-that moved nothing on their dice; overflow; the save round trip; the block), `tests/replayer/test_turn_record_converted.py`.
+that moved nothing on their dice; overflow; every position of 63 random games saved and loaded, and a game lost on
+the Eagle/Bear Landed discard; the block), `tests/replayer/test_turn_record_converted.py`.
 
 ## 30. Global 86 is the decider's alone -- the gate and its OFF switch `LEAKY_STOP` (owner 2026-12-15)
 

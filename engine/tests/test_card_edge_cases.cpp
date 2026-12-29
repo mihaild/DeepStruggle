@@ -2767,9 +2767,13 @@ TEST(CardEdgeCasesTest, SpaceRace_Box6_EagleBearHasLanded_CannotDiscardAScoringC
     ASSERT_EQ(state.ctx().resolving_card, ts::card_ids::EAGLE_BEAR_LANDED_DISCARD);
 
     // Discarding the other card leaves the scoring card held, and holding it loses.
+    const uint8_t recorded = state.turn_record.count;
     ASSERT_TRUE(ts::StateMachine::step(state, ts::MicroAction{ts::DecisionType::SELECT_CARD, ts::card_ids::RED_SCARE_PURGE, 0, 0}));
     ASSERT_EQ(state.current_phase, ts::Phase::GAME_OVER);
     ASSERT_EQ(state.victory_points, -20);
+    // The turn does not advance, so nothing clears the turn record: the discard, whose resolving id (250) is no
+    // card, must not have been written.
+    ASSERT_EQ(state.turn_record.count, recorded);
 }
 
 TEST(CardEdgeCasesTest, SpaceRace_Box6_EagleBearHasLanded_HoldingOnlyAScoringCardOffersOnlyThePass) {
