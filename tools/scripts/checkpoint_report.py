@@ -750,72 +750,6 @@ def _collect_endings(info: Dict[str, Any], done: List[bool], b0: int, out: List[
                         "turn": int(ep["turn"]), "vp": int(ep["victory_points"])})
 
 
-def play_endings(model: Any, merged: bool, games: int, seed: int, batch: int) -> List[Dict[str, Any]]:
-    """How the same games as `play` end (same seeds, batches and greedy policy, so the same games),
-    without the per-decision bookkeeping -- for adding the endings section to a report built from
-    records that predate it."""
-    feats = model_obs_features(model)
-    width = int(ts.obs_size_for(feats))
-    device = next(model.parameters()).device
-    model.eval()
-    endings: List[Dict[str, Any]] = []
-    for b0 in range(0, games, batch):
-        n = min(batch, games - b0)
-        env = TsVectorizedEnv(num_envs=n, base_seed=seed + b0)
-        env.set_obs_features(feats, feats)
-        if merged:
-            env.set_merged_influence(True, True)
-        obs, masks, _ = env.reset_all()
-        done = [False] * n
-        for _ in range(20_000):
-            if all(done):
-                break
-            with torch.no_grad():
-                logits = model(torch.from_numpy(np.asarray(obs, dtype=np.float32)[:, :width]).to(device),
-                               torch.from_numpy(np.asarray(masks)).to(device))[0].float()
-            actions = logits.argmax(-1).cpu().numpy()
-            obs, masks, _, dones, info = env.step(actions)
-            _collect_endings(info, done, b0, endings)
-            for i, d in enumerate(dones):
-                if d:
-                    done[i] = True
-    return endings
-
-
-def play_setups(model: Any, merged: bool, games: int, seed: int, batch: int) -> List[Dict[str, Dict[str, int]]]:
-    """Only the setup of the same games as `play` (same seeds, batches and greedy policy, so the
-    same placements), stopping each batch once every game has left the setup phase -- for adding
-    the setup section to a report built from records that predate it."""
-    feats = model_obs_features(model)
-    width = int(ts.obs_size_for(feats))
-    device = next(model.parameters()).device
-    model.eval()
-    setup = SetupTracker()
-    for b0 in range(0, games, batch):
-        n = min(batch, games - b0)
-        env = TsVectorizedEnv(num_envs=n, base_seed=seed + b0)
-        env.set_obs_features(feats, feats)
-        if merged:
-            env.set_merged_influence(True, True)
-        obs, masks, _ = env.reset_all()
-        for _ in range(200):
-            states = [env.runner.get_state(i) for i in range(n)]
-            if all(st.current_phase != ts.Phase.SETUP for st in states):
-                break
-            masks_np = np.asarray(masks)
-            with torch.no_grad():
-                logits = model(torch.from_numpy(np.asarray(obs, dtype=np.float32)[:, :width]).to(device),
-                               torch.from_numpy(masks_np).to(device))[0].float()
-            actions = logits.argmax(-1).cpu().numpy()
-            for i, st in enumerate(states):
-                setup.see(b0 + i, st, int(actions[i]))
-            obs, masks, _, _, _ = env.step(actions)
-        for i in range(n):
-            setup.see(b0 + i, env.runner.get_state(i), 0)
-            setup.done(b0 + i)
-    return setup.records
-
-
 # --------------------------------------------------------------------------------------------
 # Report sections
 # --------------------------------------------------------------------------------------------
@@ -1775,12 +1709,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             why = _identity_mismatch(dump, d, want)
             if why:
                 raise SystemExit(why)
-            if d["games"] and "setups" not in d:   # records from before the setup section: replay the setups
-                d["setups"] = play_setups(model, merged, int(d["games"]), int(d["seed"]), int(d["batch"]))
-                _write_record(dump, d)
-            if d["games"] and "endings" not in d:  # ... and before the endings section: replay the games
-                d["endings"] = play_endings(model, merged, int(d["games"]), int(d["seed"]), int(d["batch"]))
-                _write_record(dump, d)
         elif a.games <= 0:
             if os.path.exists(dump):
                 raise SystemExit(f"{dump} exists: --load adds the census to its records")
