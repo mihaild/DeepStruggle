@@ -193,6 +193,7 @@ per-seat control ratings, setup placement and temperature self-play.
 | [`E7_determinization_audit.md`](E7_determinization_audit.md) | determinization leaks nothing; a few deductions unused |
 | [`P33_diagnostics.md`](P33_diagnostics.md) | the critic is the channel search keeps, blind where the searched player errs |
 | [`P35_belief_vs_people.md`](P35_belief_vs_people.md) | the belief root against people on the site's games: worse than the uniform prior in log loss (−2.7 / −3.3%) where self-play gains +12.4 / +9.1%; it ranks the cards slightly better than random (+3% lift against +8-10%) but is overconfident |
+| [`P35_hand_knowledge_ceiling.md`](P35_hand_knowledge_ceiling.md) | what the opponent's hand is worth to R185's search: +62 ± 5 Elo seen, +25 ± 6 guessed from this turn's moves; knowing it is worth as much at human positions, where the guess shows no gain and predicts the hand worse than a random deal |
 
 **Behaviour probes**
 
