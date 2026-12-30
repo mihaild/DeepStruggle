@@ -27,7 +27,9 @@ attention are one proposal.
   coup. The one-play block of P59 was read by the network and worth about a point.
 * **What to expect, honestly.** The measured value of history so far is modest (about a point for one play of
   memory; about 35 Elo in the search for a hand inferred from past play). This is a bet on a class of
-  information and on a form of network, not a measured gain.
+  information and on a form of network, not a measured gain. (2026-12-30, R185 under the site's search: the
+  inferred hand +25 ± 6 Elo, the real hand +62 ± 5, the most a better guess could give that search --
+  [`../log/P35_hand_knowledge_ceiling.md`](../log/P35_hand_knowledge_ceiling.md).)
 
 ## Why attention has not helped so far (from the record)
 

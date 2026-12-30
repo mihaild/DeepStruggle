@@ -326,6 +326,9 @@ honest keyed root (both A13+R48's SWA) each against the R34 soup
 +5 as against its own network, in both seats. With the human probe (the temperature average avoids the harm
 there), the belief is not tuned to its own network's play.
 
+**(2026-12-30: both matches repeated on R185 under the 64-world raced root: oracle +62 ± 5 Elo, belief +25 ± 6; and
+asked at human positions -- [`log/P35_hand_knowledge_ceiling.md`](../log/P35_hand_knowledge_ceiling.md).)**
+
 **The per-seat bar (2026-10-19, corrected).** The window reads were first read per seat against one bar,
 the control's self-play in its last window (US 41.5 / USSR 58.0), which made every arm look "+5 as US, −5
 as USSR". The control's self-play per seat moves with the window, and the last window is the outlier. Each
